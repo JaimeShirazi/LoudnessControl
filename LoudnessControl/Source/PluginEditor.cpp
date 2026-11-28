@@ -34,6 +34,12 @@ loudness::ui::Fonts makeFonts()
             BinaryData::MajorMonoDisplayRegular_ttf,
             BinaryData::MajorMonoDisplayRegular_ttfSize
         );
+        
+    fonts.regular =
+        juce::Typeface::createSystemTypefaceFor(
+            BinaryData::BaumansRegular_ttf,
+            BinaryData::BaumansRegular_ttfSize
+        );
     return fonts;
 }
 }

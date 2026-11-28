@@ -48,7 +48,7 @@ public:
           compress(fonts, "Compress", {}, verticalStyle()),
           utilities(fonts, {}, {}, utilityStyle()),
           limit(fonts, "Limit", {}, limiterStyle()),
-          history(fonts), settings(fonts)
+          history(fonts, state), settings(fonts)
     {
         setOpaque(true);
         addAndMakeVisible(root);
@@ -132,9 +132,6 @@ public:
         // Never push an effective value into an unrelated automation parameter.
         silence.setUserMaximum(target.getValue());
         limiterSpeed.setDisplayOverride(linked ? std::optional<double>{ speed.getValue() } : std::nullopt);
-        history.setThresholds(target.getValue(),
-                              parameters::effectiveSilence(silence.getValue(), target.getValue()),
-                              silenceOn);
         silence.setEnabled(silenceOn);
         silence.setAlpha(silenceOn ? 1.0f : 0.45f);
         limiterTarget.setEnabled(limiterOn);

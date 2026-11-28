@@ -9,6 +9,11 @@
   <MAINGROUP id="NBDUg6" name="Loudness Control">
     <GROUP id="{BB63F3A8-D2A2-6FCD-83C6-7A4000BCB1AB}" name="Resources">
       <GROUP id="{7F855152-4AAB-C810-65B4-B3443D7A6526}" name="Fonts">
+        <GROUP id="{5B2A6363-63CB-0F66-E9DC-626993B46EAD}" name="Baumans">
+          <FILE id="eTg79x" name="Baumans-Regular.ttf" compile="0" resource="1"
+                file="Resources/Fonts/Baumans/Baumans-Regular.ttf"/>
+          <FILE id="Iyi4iZ" name="OFL.txt" compile="0" resource="1" file="Resources/Fonts/Baumans/OFL.txt"/>
+        </GROUP>
         <GROUP id="{4C600E2F-8188-272F-4367-76DC8ACA8D3F}" name="Major_Mono_Display">
           <FILE id="agJriI" name="MajorMonoDisplay-Regular.ttf" compile="0" resource="1"
                 file="Resources/Fonts/Major_Mono_Display/MajorMonoDisplay-Regular.ttf"/>
@@ -26,6 +31,7 @@
     <GROUP id="{9E127398-CFD3-AC0E-8A77-8431B6C849FF}" name="Source">
       <GROUP id="{5092F9D4-5861-FF0F-78AF-28E6343FF639}" name="UI">
         <FILE id="DgVE7w" name="ControlGroup.h" compile="0" resource="0" file="Source/UI/ControlGroup.h"/>
+        <FILE id="n87Hqb" name="HistoryData.h" compile="0" resource="0" file="Source/UI/HistoryData.h"/>
         <FILE id="a2KJIe" name="HistoryView.h" compile="0" resource="0" file="Source/UI/HistoryView.h"/>
         <FILE id="jaVwaZ" name="LayoutScale.h" compile="0" resource="0" file="Source/UI/LayoutScale.h"/>
         <FILE id="ZrbWvd" name="LoudnessEditorView.h" compile="0" resource="0"
