@@ -1,11 +1,12 @@
 #pragma once
 
 #include "UiCommon.h"
+#include <optional>
 #include <utility>
 
 namespace loudness::ui
 {
-class ValueDial : public juce::Component
+class ValueDial : public juce::Slider, private juce::Timer
 {
 public:
     enum class Shape { radial, vertical };
@@ -19,169 +20,436 @@ public:
     };
 
     ValueDial(const Fonts& fontsToUse, juce::String titleToUse, Style styleToUse)
-        : fonts(fontsToUse), title(std::move(titleToUse)),
-          face(fonts, std::move(styleToUse))
+        : juce::Slider(titleToUse), fonts(fontsToUse), title(std::move(titleToUse)),
+          style(std::move(styleToUse))
     {
-        setName(title);
-        face.setName(title);
-        addAndMakeVisible(face);
-        face.setSliderStyle(juce::Slider::RotaryVerticalDrag);
-        face.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-        face.setRotaryParameters(juce::MathConstants<float>::pi,
-                                  3.0f * juce::MathConstants<float>::pi, true);
-        face.setNumDecimalPlacesToDisplay(face.style.decimalPlaces);
-        face.setTextValueSuffix(face.style.units);
-        // The native Slider owns the value, but editing is opt-in for this prototype.
-        setEditingEnabled(false);
+        setTitle(title);
+        setSliderStyle(juce::Slider::RotaryVerticalDrag);
+        setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+        setNumDecimalPlacesToDisplay(style.decimalPlaces);
+        setTextValueSuffix(style.units);
+        setWantsKeyboardFocus(true);
+        setScrollWheelEnabled(false);
+
+        editor.setName(title + " value");
+        editor.setTitle(title + " value");
+        editor.setJustification(juce::Justification::centred);
+        editor.setSelectAllWhenFocused(true);
+        editor.setIndents(2, 0);
+        editor.setBorder(juce::BorderSize<int>(2));
+        editor.setInputRestrictions(32, "0123456789.-+");
+        editor.setColour(juce::TextEditor::backgroundColourId, colours::plot);
+        editor.setColour(juce::TextEditor::textColourId, style.accent);
+        editor.setColour(juce::TextEditor::outlineColourId, colours::track);
+        editor.setColour(juce::TextEditor::focusedOutlineColourId, style.accent);
+        editor.onReturnKey = [this] { finishEditing(true, true); };
+        editor.onEscapeKey = [this] { finishEditing(false, true); };
+        editor.onFocusLost = [this]
+        {
+            if (!editor.hasKeyboardFocus(true)) finishEditing(true, false);
+        };
+        addChildComponent(editor);
+    }
+
+    ~ValueDial() override
+    {
+        stopTimer();
+        editor.onReturnKey = nullptr;
+        editor.onEscapeKey = nullptr;
+        editor.onFocusLost = nullptr;
+        drag.reset();
     }
 
     void setRange(double minimum, double maximum, double step = 0.0)
     {
         jassert(maximum > minimum);
         if (maximum <= minimum) return;
-        face.setRange(minimum, maximum, step);
-        face.setNumDecimalPlacesToDisplay(face.style.decimalPlaces);
-        face.repaint();
+        juce::Slider::setRange(minimum, maximum, step);
+        setNumDecimalPlacesToDisplay(style.decimalPlaces);
+        // Some mobile decimal keyboards have no minus key.
+        editor.setKeyboardType(minimum < 0.0 ? juce::TextInputTarget::textKeyboard
+                                            : juce::TextInputTarget::decimalKeyboard);
+        repaint();
     }
 
-    void setValue(double value, juce::NotificationType notification = juce::dontSendNotification)
+    void setDefaultValue(double value) { setDoubleClickReturnValue(true, value); }
+
+    // Keep the existing binding API; ValueDial is now itself the native Slider.
+    juce::Slider& getSlider() { return *this; }
+    const juce::Slider& getSlider() const { return *this; }
+
+    // A constraint on user interaction and presentation, not on the host's range.
+    // The host may retain a requested value above this maximum.
+    void setUserMaximum(std::optional<double> maximum)
     {
-        face.setValue(value, notification);
-        face.repaint();
+        if (userMaximum == maximum) return;
+        userMaximum = maximum;
+        if (activeSource)
+            dragAmount = juce::jmin(dragAmount, valueToProportionOfLength(getUserMaximum()));
+        repaint();
     }
 
-    double getValue() const { return face.getValue(); }
-
-    void setEditingEnabled(bool enabled)
+    // Used by read-only linked controls. Does not update the Slider or its attachment.
+    void setDisplayOverride(std::optional<double> value)
     {
-        editingEnabled = enabled;
-        face.setEnabled(enabled);
-        face.setWantsKeyboardFocus(enabled);
-        face.setInterceptsMouseClicks(enabled, enabled);
-        face.repaint();
+        if (displayOverride == value) return;
+        displayOverride = value;
+        repaint();
     }
 
-    bool isEditingEnabled() const { return editingEnabled; }
+    double getDisplayedValue() const
+    {
+        return juce::jlimit(getMinimum(), getUserMaximum(), displayOverride.value_or(getValue()));
+    }
 
-    // The next iteration can bind APVTS SliderAttachment to this exact Slider.
-    juce::Slider& getSlider() { return face; }
-    const juce::Slider& getSlider() const { return face; }
+    void endInteraction() { cancelInteraction(); }
 
     void paint(juce::Graphics& g) override
     {
         g.setColour(colours::text);
-        g.setFont(fonts.make(face.style.shape == Shape::radial ? 21.0f : 15.0f));
+        g.setFont(fonts.make(style.shape == Shape::radial ? 21.0f : 15.0f));
         g.drawFittedText(title, getLocalBounds().removeFromTop(labelHeight()),
                          juce::Justification::centred, 1);
+        const auto geometry = getGeometry();
+        if (geometry.bounds.isEmpty()) return;
+        const auto amount = static_cast<float>(juce::jlimit(0.0, 1.0,
+                                                valueToProportionOfLength(getDisplayedValue())));
+        if (style.shape == Shape::radial)
+            drawRadial(g, geometry, amount);
+        else
+            drawVertical(g, geometry, amount);
+
+        if (!editor.isVisible())
+        {
+            g.setColour(style.accent);
+            g.setFont(fonts.make(geometry.fontHeight));
+            g.drawFittedText(getDisplayText(activeSource.has_value()), geometry.valueBounds.toNearestInt(),
+                             juce::Justification::centred, 1, 0.6f);
+        }
     }
 
     void resized() override
     {
-        auto bounds = getLocalBounds();
-        bounds.removeFromTop(labelHeight());
-        face.setBounds(bounds.reduced(3));
+        juce::Slider::resized();
+        const auto geometry = getGeometry();
+        editor.setBounds(geometry.valueBounds.toNearestInt());
+        if (geometry.fontHeight > 0.0f)
+            editor.setFont(fonts.make(geometry.fontHeight));
+    }
+
+    void mouseEnter(const juce::MouseEvent& e) override { mouseMove(e); }
+    void mouseMove(const juce::MouseEvent& e) override
+    {
+        if (e.source.canHover())
+            setMouseCursor(isEnabled() && isOverValue(e.position)
+                ? juce::MouseCursor::IBeamCursor : juce::MouseCursor::NormalCursor);
+    }
+    void mouseExit(const juce::MouseEvent&) override
+    {
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+    }
+
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (!isEnabled() || activeSource || (!e.mods.isLeftButtonDown() && e.source.isMouse()))
+            return;
+        stopTimer();
+        if (editor.isVisible()) finishEditing(true, false);
+        grabKeyboardFocus();
+        activeSource = e.source;
+        lastPosition = e.position;
+        pressedValue = isOverValue(e.position);
+        dragAmount = valueToProportionOfLength(getDisplayedValue());
+        repaint();
+    }
+
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (!activeSource || *activeSource != e.source || !isEnabled()) return;
+        if (!drag)
+        {
+            // Small movements are taps, not edits. The same rule applies to touch.
+            if (e.position.getDistanceFrom(lastPosition) < 4.0f) return;
+            drag.emplace(*this);
+            setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
+        }
+        const auto sensitivity = e.mods.isShiftDown() ? 0.1 : 1.0;
+        dragAmount = juce::jlimit(0.0, valueToProportionOfLength(getUserMaximum()), dragAmount
+                    + (lastPosition.y - e.position.y) * sensitivity / dragDistance);
+        lastPosition = e.position;
+        setValue(juce::jmin(proportionOfLengthToValue(dragAmount), getUserMaximum()),
+                 juce::sendNotificationSync);
+    }
+
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        if (!activeSource || *activeSource != e.source) return;
+        const bool wasDragged = drag.has_value() || e.mouseWasDraggedSinceMouseDown();
+        activeSource.reset();
+        drag.reset();
+        if (!wasDragged && isEnabled() && getLocalBounds().toFloat().contains(e.position))
+        {
+            if (e.getNumberOfClicks() >= 2)
+            {
+                if (isDoubleClickReturnEnabled()) applyUserValue(getDoubleClickReturnValue());
+            }
+            else if (pressedValue && isOverValue(e.position))
+            {
+                // A double-click must reset even when it is over the number.
+                // Wait only for the platform's double-click window, not an update loop.
+                startTimer(juce::jmax(1, juce::MouseEvent::getDoubleClickTimeout()
+                                          - e.getLengthOfMousePress()));
+            }
+        }
+        mouseMove(e);
+        repaint();
+    }
+
+    // Reset is handled on release so a second press can still become a drag.
+    void mouseDoubleClick(const juce::MouseEvent&) override {}
+
+    bool keyPressed(const juce::KeyPress& key) override
+    {
+        if (!isEnabled() || activeSource) return false;
+        if (key == juce::KeyPress::returnKey)
+        {
+            stopTimer();
+            beginEditing();
+            return true;
+        }
+        const auto code = key.getKeyCode();
+        if (code == juce::KeyPress::homeKey || code == juce::KeyPress::endKey)
+        {
+            stopTimer();
+            applyUserValue(code == juce::KeyPress::homeKey ? getMinimum() : getMaximum());
+            return true;
+        }
+        if (code == juce::KeyPress::upKey || code == juce::KeyPress::rightKey
+            || code == juce::KeyPress::downKey || code == juce::KeyPress::leftKey)
+        {
+            stopTimer();
+            const auto direction = code == juce::KeyPress::upKey || code == juce::KeyPress::rightKey ? 1.0 : -1.0;
+            const auto step = getInterval() > 0.0 ? getInterval()
+                : (getMaximum() - getMinimum()) * (key.getModifiers().isShiftDown() ? 0.001 : 0.01);
+            applyUserValue(getDisplayedValue() + direction * step);
+            return true;
+        }
+        return false;
+    }
+
+    void enablementChanged() override
+    {
+        juce::Slider::enablementChanged();
+        if (!isEnabled()) cancelInteraction();
+    }
+
+    void visibilityChanged() override
+    {
+        if (!isShowing()) cancelInteraction();
+    }
+
+    void focusGained(FocusChangeType cause) override
+    {
+        juce::Slider::focusGained(cause);
+        repaint();
+    }
+
+    void focusLost(FocusChangeType cause) override
+    {
+        stopTimer();
+        juce::Slider::focusLost(cause);
+        repaint();
     }
 
 private:
-    class Face final : public juce::Slider
+    struct Geometry
     {
-    public:
-        Face(const Fonts& fontsToUse, Style styleToUse)
-            : style(std::move(styleToUse)), fonts(fontsToUse) {}
-
-        void paint(juce::Graphics& g) override
-        {
-            const auto bounds = getLocalBounds().toFloat().reduced(3.0f);
-            if (bounds.isEmpty()) return;
-            const auto value = juce::jlimit(0.0, 1.0,
-                                            valueToProportionOfLength(getValue()));
-            const auto amount = static_cast<float>(value);
-            if (style.shape == Shape::radial)
-                drawRadial(g, bounds, amount);
-            else
-                drawVertical(g, bounds, amount);
-        }
-
-        Style style;
-
-    private:
-        void drawRadial(juce::Graphics& g, juce::Rectangle<float> bounds, float amount)
-        {
-            const auto centre = bounds.getCentre();
-            const auto diameter = juce::jmin(bounds.getWidth(), bounds.getHeight());
-            const auto thickness = diameter * 0.065f;
-            const auto radius = (diameter - thickness) * 0.5f;
-            const juce::Rectangle<float> disc(centre.x - radius, centre.y - radius,
-                                               2.0f * radius, 2.0f * radius);
-            g.setColour(colours::plot);
-            g.fillEllipse(disc);
-            g.setColour(colours::track);
-            g.drawEllipse(disc, thickness);
-
-            g.setColour(style.accent);
-            if (amount >= 1.0f)
-                g.drawEllipse(disc, thickness);
-            else if (amount > 0.0f)
-            {
-                juce::Path arc;
-                constexpr auto pi = juce::MathConstants<float>::pi;
-                arc.addCentredArc(centre.x, centre.y, radius, radius, 0.0f,
-                                  pi, pi + juce::MathConstants<float>::twoPi * amount, true);
-                g.strokePath(arc, juce::PathStrokeType(thickness,
-                             juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-            }
-            drawValue(g, disc.reduced(thickness + 3.0f), diameter * 0.18f, style.accent);
-            if (hasKeyboardFocus(false))
-            {
-                g.setColour(colours::text.withAlpha(0.8f));
-                g.drawEllipse(disc.reduced(thickness), 1.0f);
-            }
-        }
-
-        void drawVertical(juce::Graphics& g, juce::Rectangle<float> bounds, float amount)
-        {
-            // Slight stadium, approximately 1.2:1, not a long horizontal slider.
-            const auto height = juce::jmin(bounds.getHeight(), bounds.getWidth() / 1.2f);
-            const auto shapeBounds = bounds.withSizeKeepingCentre(height * 1.2f, height);
-            const auto radius = height * 0.5f;
-            juce::Path stadium;
-            stadium.addRoundedRectangle(shapeBounds, radius);
-            g.setColour(colours::plot);
-            g.fillPath(stadium);
-
-            if (amount > 0.0f)
-            {
-                juce::Graphics::ScopedSaveState save(g);
-                g.reduceClipRegion(stadium);
-                g.setColour(style.accent.withAlpha(0.30f));
-                g.fillRect(shapeBounds.withTrimmedTop(height * (1.0f - amount)));
-            }
-            g.setColour(style.accent);
-            g.strokePath(stadium, juce::PathStrokeType(2.0f));
-            drawValue(g, shapeBounds.reduced(6.0f, 2.0f), height * 0.29f, colours::text);
-            if (hasKeyboardFocus(false))
-            {
-                g.setColour(colours::text);
-                g.drawRoundedRectangle(shapeBounds.reduced(3.0f), juce::jmax(0.0f, radius - 3.0f), 1.0f);
-            }
-        }
-
-        void drawValue(juce::Graphics& g, juce::Rectangle<float> bounds,
-                       float fontHeight, juce::Colour colour)
-        {
-            g.setColour(colour);
-            g.setFont(fonts.make(fontHeight));
-            g.drawFittedText(getTextFromValue(getValue()), bounds.toNearestInt(),
-                             juce::Justification::centred, 1, 0.6f);
-        }
-
-        const Fonts& fonts;
+        juce::Rectangle<float> bounds, valueBounds;
+        float thickness = 0.0f, fontHeight = 0.0f;
     };
 
-    int labelHeight() const { return face.style.shape == Shape::radial ? 28 : 24; }
+    Geometry getGeometry() const
+    {
+        auto bounds = getLocalBounds().withTrimmedTop(labelHeight()).toFloat().reduced(6.0f);
+        if (bounds.isEmpty()) return {};
+        const bool radial = style.shape == Shape::radial;
+        const auto aspect = radial ? 1.0f : 1.2f;
+        const auto height = juce::jmin(bounds.getHeight(), bounds.getWidth() / aspect);
+        const auto thickness = height * 0.065f;
+        auto shape = bounds.withSizeKeepingCentre(height * aspect, height).reduced(thickness * 0.5f);
+        const auto fontHeight = height * (radial ? 0.18f : 0.29f);
+        auto value = shape.withSizeKeepingCentre(juce::jmax(1.0f, shape.getWidth() - 2.0f * (thickness + 3.0f)),
+                                                 juce::jmin(shape.getHeight(), fontHeight * 1.4f));
+        return { shape, value, thickness, fontHeight };
+    }
+
+    void drawRadial(juce::Graphics& g, const Geometry& geometry, float amount)
+    {
+        const auto disc = geometry.bounds;
+        const auto centre = disc.getCentre();
+        const auto radius = disc.getWidth() * 0.5f;
+        const auto thickness = geometry.thickness;
+        g.setColour(colours::plot);
+        g.fillEllipse(disc);
+        g.setColour(colours::track);
+        g.drawEllipse(disc, thickness);
+
+        g.setColour(style.accent);
+        if (amount >= 1.0f)
+            g.drawEllipse(disc, thickness);
+        else if (amount > 0.0f)
+        {
+            juce::Path arc;
+            constexpr auto pi = juce::MathConstants<float>::pi;
+            arc.addCentredArc(centre.x, centre.y, radius, radius, 0.0f,
+                              pi, pi + juce::MathConstants<float>::twoPi * amount, true);
+            g.strokePath(arc, juce::PathStrokeType(thickness,
+                         juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        if (hasKeyboardFocus(false))
+        {
+            g.setColour(colours::text.withAlpha(0.8f));
+            g.drawEllipse(disc.reduced(thickness), 1.0f);
+        }
+    }
+
+    void drawVertical(juce::Graphics& g, const Geometry& geometry, float amount)
+    {
+        const auto shapeBounds = geometry.bounds;
+        const auto thickness = geometry.thickness;
+        const auto radius = shapeBounds.getHeight() * 0.5f;
+        juce::Path stadium;
+        stadium.addRoundedRectangle(shapeBounds, radius);
+        g.setColour(colours::plot);
+        g.fillPath(stadium);
+        g.setColour(colours::track);
+        g.strokePath(stadium, juce::PathStrokeType(thickness));
+
+        if (amount > 0.0f)
+        {
+            juce::Graphics::ScopedSaveState save(g);
+            // Clip the stroke, not the interior. Include both halves of the stroke.
+            const auto outer = shapeBounds.expanded(thickness * 0.5f);
+            if (amount < 1.0f)
+            {
+                juce::Path clip;
+                clip.addRectangle(outer.withTrimmedTop(outer.getHeight() * (1.0f - amount)));
+                g.reduceClipRegion(clip);
+            }
+            g.setColour(style.accent);
+            g.strokePath(stadium, juce::PathStrokeType(thickness));
+        }
+        if (hasKeyboardFocus(false))
+        {
+            g.setColour(colours::text.withAlpha(0.8f));
+            g.drawRoundedRectangle(shapeBounds.reduced(thickness),
+                                   juce::jmax(0.0f, radius - thickness), 1.0f);
+        }
+    }
+
+    double getUserMaximum() const
+    {
+        return juce::jlimit(getMinimum(), getMaximum(), userMaximum.value_or(getMaximum()));
+    }
+
+    juce::String getDisplayText(bool held = false) const
+    {
+        const auto decimalPlaces = held ? 2 : 1;
+        auto text = juce::String(getDisplayedValue(), decimalPlaces);
+
+        if (!held)
+            text = text.trimCharactersAtEnd("0").trimCharactersAtEnd(".");
+
+        if (text.startsWithChar('-') && text.getDoubleValue() == 0.0)
+            text = text.substring(1);
+
+        return held ? text : text + style.units;
+    }
+
+    bool isOverValue(juce::Point<float> position)
+    {
+        const auto geometry = getGeometry();
+        if (!geometry.valueBounds.contains(position)) return false;
+        juce::GlyphArrangement glyphs;
+        glyphs.addLineOfText(fonts.make(geometry.fontHeight), getDisplayText(), 0.0f, 0.0f);
+        const auto textWidth = glyphs.getBoundingBox(0, -1, true).getWidth();
+        const auto width = juce::jmin(geometry.valueBounds.getWidth(), juce::jmax(32.0f, textWidth + 8.0f));
+        return geometry.valueBounds.withSizeKeepingCentre(width, geometry.valueBounds.getHeight()).contains(position);
+    }
+
+    void timerCallback() override
+    {
+        stopTimer();
+        if (isEnabled() && isShowing() && hasKeyboardFocus(false) && !activeSource)
+            beginEditing();
+    }
+
+    void beginEditing()
+    {
+        if (editor.isVisible() || !isEnabled()) return;
+        initialEditText = juce::String(getDisplayedValue(), 3);
+        editor.setText(initialEditText, false);
+        editor.setVisible(true);
+        editor.toFront(false);
+        editor.grabKeyboardFocus();
+        editor.selectAll();
+        repaint();
+    }
+
+    void finishEditing(bool commit, bool restoreFocus)
+    {
+        if (!editor.isVisible()) return;
+        const auto text = editor.getText().trim();
+        editor.setVisible(false); // Prevent recursive focus-loss commits.
+        // Opening/closing the rounded readout must not quantise the actual parameter.
+        if (commit && isEnabled() && text != initialEditText && isValidNumber(text))
+            applyUserValue(text.getDoubleValue());
+        if (restoreFocus && isEnabled() && isShowing()) grabKeyboardFocus();
+        repaint();
+    }
+
+    static bool isValidNumber(const juce::String& text)
+    {
+        bool digit = false, dot = false;
+        for (int i = 0; i < text.length(); ++i)
+        {
+            const auto c = text[i];
+            if (c >= '0' && c <= '9') digit = true;
+            else if (c == '.' && !dot) dot = true;
+            else if ((c == '+' || c == '-') && i == 0) {}
+            else return false;
+        }
+        return digit && std::isfinite(text.getDoubleValue());
+    }
+
+    void applyUserValue(double value)
+    {
+        const ScopedDragNotification gesture(*this);
+        setValue(juce::jlimit(getMinimum(), getUserMaximum(), value), juce::sendNotificationSync);
+    }
+
+    void cancelInteraction()
+    {
+        stopTimer();
+        activeSource.reset();
+        drag.reset();
+        finishEditing(false, false);
+        setMouseCursor(juce::MouseCursor::NormalCursor);
+        repaint();
+    }
+
+    int labelHeight() const { return style.shape == Shape::radial ? 28 : 24; }
+    static constexpr double dragDistance = 240.0;
     const Fonts& fonts;
     juce::String title;
-    Face face;
-    bool editingEnabled = false;
+    Style style;
+    juce::TextEditor editor;
+    juce::String initialEditText;
+    std::optional<double> userMaximum, displayOverride;
+    std::optional<juce::MouseInputSource> activeSource;
+    std::optional<ScopedDragNotification> drag;
+    juce::Point<float> lastPosition;
+    double dragAmount = 0.0;
+    bool pressedValue = false;
 };
 }

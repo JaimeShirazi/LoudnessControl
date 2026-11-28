@@ -9,32 +9,46 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
+#include <BinaryData.h>
+
+namespace
+{
+loudness::ui::Fonts makeFonts()
+{
+    loudness::ui::Fonts fonts;
+
+    fonts.headerBold =
+        juce::Typeface::createSystemTypefaceFor(
+            BinaryData::SyncopateBold_ttf,
+            BinaryData::SyncopateBold_ttfSize
+        );
+
+    fonts.headerRegular =
+        juce::Typeface::createSystemTypefaceFor(
+            BinaryData::SyncopateRegular_ttf,
+            BinaryData::SyncopateRegular_ttfSize
+        );
+
+    fonts.headerVersion =
+        juce::Typeface::createSystemTypefaceFor(
+            BinaryData::MajorMonoDisplayRegular_ttf,
+            BinaryData::MajorMonoDisplayRegular_ttfSize
+        );
+    return fonts;
+}
+}
+
 //==============================================================================
 LoudnessControlAudioProcessorEditor::LoudnessControlAudioProcessorEditor (LoudnessControlAudioProcessor& p)
-    : AudioProcessorEditor (&p), audioProcessor (p)
+    : AudioProcessorEditor (&p), view (p.parameters, makeFonts())
 {
-    // Make sure that before the constructor has finished, you've set the
-    // editor's size to whatever you need it to be.
-    setSize (400, 300);
-}
-
-LoudnessControlAudioProcessorEditor::~LoudnessControlAudioProcessorEditor()
-{
-}
-
-//==============================================================================
-void LoudnessControlAudioProcessorEditor::paint (juce::Graphics& g)
-{
-    // (Our component is opaque, so we must completely fill the background with a solid colour)
-    g.fillAll (getLookAndFeel().findColour (juce::ResizableWindow::backgroundColourId));
-
-    g.setColour (juce::Colours::white);
-    g.setFont (juce::FontOptions (15.0f));
-    g.drawFittedText ("Hello World!", getLocalBounds(), juce::Justification::centred, 1);
+    addAndMakeVisible(view);
+    setResizable(true, true);
+    setResizeLimits(320, 260, 4096, 4096);
+    setSize(1120, 780);
 }
 
 void LoudnessControlAudioProcessorEditor::resized()
 {
-    // This is generally where you'll want to lay out the positions of any
-    // subcomponents in your editor..
+    view.setBounds(getLocalBounds());
 }

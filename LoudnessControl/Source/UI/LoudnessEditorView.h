@@ -1,18 +1,21 @@
 #pragma once
 
+#include "../Parameters.h"
 #include "ControlGroup.h"
 #include "HistoryView.h"
 #include "LayoutScale.h"
 #include "SettingsOverlay.h"
 #include "ValueDial.h"
 #include <array>
+#include <memory>
+#include <optional>
 
 namespace loudness::ui
 {
 class LoudnessEditorView : public juce::Component
 {
 public:
-    enum class DialId { target, speed, downward, upward, silence, pregain, limiterTarget, limiterSpeed };
+    using DialId = parameters::DialId;
 
     // Sizes are logical UI units. Change these to adjust the layout, not the scale formula.
     struct Layout
@@ -25,19 +28,21 @@ public:
         int smallDialHeight = 104;
     };
 
-    explicit LoudnessEditorView(Fonts fontsToUse = {}, juce::String version = "v1.0")
-        : LoudnessEditorView(std::move(fontsToUse), std::move(version), Layout{}) {}
+    explicit LoudnessEditorView(juce::AudioProcessorValueTreeState& state,
+                                Fonts fontsToUse = {}, juce::String version = "v1.0")
+        : LoudnessEditorView(state, std::move(fontsToUse), std::move(version), Layout{}) {}
 
-    LoudnessEditorView(Fonts fontsToUse, juce::String version, Layout layoutToUse)
+    LoudnessEditorView(juce::AudioProcessorValueTreeState& state,
+                       Fonts fontsToUse, juce::String version, Layout layoutToUse)
         : fonts(std::move(fontsToUse)), layout(layoutToUse),
-          target(fonts, "Target", { ValueDial::Shape::radial, colours::target, " LUFS", 0 }),
-          speed(fonts, "Speed", { ValueDial::Shape::radial, colours::neutral, "%", 0 }),
-          downward(fonts, "Downward", { ValueDial::Shape::radial, colours::downward, "%", 0 }),
-          upward(fonts, "Upward", { ValueDial::Shape::radial, colours::upward, "%", 0 }),
-          silence(fonts, "Silence", { ValueDial::Shape::vertical, colours::silence, " LUFS", 0 }),
-          pregain(fonts, "Pregain", { ValueDial::Shape::vertical, colours::pregain, " dB", 1 }),
-          limiterTarget(fonts, "Target", { ValueDial::Shape::vertical, colours::neutral, " dB", 1 }),
-          limiterSpeed(fonts, "Speed", { ValueDial::Shape::vertical, colours::neutral, "%", 0 }),
+          target(fonts, "Target", dialStyle(DialId::target, ValueDial::Shape::radial, colours::target)),
+          speed(fonts, "Speed", dialStyle(DialId::speed, ValueDial::Shape::radial, colours::neutral)),
+          downward(fonts, "Downward", dialStyle(DialId::downward, ValueDial::Shape::radial, colours::downward)),
+          upward(fonts, "Upward", dialStyle(DialId::upward, ValueDial::Shape::radial, colours::upward)),
+          silence(fonts, "Silence", dialStyle(DialId::silence, ValueDial::Shape::vertical, colours::silence)),
+          pregain(fonts, "Pregain", dialStyle(DialId::pregain, ValueDial::Shape::vertical, colours::pregain)),
+          limiterTarget(fonts, "Target", dialStyle(DialId::limiterTarget, ValueDial::Shape::vertical, colours::neutral)),
+          limiterSpeed(fonts, "Speed", dialStyle(DialId::limiterSpeed, ValueDial::Shape::vertical, colours::neutral)),
           titleBar(fonts, "LOUDNESS Control", std::move(version), titleStyle(), loudness::ui::Fonts::Style::headerBold, loudness::ui::Fonts::Style::headerVersion),
           algorithm(fonts, "Algorithm", {}, verticalStyle()),
           compress(fonts, "Compress", {}, verticalStyle()),
@@ -61,23 +66,38 @@ public:
         limit.addControl(limiterTarget, layout.smallDialHeight);
         limit.addControl(limiterSpeed, layout.smallDialHeight);
 
-        // Temporary ranges and values, subject to change.
-        initialise(target, -30.0, -6.0, 1.0, -14.0);
-        initialise(speed, 0.0, 100.0, 1.0, 50.0);
-        initialise(downward, 0.0, 100.0, 1.0, 50.0);
-        initialise(upward, 0.0, 100.0, 1.0, 50.0);
-        initialise(silence, -70.0, -10.0, 1.0, -40.0);
-        initialise(pregain, -12.0, 12.0, 0.1, 2.0);
-        initialise(limiterTarget, -12.0, 0.0, 0.1, -1.0);
-        initialise(limiterSpeed, 0.0, 100.0, 1.0, 50.0);
+        for (std::size_t i = 0; i < parameters::dials.size(); ++i)
+        {
+            const auto& spec = parameters::dials[i];
+            auto& dial = getDial(static_cast<DialId>(i));
+            dial.setRange(spec.minimum, spec.maximum, 0.0);
+            // The attachment sets the current value, range and double-click default.
+            dialAttachments[i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
+                state, spec.id, dial.getSlider());
+        }
+        attachToggle(state, parameters::ToggleId::silenceEnabled, getSilenceButton());
+        attachToggle(state, parameters::ToggleId::limiterEnabled, getLimiterButton());
+        attachToggle(state, parameters::ToggleId::limiterSpeedLinked, getLimiterLinkButton());
+
+        // Native attachments notify listeners for host playback and state restore too.
+        target.onValueChange = [this] { refreshDependentControls(); };
+        speed.onValueChange = [this] { refreshDependentControls(); };
+        silence.onValueChange = [this] { refreshDependentControls(); };
 
         getSettingsButton().onClick = [this] { showSettings(true); };
-        getSilenceButton().onClick = [this] { refreshToggleAppearance(); };
-        getLimiterButton().onClick = [this] { refreshToggleAppearance(); };
-        getLimiterLinkButton().onClick = [this] { refreshToggleAppearance(); };
+        getSilenceButton().onClick = [this] { refreshDependentControls(); };
+        getLimiterButton().onClick = [this] { refreshDependentControls(); };
+        getLimiterLinkButton().onClick = [this] { refreshDependentControls(); };
         settings.onScaleChanged = [this](double value) { setBaseScale(value); };
         settings.onDismiss = [this] { showSettings(false); };
-        refreshToggleAppearance();
+        refreshDependentControls();
+    }
+
+    ~LoudnessEditorView() override
+    {
+        // End any open gesture while the parameter attachments still exist.
+        for (std::size_t i = 0; i < parameters::dials.size(); ++i)
+            getDial(static_cast<DialId>(i)).endInteraction();
     }
 
     ValueDial& getDial(DialId id)
@@ -102,13 +122,25 @@ public:
     juce::Button& getLimiterLinkButton(){ return *limit.getRightButton(); }
     juce::Button& getSettingsButton()   { return *titleBar.getRightButton(); }
     
-    // Temporary toggle visualisation, subject to replacement when logic is implemented.
-    void refreshToggleAppearance()
+    void refreshDependentControls()
     {
-        silence.setAlpha(getSilenceButton().getToggleState() ? 1.0f : 0.45f);
+        const bool silenceOn = getSilenceButton().getToggleState();
         const bool limiterOn = getLimiterButton().getToggleState();
+        const bool linked = getLimiterLinkButton().getToggleState();
+        const bool speedEditable = limiterOn && !linked;
+
+        // Never push an effective value into an unrelated automation parameter.
+        silence.setUserMaximum(target.getValue());
+        limiterSpeed.setDisplayOverride(linked ? std::optional<double>{ speed.getValue() } : std::nullopt);
+        history.setThresholds(target.getValue(),
+                              parameters::effectiveSilence(silence.getValue(), target.getValue()),
+                              silenceOn);
+        silence.setEnabled(silenceOn);
+        silence.setAlpha(silenceOn ? 1.0f : 0.45f);
+        limiterTarget.setEnabled(limiterOn);
         limiterTarget.setAlpha(limiterOn ? 1.0f : 0.45f);
-        limiterSpeed.setAlpha(limiterOn && !getLimiterLinkButton().getToggleState() ? 1.0f : 0.45f);
+        limiterSpeed.setEnabled(speedEditable);
+        limiterSpeed.setAlpha(speedEditable ? 1.0f : 0.45f);
     }
 
     double getBaseScale() const { return baseScale; }
@@ -174,10 +206,18 @@ private:
             getSettingsButton().grabKeyboardFocus();
     }
 
-    static void initialise(ValueDial& dial, double low, double high, double step, double value)
+    void attachToggle(juce::AudioProcessorValueTreeState& state, parameters::ToggleId id,
+                      juce::Button& button)
     {
-        dial.setRange(low, high, step);
-        dial.setValue(value);
+        toggleAttachments[static_cast<std::size_t>(id)] =
+            std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+                state, parameters::spec(id).id, button);
+    }
+
+    static ValueDial::Style dialStyle(DialId id, ValueDial::Shape shape, juce::Colour accent)
+    {
+        const juce::String units(parameters::spec(id).units);
+        return { shape, accent, units == "%" ? units : juce::String(" ") + units, 1 };
     }
 
     static ControlGroup::Style verticalStyle() { return {}; }
@@ -217,5 +257,10 @@ private:
     ControlGroup titleBar, algorithm, compress, utilities, limit;
     HistoryView history;
     SettingsOverlay settings;
+    // Destroy attachments before the controls they reference.
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,
+               parameters::dials.size()> dialAttachments;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>,
+               parameters::toggles.size()> toggleAttachments;
 };
 }

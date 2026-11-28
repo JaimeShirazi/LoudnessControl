@@ -9,6 +9,8 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "Parameters.h"
+#include <atomic>
 
 //==============================================================================
 /**
@@ -54,7 +56,15 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
+    // The processor owns automation and state independently of the editor.
+    juce::AudioProcessorValueTreeState parameters;
+    loudness::parameters::Values getParameterValues() const noexcept;
+
 private:
+    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    std::array<std::atomic<float>*, loudness::parameters::dials.size()> rawDials {};
+    std::array<std::atomic<float>*, loudness::parameters::toggles.size()> rawToggles {};
+
     //==============================================================================
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LoudnessControlAudioProcessor)
 };

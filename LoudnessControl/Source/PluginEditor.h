@@ -10,6 +10,7 @@
 
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
+#include "UI/LoudnessEditorView.h"
 
 //==============================================================================
 /**
@@ -18,16 +19,13 @@ class LoudnessControlAudioProcessorEditor  : public juce::AudioProcessorEditor
 {
 public:
     LoudnessControlAudioProcessorEditor (LoudnessControlAudioProcessor&);
-    ~LoudnessControlAudioProcessorEditor() override;
 
     //==============================================================================
-    void paint (juce::Graphics&) override;
     void resized() override;
+    loudness::ui::LoudnessEditorView& getView() { return view; }
 
 private:
-    // This reference is provided as a quick way for your editor to
-    // access the processor object that created it.
-    LoudnessControlAudioProcessor& audioProcessor;
+    loudness::ui::LoudnessEditorView view;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LoudnessControlAudioProcessorEditor)
 };

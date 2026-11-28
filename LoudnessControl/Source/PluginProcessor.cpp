@@ -8,8 +8,6 @@
 
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
-#include "UI/PreviewEditor.h"
-#include <BinaryData.h>
 
 //==============================================================================
 LoudnessControlAudioProcessor::LoudnessControlAudioProcessor()
@@ -21,9 +19,16 @@ LoudnessControlAudioProcessor::LoudnessControlAudioProcessor()
                       #endif
                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
                      #endif
-                       )
+                       ),
+#else
+     :
 #endif
+       parameters (*this, nullptr, "LoudnessControlParameters", createParameterLayout())
 {
+    for (std::size_t i = 0; i < rawDials.size(); ++i)
+        rawDials[i] = parameters.getRawParameterValue(loudness::parameters::dials[i].id);
+    for (std::size_t i = 0; i < rawToggles.size(); ++i)
+        rawToggles[i] = parameters.getRawParameterValue(loudness::parameters::toggles[i].id);
 }
 
 LoudnessControlAudioProcessor::~LoudnessControlAudioProcessor()
@@ -31,6 +36,43 @@ LoudnessControlAudioProcessor::~LoudnessControlAudioProcessor()
 }
 
 //==============================================================================
+juce::AudioProcessorValueTreeState::ParameterLayout LoudnessControlAudioProcessor::createParameterLayout()
+{
+    juce::AudioProcessorValueTreeState::ParameterLayout layout;
+    for (const auto& spec : loudness::parameters::dials)
+    {
+        layout.add(std::make_unique<juce::AudioParameterFloat>(
+            juce::ParameterID { spec.id, 1 }, spec.name,
+            juce::NormalisableRange<float> { spec.minimum, spec.maximum, 0.0f },
+            spec.defaultValue,
+            juce::AudioParameterFloatAttributes().withLabel(spec.units)));
+    }
+    for (const auto& spec : loudness::parameters::toggles)
+        layout.add(std::make_unique<juce::AudioParameterBool>(
+            juce::ParameterID { spec.id, 1 }, spec.name, spec.defaultValue));
+    return layout;
+}
+
+loudness::parameters::Values LoudnessControlAudioProcessor::getParameterValues() const noexcept
+{
+    using namespace loudness::parameters;
+    const auto dial = [this](DialId id) noexcept
+    {
+        return rawDials[static_cast<std::size_t>(id)]->load(std::memory_order_relaxed);
+    };
+    const auto toggle = [this](ToggleId id) noexcept
+    {
+        return rawToggles[static_cast<std::size_t>(id)]->load(std::memory_order_relaxed) >= 0.5f;
+    };
+    const auto target = dial(DialId::target);
+    const auto speed = dial(DialId::speed);
+    const auto linked = toggle(ToggleId::limiterSpeedLinked);
+    return { target, speed, dial(DialId::downward), dial(DialId::upward),
+             effectiveSilence(dial(DialId::silence), target), dial(DialId::pregain),
+             dial(DialId::limiterTarget), effectiveLimiterSpeed(dial(DialId::limiterSpeed), speed, linked),
+             toggle(ToggleId::silenceEnabled), toggle(ToggleId::limiterEnabled), linked };
+}
+
 const juce::String LoudnessControlAudioProcessor::getName() const
 {
     return JucePlugin_Name;
@@ -168,41 +210,21 @@ bool LoudnessControlAudioProcessor::hasEditor() const
 
 juce::AudioProcessorEditor* LoudnessControlAudioProcessor::createEditor()
 {
-    loudness::ui::Fonts fonts;
-
-    fonts.headerBold =
-        juce::Typeface::createSystemTypefaceFor(
-            BinaryData::SyncopateBold_ttf,
-            BinaryData::SyncopateBold_ttfSize
-        );
-
-    fonts.headerRegular =
-        juce::Typeface::createSystemTypefaceFor(
-            BinaryData::SyncopateRegular_ttf,
-            BinaryData::SyncopateRegular_ttfSize
-        );
-        
-    fonts.headerVersion =
-        juce::Typeface::createSystemTypefaceFor(
-            BinaryData::MajorMonoDisplayRegular_ttf,
-            BinaryData::MajorMonoDisplayRegular_ttfSize
-        );
-        
-    return new loudness::ui::PreviewEditor(*this, fonts);
+    return new LoudnessControlAudioProcessorEditor(*this);
 }
 
 //==============================================================================
 void LoudnessControlAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    // You should use this method to store your parameters in the memory block.
-    // You could do that either as raw data, or use the XML or ValueTree classes
-    // as intermediaries to make it easy to save and load complex data.
+    if (auto xml = parameters.copyState().createXml())
+        copyXmlToBinary(*xml, destData);
 }
 
 void LoudnessControlAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
-    // You should use this method to restore your parameters from this memory block,
-    // whose contents will have been created by the getStateInformation() call.
+    if (auto xml = getXmlFromBinary(data, sizeInBytes))
+        if (xml->hasTagName(parameters.state.getType().toString()))
+            parameters.replaceState(juce::ValueTree::fromXml(*xml));
 }
 
 //==============================================================================

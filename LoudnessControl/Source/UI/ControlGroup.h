@@ -38,7 +38,7 @@ public:
                 loudness::ui::Fonts::Style subtitleStyleToUse = loudness::ui::Fonts::Style::regular)
         : fonts(fontsToUse), title(std::move(titleToUse)),
           subtitle(std::move(subtitleToUse)), style(std::move(styleToUse)),
-          titleStyle(std::move(titleStyleToUse)), subtitleStyle(std::move(subtitleStyleToUse))
+          titleStyle(titleStyleToUse), subtitleStyle(subtitleStyleToUse)
     {
         setName(title);
         if (style.leftButton)  leftButton = createButton(*style.leftButton);
@@ -157,16 +157,54 @@ private:
             setTitle(s.name);
             setTooltip(s.name);
             setWantsKeyboardFocus(true);
+            setTriggeredOnMouseDown(false); // A mouse click or touch tap activates on release.
             setClickingTogglesState(s.mode == ButtonMode::latching);
             if (s.mode == ButtonMode::latching)
                 setToggleState(s.initiallyOn, juce::dontSendNotification);
+        }
+
+        void mouseEnter(const juce::MouseEvent& e) override
+        {
+            if (!pressSource || *pressSource == e.source) juce::Button::mouseEnter(e);
+        }
+
+        void mouseExit(const juce::MouseEvent& e) override
+        {
+            if (!pressSource || *pressSource == e.source) juce::Button::mouseExit(e);
+        }
+
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            if (!isEnabled() || pressSource || (e.source.isMouse() && !e.mods.isLeftButtonDown())) return;
+            pressSource = e.source;
+            juce::Button::mouseDown(e);
+        }
+
+        void mouseDrag(const juce::MouseEvent& e) override
+        {
+            if (pressSource && *pressSource == e.source) juce::Button::mouseDrag(e);
+        }
+
+        void mouseUp(const juce::MouseEvent& e) override
+        {
+            if (!pressSource || *pressSource != e.source) return;
+            pressSource.reset();
+            // Preserve native click/toggle dispatch; cancel a release outside the hit area.
+            if (!getLocalBounds().toFloat().contains(e.position)) juce::Button::mouseDrag(e);
+            juce::Button::mouseUp(e);
+        }
+
+        void enablementChanged() override
+        {
+            if (!isEnabled()) pressSource.reset();
+            juce::Button::enablementChanged();
         }
 
         void paintButton(juce::Graphics& g, bool highlighted, bool down) override
         {
             const auto area = getLocalBounds().toFloat().reduced(3.0f);
             const bool active = style.mode == ButtonMode::latching && getToggleState();
-            g.setColour(active ? style.accent.withAlpha(0.16f)
+            g.setColour(active ? style.accent.withAlpha(down ? 0.35f : highlighted ? 0.24f : 0.16f)
                                : colours::background.withAlpha(down ? 0.95f : highlighted ? 0.65f : 0.35f));
             g.fillRoundedRectangle(area, 5.0f);
             if (hasKeyboardFocus(false))
@@ -181,6 +219,7 @@ private:
         }
     private:
         ButtonStyle style;
+        std::optional<juce::MouseInputSource> pressSource;
     };
 
     std::unique_ptr<HeaderButton> createButton(const ButtonStyle& buttonStyle)

@@ -30,12 +30,12 @@
         <FILE id="jaVwaZ" name="LayoutScale.h" compile="0" resource="0" file="Source/UI/LayoutScale.h"/>
         <FILE id="ZrbWvd" name="LoudnessEditorView.h" compile="0" resource="0"
               file="Source/UI/LoudnessEditorView.h"/>
-        <FILE id="Oh2yjG" name="PreviewEditor.h" compile="0" resource="0" file="Source/UI/PreviewEditor.h"/>
         <FILE id="iV1ZhG" name="SettingsOverlay.h" compile="0" resource="0"
               file="Source/UI/SettingsOverlay.h"/>
         <FILE id="x8mZ9g" name="UiCommon.h" compile="0" resource="0" file="Source/UI/UiCommon.h"/>
         <FILE id="z0IcgL" name="ValueDial.h" compile="0" resource="0" file="Source/UI/ValueDial.h"/>
       </GROUP>
+      <FILE id="lcPrm1" name="Parameters.h" compile="0" resource="0" file="Source/Parameters.h"/>
       <FILE id="KU52Pk" name="PluginProcessor.cpp" compile="1" resource="0"
             file="Source/PluginProcessor.cpp"/>
       <FILE id="SGmsJ9" name="PluginProcessor.h" compile="0" resource="0"
