@@ -2,51 +2,82 @@
 
 namespace loudness::dsp
 {
-void AudioEngine::prepare(double newSampleRate, int newMaximumBlockSize, int newNumChannels)
+void AudioEngine::prepare(double rate, int /*maximumBlockSize*/, int channelCount)
 {
-    sampleRate = newSampleRate;
-    maximumBlockSize = newMaximumBlockSize;
-    numChannels = newNumChannels;
-    // Allocate/prepare measurement, gain, delay and limiter state here.
+    if (!std::isfinite(rate) || rate < 4000.0 || (channelCount != 1 && channelCount != 2))
+    {
+        releaseResources();
+        return;
+    }
+    channels = channelCount;
+    const int tile = std::max(1, static_cast<int>(std::lround(rate * tuning::tileSeconds)));
+    leveller.prepare(rate, channels, 2 * tile);
+    limiter.prepare(rate, channels, std::max(tuning::peakTaps, tile));
+    dryDelay.resize(static_cast<std::size_t>(leveller.latency() + limiter.latency()));
+    emergencyDecay = std::exp(-1.0 / (rate * tuning::emergencyReleaseSeconds));
+    reserve = fromDb(-tuning::peakReserveDb);
+    fadeSamples = std::max(1, static_cast<int>(std::lround(rate * tuning::bypassFadeSeconds)));
     reset();
 }
 
 void AudioEngine::reset() noexcept
 {
-    processedSamples = 0;
-    // Reset all DSP state here without allocating.
+    leveller.reset();
+    limiter.reset();
+    std::fill(dryDelay.begin(), dryDelay.end(), Stereo {});
+    delayPos = 0;
+    recentPeak = 0.0;
+    emergencyGain = 1.0;
+    firstBlock = true;
 }
 
 void AudioEngine::releaseResources() noexcept
 {
-    reset();
-    sampleRate = 0.0;
-    maximumBlockSize = numChannels = 0;
+    leveller = {};
+    limiter = {};
+    std::vector<Stereo>().swap(dryDelay);
+    delayPos = channels = 0;
+    firstBlock = true;
 }
 
-void AudioEngine::process(juce::AudioBuffer<float>& audio, const parameters::Values& params,
-                          HistoryQueue& history) noexcept
+void AudioEngine::process(float* const* audio, int channelCount, int samples,
+                          const parameters::Values& p, HistoryQueue& history, bool bypassed) noexcept
 {
-    if (sampleRate <= 0.0 || audio.getNumSamples() == 0) return;
-    jassert(audio.getNumChannels() == numChannels);
+    if (dryDelay.empty() || channelCount != channels || samples <= 0) return;
+    leveller.setParameters(p, firstBlock);
+    bypass.set(bypassed ? 1.0 : 0.0, fadeSamples, firstBlock);
+    firstBlock = false;
 
-    const double blockStartSeconds = static_cast<double>(processedSamples) / sampleRate;
+    // A host can engage or lower the limiter after older audio is already in
+    // flight. Enforce the new sample ceiling on this very callback as well.
+    const double requested = fromDb(p.limiterTarget);
+    float ceiling = static_cast<float>(requested);
+    if (ceiling > requested) ceiling = std::nextafter(ceiling, 0.0f);
+    for (int i = 0; i < samples; ++i)
+    {
+        Stereo input {};
+        for (int ch = 0; ch < channels; ++ch)
+            input[ch] = std::isfinite(audio[ch][i]) ? audio[ch][i] : 0.0f;
+        const Stereo dry = dryDelay[delayPos];
+        dryDelay[delayPos] = input;
+        if (++delayPos == getLatencySamples()) delayPos = 0;
 
-    // TODO: Implement the algorithm here (or delegate to focused DSP modules):
-    // 1. Measure input and apply pregain.
-    // 2. Estimate loudness and calculate/smooth linked-channel correction.
-    // 3. Apply correction, then the optional limiter, to audio in place.
-    // 4. Publish aligned real measurement frames at a modest rate, e.g. 60 Hz:
-    //    history.publish({ blockStartSeconds + sampleOffset / sampleRate,
-    //                      inputLUFS, adjustedLUFS, correctedLUFS, excludedFromWindow });
-    //    Report the actual silence detector decision (false when disabled).
-    //    With lookahead, use the time of the audio represented by the frame,
-    //    keeping frame times strictly increasing within the stream.
-    // The stub is intentionally bit-identical pass-through, including pregain.
-    // The nominal maximum block size is not a guaranteed upper bound; handle
-    // larger/irregular blocks without allocating when implementing the DSP.
-    juce::ignoreUnused(params, history, blockStartSeconds);
+        auto wet = limiter.push(leveller.push(input, history));
+        const double mix = bypass.next();
+        if (mix == 1.0) wet = dry;
+        else if (mix > 0.0)
+            for (int ch = 0; ch < channels; ++ch)
+                wet[ch] = static_cast<float>((1.0 - mix) * wet[ch] + mix * dry[ch]);
 
-    processedSamples += static_cast<std::uint64_t>(audio.getNumSamples());
+        const float peak = std::max(std::abs(wet[0]), std::abs(wet[1]));
+        recentPeak = std::max(static_cast<double>(peak), recentPeak * emergencyDecay);
+        const double guardedCeiling = ceiling * reserve;
+        const double allowed = !bypassed && p.limiterEnabled && recentPeak > guardedCeiling
+                             ? guardedCeiling / recentPeak : 1.0;
+        emergencyGain = std::min(allowed, 1.0 - (1.0 - emergencyGain) * emergencyDecay);
+        if (allowed == 1.0 && 1.0 - emergencyGain < 1.0e-12) emergencyGain = 1.0;
+        const double gain = bypassed ? mix + (1.0 - mix) * emergencyGain : emergencyGain;
+        for (int ch = 0; ch < channels; ++ch) audio[ch][i] = static_cast<float>(wet[ch] * gain);
+    }
 }
 }

@@ -1,14 +1,10 @@
 #pragma once
 
-#include <JuceHeader.h>
-#include "../Parameters.h"
-#include "HistoryQueue.h"
-#include <cstdint>
+#include "LoudnessLeveller.h"
+#include "PeakLimiter.h"
 
 namespace loudness::dsp
 {
-// Owns the audio algorithm and its persistent processing state. No editor,
-// host parameter objects, or UI callbacks belong here.
 class AudioEngine
 {
 public:
@@ -16,18 +12,27 @@ public:
     void reset() noexcept;
     void releaseResources() noexcept;
 
-    // In-place mono/stereo input -> output. Parameters are in physical units,
-    // with silence and limiter linking already resolved by the processor.
-    // Do not allocate, lock, or call GUI/host notification APIs here.
-    void process(juce::AudioBuffer<float>& audio, const parameters::Values& params,
-                 HistoryQueue& history) noexcept;
+    // JUCE's AudioBuffer and the planar entry point share the same sample clock.
+    template <typename AudioBuffer>
+    void process(AudioBuffer& audio, const parameters::Values& p, HistoryQueue& history,
+                 bool bypassed = false) noexcept
+    {
+        process(audio.getArrayOfWritePointers(), audio.getNumChannels(), audio.getNumSamples(),
+                p, history, bypassed);
+    }
 
-    // Report the actual fixed algorithmic delay after prepare().
-    int getLatencySamples() const noexcept { return 0; }
+    void process(float* const* audio, int channelCount, int samples, const parameters::Values&,
+                 HistoryQueue&, bool bypassed = false) noexcept;
+
+    int getLatencySamples() const noexcept { return static_cast<int>(dryDelay.size()); }
 
 private:
-    double sampleRate = 0.0;
-    int maximumBlockSize = 0, numChannels = 0;
-    std::uint64_t processedSamples = 0;
+    LoudnessLeveller leveller;
+    PeakLimiter limiter;
+    std::vector<Stereo> dryDelay;
+    Ramp bypass;
+    int delayPos = 0, channels = 0, fadeSamples = 1;
+    double recentPeak = 0.0, emergencyGain = 1.0, emergencyDecay = 0.0, reserve = 1.0;
+    bool firstBlock = true;
 };
 }

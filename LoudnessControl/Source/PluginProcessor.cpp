@@ -107,7 +107,8 @@ bool LoudnessControlAudioProcessor::isMidiEffect() const
 
 double LoudnessControlAudioProcessor::getTailLengthSeconds() const
 {
-    return 0.0;
+    const double rate = getSampleRate();
+    return rate > 0.0 ? getLatencySamples() / rate : 0.0;
 }
 
 int LoudnessControlAudioProcessor::getNumPrograms()
@@ -198,6 +199,12 @@ void LoudnessControlAudioProcessor::processBlock (juce::AudioBuffer<float>& buff
     juce::ignoreUnused(midiMessages);
     const auto values = getParameterValues();
     engine.process(buffer, values, historyQueue);
+}
+
+void LoudnessControlAudioProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    juce::ScopedNoDenormals noDenormals;
+    engine.process(buffer, getParameterValues(), historyQueue, true);
 }
 
 //==============================================================================
