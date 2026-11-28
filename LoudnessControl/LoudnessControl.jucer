@@ -4,10 +4,38 @@
               addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1" pluginFormats="buildAAX,buildAU,buildAUv3,buildStandalone,buildVST3"
               companyWebsite="https://jaimeshirazi.com" companyEmail="jaimeshiraziinquiries@gmail.com"
               companyName="Jaime Shirazi" pluginCharacteristicsValue="pluginEditorRequiresKeys"
-              pluginVST3Category="Fx, Dynamics" pluginAAXCategory="2" version="0.1.0"
+              pluginVST3Category="Fx| Dynamics" pluginAAXCategory="2" version="0.1.0"
               pluginManufacturerCode="Jsap" pluginCode="LdCt" pluginManufacturer="Jaime Shirazi">
   <MAINGROUP id="NBDUg6" name="Loudness Control">
+    <GROUP id="{BB63F3A8-D2A2-6FCD-83C6-7A4000BCB1AB}" name="Resources">
+      <GROUP id="{7F855152-4AAB-C810-65B4-B3443D7A6526}" name="Fonts">
+        <GROUP id="{4C600E2F-8188-272F-4367-76DC8ACA8D3F}" name="Major_Mono_Display">
+          <FILE id="agJriI" name="MajorMonoDisplay-Regular.ttf" compile="0" resource="1"
+                file="Resources/Fonts/Major_Mono_Display/MajorMonoDisplay-Regular.ttf"/>
+          <FILE id="Q5RySM" name="OFL.txt" compile="0" resource="1" file="Resources/Fonts/Major_Mono_Display/OFL.txt"/>
+        </GROUP>
+        <GROUP id="{E76E4C79-0E1C-6B81-6186-79A39C7E09C6}" name="Syncopate">
+          <FILE id="xKNHx9" name="LICENSE.txt" compile="0" resource="1" file="Resources/Fonts/Syncopate/LICENSE.txt"/>
+          <FILE id="TTBqMh" name="Syncopate-Bold.ttf" compile="0" resource="1"
+                file="Resources/Fonts/Syncopate/Syncopate-Bold.ttf"/>
+          <FILE id="KisiFN" name="Syncopate-Regular.ttf" compile="0" resource="1"
+                file="Resources/Fonts/Syncopate/Syncopate-Regular.ttf"/>
+        </GROUP>
+      </GROUP>
+    </GROUP>
     <GROUP id="{9E127398-CFD3-AC0E-8A77-8431B6C849FF}" name="Source">
+      <GROUP id="{5092F9D4-5861-FF0F-78AF-28E6343FF639}" name="UI">
+        <FILE id="DgVE7w" name="ControlGroup.h" compile="0" resource="0" file="Source/UI/ControlGroup.h"/>
+        <FILE id="a2KJIe" name="HistoryView.h" compile="0" resource="0" file="Source/UI/HistoryView.h"/>
+        <FILE id="jaVwaZ" name="LayoutScale.h" compile="0" resource="0" file="Source/UI/LayoutScale.h"/>
+        <FILE id="ZrbWvd" name="LoudnessEditorView.h" compile="0" resource="0"
+              file="Source/UI/LoudnessEditorView.h"/>
+        <FILE id="Oh2yjG" name="PreviewEditor.h" compile="0" resource="0" file="Source/UI/PreviewEditor.h"/>
+        <FILE id="iV1ZhG" name="SettingsOverlay.h" compile="0" resource="0"
+              file="Source/UI/SettingsOverlay.h"/>
+        <FILE id="x8mZ9g" name="UiCommon.h" compile="0" resource="0" file="Source/UI/UiCommon.h"/>
+        <FILE id="z0IcgL" name="ValueDial.h" compile="0" resource="0" file="Source/UI/ValueDial.h"/>
+      </GROUP>
       <FILE id="KU52Pk" name="PluginProcessor.cpp" compile="1" resource="0"
             file="Source/PluginProcessor.cpp"/>
       <FILE id="SGmsJ9" name="PluginProcessor.h" compile="0" resource="0"

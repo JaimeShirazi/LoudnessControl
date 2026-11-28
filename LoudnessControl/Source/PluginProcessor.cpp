@@ -8,6 +8,8 @@
 
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "UI/PreviewEditor.h"
+#include <BinaryData.h>
 
 //==============================================================================
 LoudnessControlAudioProcessor::LoudnessControlAudioProcessor()
@@ -166,7 +168,27 @@ bool LoudnessControlAudioProcessor::hasEditor() const
 
 juce::AudioProcessorEditor* LoudnessControlAudioProcessor::createEditor()
 {
-    return new LoudnessControlAudioProcessorEditor (*this);
+    loudness::ui::Fonts fonts;
+
+    fonts.headerBold =
+        juce::Typeface::createSystemTypefaceFor(
+            BinaryData::SyncopateBold_ttf,
+            BinaryData::SyncopateBold_ttfSize
+        );
+
+    fonts.headerRegular =
+        juce::Typeface::createSystemTypefaceFor(
+            BinaryData::SyncopateRegular_ttf,
+            BinaryData::SyncopateRegular_ttfSize
+        );
+        
+    fonts.headerVersion =
+        juce::Typeface::createSystemTypefaceFor(
+            BinaryData::MajorMonoDisplayRegular_ttf,
+            BinaryData::MajorMonoDisplayRegular_ttfSize
+        );
+        
+    return new loudness::ui::PreviewEditor(*this, fonts);
 }
 
 //==============================================================================
