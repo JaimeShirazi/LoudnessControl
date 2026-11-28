@@ -55,14 +55,14 @@ void PeakLimiter::reset() noexcept
         t.peak = t.speed = 0.0; t.ceiling = infinity; t.bound = t.gain = 1.0;
         std::fill(t.points.begin(), t.points.end(), Point {});
     }
-    std::fill(ready.begin(), ready.end(), Stereo {});
+    std::fill(ready.begin(), ready.end(), Output {});
     index = 0; pos = 0; lastCeiling = 1.0;
     clipEnabled.set(0.0, 1, true);
 }
 
-Stereo PeakLimiter::push(const AudioPoint& input) noexcept
+PeakLimiter::Output PeakLimiter::push(const AudioPoint& input) noexcept
 {
-    const Stereo result = ready[pos];
+    const Output result = ready[pos];
     auto& t = at(index);
     auto& s = t.points[pos];
     const bool enabled = input.ceiling > 0.0f;
@@ -76,6 +76,7 @@ Stereo PeakLimiter::push(const AudioPoint& input) noexcept
                               / (1.0 - tuning::clipBlendStart), 0.0, 1.0);
     const double mix = clipEnabled.next() * x * x * (3.0 - 2.0*x);
     const double peak = std::max(std::abs(input.audio[0]), std::abs(input.audio[1]));
+    s.preLimiterPeak = static_cast<float>(peak);
     const double gain = (1.0 - mix) + mix * safeGain(peak, lastCeiling);
     const double u = static_cast<double>(pos) / size;
     for (int ch = 0; ch < channels; ++ch)
@@ -194,11 +195,12 @@ void PeakLimiter::render(std::int64_t n) noexcept
     const auto& t = at(n);
     const double left = t.gain, right = at(n + 1).gain;
     for (int i = 0; i < size; ++i)
+    {
+        const auto& s = t.points[i];
+        ready[i].preLimiterPeak = s.preLimiterPeak;
         for (int ch = 0; ch < channels; ++ch)
-        {
-            const auto& s = t.points[i];
-            ready[i][ch] = left == right ? static_cast<float>(s.audio[ch] * left)
-                                         : static_cast<float>(s.parts[ch].left * left + s.parts[ch].right * right);
-        }
+            ready[i].audio[ch] = left == right ? static_cast<float>(s.audio[ch] * left)
+                                               : static_cast<float>(s.parts[ch].left * left + s.parts[ch].right * right);
+    }
 }
 }

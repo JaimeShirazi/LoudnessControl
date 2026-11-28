@@ -65,6 +65,10 @@ public:
     loudness::dsp::HistoryQueue& getHistoryQueue() noexcept { return historyQueue; }
 
 private:
+    void updateTransport(int blockSamples) noexcept;
+    bool transportPlaying = false, havePosition = false;
+    std::int64_t previousStart = 0;
+    int previousLength = 0;
     loudness::dsp::AudioEngine engine;
     loudness::dsp::HistoryQueue historyQueue;
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

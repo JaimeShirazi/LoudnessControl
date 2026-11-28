@@ -12,7 +12,9 @@ class PeakLimiter
 public:
     void prepare(double rate, int channels, int tileSamples);
     void reset() noexcept;
-    Stereo push(const AudioPoint&) noexcept;
+    // The two values refer to the same source sample, across the entire limiter delay.
+    struct Output { Stereo audio {}; float preLimiterPeak = 0.0f; };
+    Output push(const AudioPoint&) noexcept;
     int latency() const noexcept { return (3 + tuning::limiterPreviewTiles) * size; }
 
 private:
@@ -20,7 +22,7 @@ private:
     static constexpr int count = tuning::limiterPreviewTiles + 6;
     using Phases = std::array<double, phases>;
     struct Shares { double left, right; };
-    struct Point { Stereo audio {}; std::array<Shares, 2> parts {}; };
+    struct Point { Stereo audio {}; float preLimiterPeak = 0.0f; std::array<Shares, 2> parts {}; };
     struct Tile
     {
         std::vector<Point> points;
@@ -36,7 +38,7 @@ private:
 
     std::array<std::vector<Phases>, 2> kernels;
     std::array<Tile, count> tiles;
-    std::vector<Stereo> ready;
+    std::vector<Output> ready;
     Ramp clipEnabled;
     double tileSeconds = 0.0, reserve = 1.0, kernelNorm = 1.0, lastCeiling = 1.0;
     int size = 0, channels = 0, pos = 0, fadeSamples = 1;

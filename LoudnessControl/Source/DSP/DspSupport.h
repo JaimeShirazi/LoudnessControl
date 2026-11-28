@@ -7,6 +7,8 @@
 
 namespace loudness::dsp
 {
+struct BiquadCoefficients { double b0, b1, b2, a1, a2; };
+
 using Stereo = std::array<float, 2>;
 
 struct AudioPoint

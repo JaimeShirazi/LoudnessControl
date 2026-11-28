@@ -1,6 +1,6 @@
 #pragma once
 
-#include "DspSupport.h"
+#include "SpectralLoudness.h"
 #include "DspTuning.h"
 #include "HistoryQueue.h"
 #include "../Parameters.h"
@@ -15,11 +15,12 @@ public:
     void prepare(double rate, int channels, int hopSamples);
     void reset() noexcept;
     void setParameters(const parameters::Values&, bool initialise) noexcept;
-    AudioPoint push(const Stereo&, HistoryQueue&) noexcept;
-    int latency() const noexcept { return (tuning::localRadius + 3) * hop; }
+    AudioPoint push(const Stereo&, HistorySample& marker) noexcept;
+    void playbackStarted() noexcept { at(index).restart = true; }
+    int latency() const noexcept { return (tuning::previewHops + 3) * hop; }
 
 private:
-    struct Coefficients { double b0, b1, b2, a1, a2; };
+    using Coefficients = BiquadCoefficients;
     struct Biquad
     {
         double z1 = 0.0, z2 = 0.0;
@@ -42,27 +43,34 @@ private:
         void reset() noexcept;
         void observe(double sample, double square, int shortest, int longest, double agreement) noexcept;
     };
-    struct Curve { double target, speed, down, up, threshold; bool gate; };
+    struct Curve
+    {
+        double target, speed, down, up, threshold;
+        bool gate;
+        double gainFor(double level) const noexcept;
+    };
     struct Hop
     {
         std::vector<AudioPoint> signal;
         Curve curve {};
         double input = 0.0, adjusted = 0.0, anchorDb = 0.0;
         std::array<double, 2> channelPower {};
-        double evidence = 0.0, cyclePower = 0.0, cycleTrust = 0.0;
-        bool hasSignal = false, excluded = false;
+        double evidence = 0.0, levelDb = 0.0, peak = 0.0, cyclePower = 0.0, cycleTrust = 0.0;
+        bool hasSignal = false, excluded = false, restart = false;
     };
 
-    // One future hop to classify the gate, localRadius on either side of the
-    // gain estimate and one future gain anchor for continuous interpolation.
-    static constexpr int slots = 2 * tuning::localRadius + 4;
+    // The causal history can grow independently of lookahead and host latency.
+    static constexpr int slots = tuning::pastHops + tuning::previewHops + 4;
     Hop& at(std::int64_t n) noexcept { return timeline[static_cast<std::size_t>(n % slots)]; }
-    double localPower(std::int64_t centre, int radius, bool useGate) noexcept;
+    double localPower(std::int64_t centre, int past, int preview, bool useGate) noexcept;
     double stabilisedPower(const Hop&, double local) const noexcept;
-    void finishHop(HistoryQueue&) noexcept;
+    void finishHop() noexcept;
+    double onsetGainBound(std::int64_t n, double timbreDb) noexcept;
     void estimate(std::int64_t centre) noexcept;
-    void render(std::int64_t n, HistoryQueue&) noexcept;
+    void render(std::int64_t n) noexcept;
 
+    SpectralLoudness spectral;
+    HistorySample readyFrame {};
     std::array<Coefficients, 2> coefficients {};
     std::array<CycleAverage, 2> cycles {};
     Meter inputMeter, adjustedMeter, correctedMeter;
@@ -72,11 +80,12 @@ private:
     Ramp pregain, ceiling, limiterSpeed, target, speed, downward, upward, threshold;
     double rate = 0.0, hopSeconds = 0.0, edgeRatio = 1.0, floorPower = 0.0;
     double memoryPower = 0.0, correctionDb = 0.0, nextDisplay = 0.0;
+    double onsetHops = 1.0;
     double boundaryDb = 0.0, cycleAgreement = 1.0;
     int shortestCycle = 0, longestCycle = 0;
     double commandedCeiling = 1.0;
     int channels = 0, hop = 0, pos = 0, automationSamples = 1, automationHops = 1;
-    int staleHops = 1, quietHops = 0, activeHops = 0;
+    int staleHops = 1, acquisitionHops = 1, quietHops = 0, activeHops = 0;
     bool memoryValid = false, gate = true, limiterOn = true, lastExcluded = false;
     std::int64_t index = 0;
 };

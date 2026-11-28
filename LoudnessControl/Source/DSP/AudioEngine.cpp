@@ -11,8 +11,11 @@ void AudioEngine::prepare(double rate, int /*maximumBlockSize*/, int channelCoun
     }
     channels = channelCount;
     const int tile = std::max(1, static_cast<int>(std::lround(rate * tuning::tileSeconds)));
-    leveller.prepare(rate, channels, 2 * tile);
+    const int hop = 2 * std::max(1, static_cast<int>(std::lround(rate * tuning::controlHopSeconds * 0.5)));
+    leveller.prepare(rate, channels, hop);
     limiter.prepare(rate, channels, std::max(tuning::peakTaps, tile));
+    // At most one source marker per hop. Include both ring endpoints.
+    pending.resize(static_cast<std::size_t>((limiter.latency() + hop-1) / hop + 2));
     dryDelay.resize(static_cast<std::size_t>(leveller.latency() + limiter.latency()));
     emergencyDecay = std::exp(-1.0 / (rate * tuning::emergencyReleaseSeconds));
     reserve = fromDb(-tuning::peakReserveDb);
@@ -26,6 +29,9 @@ void AudioEngine::reset() noexcept
     limiter.reset();
     std::fill(dryDelay.begin(), dryDelay.end(), Stereo {});
     delayPos = 0;
+    frameRead = frameWrite = 0;
+    clock = 0;
+    intervalGain = 1.0;
     recentPeak = 0.0;
     emergencyGain = 1.0;
     firstBlock = true;
@@ -36,6 +42,7 @@ void AudioEngine::releaseResources() noexcept
     leveller = {};
     limiter = {};
     std::vector<Stereo>().swap(dryDelay);
+    std::vector<TimedFrame>().swap(pending);
     delayPos = channels = 0;
     firstBlock = true;
 }
@@ -62,7 +69,15 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
         dryDelay[delayPos] = input;
         if (++delayPos == getLatencySamples()) delayPos = 0;
 
-        auto wet = limiter.push(leveller.push(input, history));
+        HistorySample marker {};
+        marker.time = -1.0;
+        const auto limited = limiter.push(leveller.push(input, marker));
+        if (marker.time >= 0.0)
+        {
+            pending[frameWrite] = { clock + static_cast<unsigned>(limiter.latency()), marker };
+            if (++frameWrite == pending.size()) frameWrite = 0;
+        }
+        auto wet = limited.audio;
         const double mix = bypass.next();
         if (mix == 1.0) wet = dry;
         else if (mix > 0.0)
@@ -78,6 +93,22 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
         if (allowed == 1.0 && 1.0 - emergencyGain < 1.0e-12) emergencyGain = 1.0;
         const double gain = bypassed ? mix + (1.0 - mix) * emergencyGain : emergencyGain;
         for (int ch = 0; ch < channels; ++ch) audio[ch][i] = static_cast<float>(wet[ch] * gain);
+
+        // Compare the limited and unlimited versions of the SAME dry/wet mix.
+        // All three paths are nonnegative gains of one delay-aligned source.
+        const double dryPeak = mix > 0.0 ? std::max(std::abs(dry[0]), std::abs(dry[1])) : 0.0;
+        const double reference = (1.0-mix) * limited.preLimiterPeak + mix * dryPeak;
+        const double actual = peak * gain;
+        if (actual < intervalGain * reference) intervalGain = actual / reference;
+        if (frameRead != frameWrite && pending[frameRead].due == clock)
+        {
+            auto frame = pending[frameRead].frame;
+            if (intervalGain < 1.0 - 2.0*std::numeric_limits<float>::epsilon())
+                frame.limiterReductionDb = static_cast<float>(-20.0 * std::log10(std::max(intervalGain, 1.0e-38)));
+            if (history.publish(frame)) intervalGain = 1.0;
+            if (++frameRead == pending.size()) frameRead = 0;
+        }
+        ++clock;
     }
 }
 }

@@ -10,6 +10,7 @@ class AudioEngine
 public:
     void prepare(double newSampleRate, int newMaximumBlockSize, int newNumChannels);
     void reset() noexcept;
+    void playbackStarted() noexcept { leveller.playbackStarted(); }
     void releaseResources() noexcept;
 
     // JUCE's AudioBuffer and the planar entry point share the same sample clock.
@@ -27,6 +28,11 @@ public:
     int getLatencySamples() const noexcept { return static_cast<int>(dryDelay.size()); }
 
 private:
+    struct TimedFrame { std::uint64_t due; HistorySample frame; };
+    std::vector<TimedFrame> pending;
+    std::size_t frameRead = 0, frameWrite = 0;
+    std::uint64_t clock = 0;
+    double intervalGain = 1.0;
     LoudnessLeveller leveller;
     PeakLimiter limiter;
     std::vector<Stereo> dryDelay;

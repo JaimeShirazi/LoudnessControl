@@ -89,6 +89,8 @@ void LoudnessLeveller::prepare(double sampleRate, int channelCount, int hopSampl
     automationSamples = std::max(1, static_cast<int>(std::lround(tuning::automationSeconds * rate)));
     automationHops = std::max(1, static_cast<int>(std::ceil(tuning::automationSeconds / hopSeconds)));
     staleHops = std::max(1, static_cast<int>(std::ceil(tuning::staleSeconds / hopSeconds)));
+    onsetHops = std::max(1.0, tuning::onsetConfirmSeconds / hopSeconds);
+    acquisitionHops = std::max(staleHops, 1 + static_cast<int>(std::ceil(onsetHops)));
     shortestCycle = static_cast<int>(std::floor(rate / tuning::maxCycleHz));
     longestCycle = static_cast<int>(std::ceil(rate / tuning::minCycleHz));
     for (auto& cycle : cycles) cycle.delay.resize(static_cast<std::size_t>(longestCycle + 2));
@@ -108,6 +110,7 @@ void LoudnessLeveller::prepare(double sampleRate, int channelCount, int hopSampl
     const double h = std::tan(pi * 38.13547087602444 / rate);
     const double damp = h / 0.5003270373238773, norm = 1.0 + damp + h*h;
     coefficients[1] = { 1.0, -2.0, 1.0, 2.0 * (h*h - 1.0) / norm, (1.0 - damp + h*h) / norm };
+    spectral.prepare(rate, channels, hop, coefficients);
     for (auto& item : timeline) item.signal.resize(static_cast<std::size_t>(hop));
     ready.resize(static_cast<std::size_t>(hop));
     reset();
@@ -118,11 +121,14 @@ void LoudnessLeveller::reset() noexcept
     for (auto& c : cycles) c.reset();
     inputMeter = {}; adjustedMeter = {}; correctedMeter = {};
     meterHistory = {};
+    spectral.reset();
+    readyFrame.time = -1.0;
     for (auto& item : timeline)
     {
         item.input = item.adjusted = item.anchorDb = 0.0;
         item.channelPower = {};
-        item.hasSignal = item.excluded = false;
+        item.peak = 0.0;
+        item.hasSignal = item.excluded = item.restart = false;
     }
     std::fill(ready.begin(), ready.end(), AudioPoint {});
     pos = 0; index = 0; nextDisplay = 0.0;
@@ -147,10 +153,11 @@ void LoudnessLeveller::setParameters(const parameters::Values& p, bool initialis
     limiterOn = p.limiterEnabled;
 }
 
-AudioPoint LoudnessLeveller::push(const Stereo& dry, HistoryQueue& history) noexcept
+AudioPoint LoudnessLeveller::push(const Stereo& dry, HistorySample& marker) noexcept
 {
     auto& current = at(index);
     const AudioPoint result = ready[pos];
+    if (pos == 0) marker = readyFrame;
     auto& s = current.signal[pos];
     const double trim = pregain.next();
     s.audio = {};
@@ -165,7 +172,7 @@ AudioPoint LoudnessLeveller::push(const Stereo& dry, HistoryQueue& history) noex
         const double y = adjustedMeter.weighted(s.audio[ch], ch, coefficients);
         const double square = y * y;
         current.channelPower[ch] += square;
-        current.hasSignal = current.hasSignal || s.audio[ch] != 0.0f;
+        current.peak = std::max(current.peak, std::abs(static_cast<double>(s.audio[ch])));
         cycles[ch].observe(y, square, shortestCycle, longestCycle, cycleAgreement);
     }
     if (pos == hop / 2)
@@ -177,39 +184,56 @@ AudioPoint LoudnessLeveller::push(const Stereo& dry, HistoryQueue& history) noex
 
     if (++pos == hop)
     {
-        finishHop(history);
+        finishHop();
         pos = 0;
         ++index;
         auto& next = at(index);
         next.input = 0.0;
         next.channelPower = {};
-        next.hasSignal = false;
+        next.peak = 0.0;
+        next.restart = false;
     }
     return result;
 }
 
-double LoudnessLeveller::localPower(std::int64_t centre, int radius, bool useGate) noexcept
+double LoudnessLeveller::localPower(std::int64_t centre, int past, int preview, bool useGate) noexcept
 {
-    const double reference = at(centre).evidence;
+    const auto& item = at(centre);
+    const double reference = item.evidence;
     if (reference <= floorPower) return reference;
-    double weights = radius + 1.0, sum = weights * reference;
+    double weight = 1.0, powerSum = reference;
+    double time = 0.0, level = 0.0, time2 = 0.0, level2 = 0.0, cross = 0.0;
     for (int direction : { -1, 1 })
-        for (int d = 1; d <= radius; ++d)
+    {
+        const int extent = direction < 0 ? past : preview;
+        for (int d = 1; d <= extent; ++d)
         {
             const auto n = centre + direction * d;
-            if (n < 0) break;
+            if (n < 0 || at(direction < 0 ? n+1 : n).restart) break;
             const auto& neighbour = at(n);
             if (useGate && neighbour.excluded) break;
             const double power = neighbour.evidence;
-            // Bilateral weighting in power: a loud edit must not dominate
-            // the estimate on its quiet side. Similar samples keep full weight.
+            if (power <= floorPower) break;
             const double similarity = std::min(1.0, edgeRatio * std::min(power, reference)
-                                                          / std::max(power, reference));
-            const double w = (radius + 1 - d) * similarity * similarity;
-            sum += w * power;
-            weights += w;
+                                                               / std::max(power, reference));
+            const double w = similarity * similarity / (1.0 + 0.5 * d);
+            weight += w;
+            powerSum += w * power;
+            const double t = direction * d, v = neighbour.levelDb - item.levelDb;
+            time += w*t; level += w*v; time2 += w*t*t; level2 += w*v*v; cross += w*t*v;
         }
-    return sum / weights;
+    }
+    const double average = powerSum / weight;
+    if (!useGate) return average;
+    const double vt = time2 - time*time/weight, vl = level2 - level*level/weight;
+    if (vt < 1.0e-6 || vl < 1.0e-6) return average;
+    const double covariance = cross - time*level/weight;
+    const double fit = std::clamp(covariance*covariance/(vt*vl), 0.0, 1.0);
+    // A fitted dB ramp recovers the level at the current hop. Random slopes
+    // stay on the power average. Never extrapolate past an abrupt level edit.
+    const double intercept = std::clamp((level - covariance/vt*time)/weight, -3.0, 3.0);
+    const double trend = reference * fromDb(2.0*intercept);
+    return average + fit*(trend-average);
 }
 
 double LoudnessLeveller::stabilisedPower(const Hop& item, double local) const noexcept
@@ -217,12 +241,14 @@ double LoudnessLeveller::stabilisedPower(const Hop& item, double local) const no
     return item.cycleTrust * item.cyclePower + (1.0 - item.cycleTrust) * local;
 }
 
-void LoudnessLeveller::finishHop(HistoryQueue& history) noexcept
+void LoudnessLeveller::finishHop() noexcept
 {
     auto& current = at(index);
     current.input /= hop;
     current.adjusted = (current.channelPower[0] + current.channelPower[1]) / hop;
+    current.hasSignal = current.peak > 0.0;
     current.evidence = current.hasSignal ? current.adjusted : 0.0;
+    current.levelDb = lufs(current.evidence, floorPower);
     current.cyclePower = 0.0;
     current.cycleTrust = current.hasSignal ? 1.0 : 0.0;
     for (int ch = 0; ch < channels; ++ch)
@@ -244,11 +270,50 @@ void LoudnessLeveller::finishHop(HistoryQueue& history) noexcept
     if (index < 1) return;
     auto& classified = at(index - 1);
     classified.excluded = classified.curve.gate
-                       && lufs(stabilisedPower(classified, localPower(index - 1, 1, false)), floorPower) < classified.curve.threshold;
-    const auto centre = index - 1 - tuning::localRadius;
+                       && lufs(stabilisedPower(classified, localPower(index - 1, 1, 1, false)), floorPower) < classified.curve.threshold;
+    const auto centre = index - 1 - tuning::previewHops;
     if (centre < 0) return;
     estimate(centre);
-    if (centre > 0) render(centre - 1, history);
+    if (centre > 0) render(centre - 1);
+}
+
+double LoudnessLeveller::Curve::gainFor(double level) const noexcept
+{
+    return level > target ? down * (target - level)
+                          : up * (target - (gate ? std::max(level, threshold) : level));
+}
+
+double LoudnessLeveller::onsetGainBound(std::int64_t n, double timbreDb) noexcept
+{
+    const auto& item = at(n);
+    const auto& p = item.curve;
+    // A partial first hop or a quiet consonant is weak evidence for a
+    // large boost. Look at the imminent onset without averaging it away.
+    double top = item.levelDb, bottom = top, previous = top, peak = item.peak;
+    double rise = 0.0;
+    int observations = 1;
+    for (int d=1; d<=tuning::previewHops; ++d)
+    {
+        const auto& next = at(n+d);
+        if (next.restart || next.excluded || next.evidence <= floorPower) break;
+        const double step = next.levelDb - previous;
+        rise = d == 1 ? step : std::min(rise, step);
+        top = std::max(top, next.levelDb);
+        bottom = std::min(bottom, next.levelDb);
+        peak = std::max(peak, next.peak);
+        previous = next.levelDb;
+        ++observations;
+    }
+    const double age = std::min(1.0, activeHops / onsetHops);
+    const double agreement = observations == tuning::previewHops+1
+        ? std::clamp(2.0 - (top-bottom)/tuning::onsetStableLu, 0.0, 1.0) : 0.0;
+    const double trust = std::max(age, agreement);
+    const double forecast = top + (observations > 2 ? std::clamp(rise, 0.0, tuning::maxForecastLu) : 0.0);
+    const double peakHeadroom = std::max(0.0, p.target + tuning::onsetCrestDb - 20.0*std::log10(peak));
+    // Make the necessary cut before the first loud vowel, even at a slow setting.
+    const double imminent = p.gainFor(forecast + timbreDb);
+    if (imminent < 0.0) return imminent;
+    return std::min(imminent*trust, peakHeadroom) + age*tuning::edgeToleranceLu;
 }
 
 void LoudnessLeveller::estimate(std::int64_t n) noexcept
@@ -256,44 +321,55 @@ void LoudnessLeveller::estimate(std::int64_t n) noexcept
     auto& item = at(n);
     const auto& p = item.curve;
     const double slow = 1.0 - p.speed;
+    if (item.restart)
+    {
+        memoryValid = false;
+        quietHops = staleHops;
+        activeHops = 0;
+        spectral.reset();
+    }
     const bool hasEvidence = !item.excluded && item.evidence > floorPower;
     bool seed = false;
     double confidence = 1.0;
     double liftBound = std::numeric_limits<double>::infinity();
     double desired = correctionDb;
+    double localGain = correctionDb;
     if (hasEvidence)
     {
-        const double fresh = stabilisedPower(item, localPower(n, tuning::localRadius, true));
+        const double fresh = stabilisedPower(item, localPower(n, tuning::pastHops, tuning::previewHops, true));
         seed = !memoryValid || quietHops >= staleHops;
-        activeHops = seed ? 1 : std::min(activeHops + 1, staleHops);
-        confidence = static_cast<double>(activeHops) / staleHops;
-        if (seed) memoryPower = fresh;
+        activeHops = seed ? 1 : std::min(activeHops + 1, acquisitionHops);
+        confidence = std::min(1.0, static_cast<double>(activeHops) / staleHops);
+        if (seed) { memoryPower = fresh; spectral.reset(); }
         else
         {
-            // Exactly one local observation at 100%; a 400 ms IIR at 0%.
             const double tau = hopSeconds * std::expm1(slow * confidence * std::log1p(tuning::slowMemorySeconds / hopSeconds));
             const double alpha = tau > 0.0 ? response(hopSeconds, tau) : 1.0;
             memoryPower = (1.0 - alpha) * memoryPower + alpha * fresh;
         }
         quietHops = 0;
         memoryValid = true;
-        const auto gainFor = [&](double power)
-        {
-            const double level = lufs(power, floorPower);
-            return level > p.target ? p.down * (p.target - level)
-                                    : p.up * (p.target - (p.gate ? std::max(level, p.threshold) : level));
-        };
-        desired = gainFor(memoryPower);
-        // A weak consonant must not lend its entire make-up gain to a much
-        // louder vowel. Leave slow settings room for natural syllable dynamics.
-        liftBound = std::max(0.0, gainFor(fresh) + tuning::edgeToleranceLu);
+        if (n > 0 && std::abs(item.levelDb - at(n-1).levelDb) > 1.5*tuning::edgeToleranceLu)
+            spectral.interrupt();
+        const double timbreDb = spectral.observe(item.signal);
+        const double freshDb = lufs(fresh, floorPower) + timbreDb;
+        localGain = p.gainFor(freshDb);
+        desired = p.gainFor(lufs(memoryPower, floorPower) + timbreDb);
+        liftBound = std::max(0.0, localGain + tuning::edgeToleranceLu);
+
+        if (activeHops <= onsetHops)
+            liftBound = std::min(liftBound, onsetGainBound(n, timbreDb));
+        else if (confidence < 1.0)
+            liftBound = std::min(liftBound, localGain + slow*confidence*confidence*tuning::edgeToleranceLu);
     }
     else
     {
+        spectral.interrupt();
         quietHops = std::min(quietHops + 1, staleHops);
-        if (item.excluded) desired = p.up * (p.target - p.threshold);
-        // With the gate off, digital zero has no level from which to infer gain.
-        // Hold the last correction through zero and reseed after a sustained gap.
+        if (!item.hasSignal && quietHops >= staleHops) memoryValid = false;
+        if (item.excluded)
+            desired = memoryValid && item.hasSignal ? p.up * (p.target-p.threshold) : std::min(correctionDb, 0.0);
+        else if (!memoryValid) desired = 0.0;
     }
 
     const bool cutting = desired < correctionDb;
@@ -303,10 +379,15 @@ void LoudnessLeveller::estimate(std::int64_t n) noexcept
     correctionDb = seed ? desired : correctionDb + response(hopSeconds, tau) * (desired - correctionDb);
     if (p.gate) liftBound = std::min(liftBound, p.up * (p.target - p.threshold));
     correctionDb = std::min(correctionDb, liftBound);
-    item.anchorDb = correctionDb;
+    // Keep the slow contour on small variations. Correct a fraction of large
+    // residual errors locally so a slow release cannot magnify a level edit.
+    const double difference = localGain - correctionDb;
+    const double excess = std::max(0.0, std::abs(difference) - 0.5*tuning::edgeToleranceLu);
+    const double immediate = hasEvidence ? slow*tuning::slowEdgeShare*std::copysign(excess, difference) : 0.0;
+    item.anchorDb = std::min(correctionDb + immediate, liftBound);
 }
 
-void LoudnessLeveller::render(std::int64_t n, HistoryQueue& history) noexcept
+void LoudnessLeveller::render(std::int64_t n) noexcept
 {
     const auto& item = at(n);
     const auto& next = at(n + 1);
@@ -339,6 +420,7 @@ void LoudnessLeveller::render(std::int64_t n, HistoryQueue& history) noexcept
 
     meterHistory[static_cast<std::size_t>(n % tuning::meterHops)] = { item.input, item.adjusted, outPower / hop };
     const double sample = static_cast<double>(n) * hop;
+    readyFrame.time = -1.0;
     if (sample < nextDisplay && item.excluded == lastExcluded) return;
     if (sample >= nextDisplay) nextDisplay += rate / tuning::historyHz;
     lastExcluded = item.excluded;
@@ -347,6 +429,6 @@ void LoudnessLeveller::render(std::int64_t n, HistoryQueue& history) noexcept
         for (int k = 0; k < 3; ++k) power[k] += entry[k];
     const auto count = static_cast<double>(std::min<std::int64_t>(n + 1, tuning::meterHops));
     const auto level = [&](int k) { return static_cast<float>(lufs(power[k] / count, floorPower)); };
-    history.publish({ sample / rate, level(0), level(1), level(2), item.excluded });
+    readyFrame = { sample / rate, level(0), level(1), level(2), item.excluded };
 }
 }

@@ -15,7 +15,7 @@ inline Sample interpolate(const Sample& a, const Sample& b, double t) noexcept
     };
     return { a.time + (b.time - a.time) * t,
              mix(a.input, b.input), mix(a.adjusted, b.adjusted), mix(a.output, b.output),
-             a.excludedFromWindow };
+             a.excludedFromWindow, mix(a.limiterReductionDb, b.limiterReductionDb) };
 }
 
 // Split a linearly interpolated segment exactly where correction changes sign.

@@ -17,6 +17,9 @@ struct HistorySample
     // Actual DSP exclusion state, held until the next measurement frame.
     // False when the silence detector is disabled.
     bool excludedFromWindow = false;
+    // Positive dB of peak limiter attenuation since the preceding frame,
+    // including this timestamp. Zero for unaffected audio, silence or dry bypass.
+    float limiterReductionDb = 0.0f;
 };
 
 // Single producer (audio processing/lifecycle), single consumer (editor timer).
