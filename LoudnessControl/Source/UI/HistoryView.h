@@ -22,6 +22,11 @@ public:
         queue.discardPending();
         stream = queue.currentStream();
         refreshGuides();
+        juce::GlyphArrangement glyphs;
+        glyphs.addLineOfText(fonts.make(14.0f), exclusionLabel, 0.0f, 0.0f);
+        exclusionLabelWidth = glyphs.getBoundingBox(0, -1, true).getWidth();
+        // Dragging an adjacent control should not rebuild an unchanged plot.
+        setBufferedToImage(true);
         startTimerHz(refreshRate);
     }
 
@@ -88,7 +93,7 @@ public:
         for (const auto& region : excludedRegions)
             g.fillRect(region);
 
-        juce::Path rawArea, pregainArea, downwardArea, upwardArea;
+        Band rawArea, pregainArea, downwardArea, upwardArea;
         Trace rawLine, pregainLine, downwardLine, upwardLine;
         for (std::size_t i = 1; i < samples.size(); ++i)
         {
@@ -113,27 +118,31 @@ public:
                 // Downward compression therefore replaces, rather than overlays, the base fill.
                 const float base0 = std::max(p0, o0), base1 = std::max(p1, o1);
                 const float bottom = std::max({ plot.getBottom(), base0, base1 });
-                addBand(hasPregain ? pregainArea : rawArea, x0, x1, base0, base1, bottom, bottom);
+                (hasPregain ? pregainArea : rawArea).add(x0, x1, base0, base1, bottom, bottom);
 
                 if (hasPregain)
                     pregainLine.add({ x0, p0 }, { x1, p1 });
                 if (down)
                 {
-                    addBand(downwardArea, x0, x1, p0, p1, o0, o1);
+                    downwardArea.add(x0, x1, p0, p1, o0, o1);
                     downwardLine.add({ x0, o0 }, { x1, o1 });
                 }
                 else if (up)
                 {
-                    addBand(upwardArea, x0, x1, o0, o1, p0, p1);
+                    upwardArea.add(x0, x1, o0, o1, p0, p1);
                     upwardLine.add({ x0, o0 }, { x1, o1 });
                 }
             });
         }
 
-        fill(g, rawArea, rawColour());
-        fill(g, pregainArea, colours::pregain);
-        fill(g, upwardArea, colours::upward);
-        fill(g, downwardArea, colours::downward);
+        rawArea.finish();
+        fill(g, rawArea.path, rawColour());
+        pregainArea.finish();
+        fill(g, pregainArea.path, colours::pregain);
+        upwardArea.finish();
+        fill(g, upwardArea.path, colours::upward);
+        downwardArea.finish();
+        fill(g, downwardArea.path, colours::downward);
 
         constexpr float dashes[] { 1.0f, 4.0f };
         juce::Path dotted;
@@ -147,17 +156,12 @@ public:
 
         g.setColour(colours::target);
         g.drawLine(plot.getX(), targetY, plot.getRight(), targetY, 1.5f);
-        const auto labelFont = fonts.make(14.0f);
-        g.setFont(labelFont);
-        const juce::String exclusionLabel = "Excluded from sample window";
-        juce::GlyphArrangement glyphs;
-        glyphs.addLineOfText(labelFont, exclusionLabel, 0.0f, 0.0f);
-        const auto labelWidth = glyphs.getBoundingBox(0, -1, true).getWidth();
+        g.setFont(fonts.make(14.0f));
         g.setColour(colours::silence);
         for (const auto& region : excludedRegions)
         {
             // Never shrink, wrap or truncate the label to fit a narrow region.
-            if (region.getWidth() >= labelWidth + 16.0f && region.getHeight() >= 30.0f)
+            if (region.getWidth() >= exclusionLabelWidth + 16.0f && region.getHeight() >= 30.0f)
                 g.drawText(exclusionLabel, region.reduced(8.0f, 4.0f).withHeight(22.0f).toNearestInt(),
                            juce::Justification::centred, false);
         }
@@ -193,16 +197,40 @@ private:
 
     static juce::Colour rawColour() { return juce::Colour(0xff9aa0a8); }
 
-    static void addBand(juce::Path& path, float x0, float x1,
-                        float top0, float top1, float bottom0, float bottom1)
+    // Join adjacent trapezoids into a single strip. Preserve discontinuities,
+    // correction crossings, and the original geometry; avoid one closed
+    // subpath (and its rasterisation edges) per measurement interval.
+    struct Band
     {
-        if (x1 <= x0 || (top0 == bottom0 && top1 == bottom1)) return;
-        path.startNewSubPath(x0, top0);
-        path.lineTo(x1, top1);
-        path.lineTo(x1, bottom1);
-        path.lineTo(x0, bottom0);
-        path.closeSubPath();
-    }
+        juce::Path path;
+        std::vector<juce::Point<float>> bottom;
+        juce::Point<float> topEnd;
+
+        void add(float x0, float x1, float top0, float top1, float bottom0, float bottom1)
+        {
+            if (x1 <= x0 || (top0 == bottom0 && top1 == bottom1)) return;
+            const juce::Point<float> a { x0, top0 }, b { x1, top1 };
+            const juce::Point<float> c { x0, bottom0 }, d { x1, bottom1 };
+            if (bottom.empty() || topEnd != a || bottom.back() != c)
+            {
+                finish();
+                path.startNewSubPath(a.x, a.y);
+                bottom.push_back(c);
+            }
+            path.lineTo(b.x, b.y);
+            bottom.push_back(d);
+            topEnd = b;
+        }
+
+        void finish()
+        {
+            if (bottom.empty()) return;
+            for (auto i = bottom.rbegin(); i != bottom.rend(); ++i)
+                path.lineTo(i->x, i->y);
+            path.closeSubPath();
+            bottom.clear();
+        }
+    };
 
     static void fill(juce::Graphics& g, const juce::Path& path, juce::Colour colour)
     {
@@ -246,6 +274,10 @@ private:
 
     void timerCallback() override
     {
+        const auto oldTime = displayTime;
+        const auto oldSize = samples.size();
+        const auto oldStream = stream;
+        const auto oldTarget = controls.target;
         refreshGuides();
         updateStream(queue.currentStream());
         dsp::HistoryQueue::Frame frame {};
@@ -257,9 +289,13 @@ private:
                 appendSample(frame.sample);
         }
         updateStream(queue.currentStream());
-        if (isShowing()) repaint();
+        if (isShowing() && (displayTime != oldTime || samples.size() != oldSize
+                            || stream != oldStream || controls.target != oldTarget))
+            repaint();
     }
 
+    const juce::String exclusionLabel { "Excluded from sample window" };
+    float exclusionLabelWidth = 0.0f;
     const Fonts& fonts;
     dsp::HistoryQueue& queue;
     const std::atomic<float>* target;

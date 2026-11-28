@@ -43,7 +43,7 @@ public:
           upward(fonts, "Upward", dialStyle(DialId::upward, ValueDial::Shape::radial, colours::upward)),
           silence(fonts, "Silence", dialStyle(DialId::silence, ValueDial::Shape::vertical, colours::silence)),
           pregain(fonts, "Pregain", dialStyle(DialId::pregain, ValueDial::Shape::vertical, colours::pregain)),
-          limiterTarget(fonts, "Target", dialStyle(DialId::limiterTarget, ValueDial::Shape::vertical, colours::neutral)),
+          limiterTarget(fonts, "Peak", dialStyle(DialId::limiterTarget, ValueDial::Shape::vertical, colours::neutral)),
           limiterSpeed(fonts, "Speed", dialStyle(DialId::limiterSpeed, ValueDial::Shape::vertical, colours::neutral)),
           titleBar(fonts, "LOUDNESS Control", std::move(version), titleStyle(), loudness::ui::Fonts::Style::headerBold, loudness::ui::Fonts::Style::headerVersion),
           algorithm(fonts, "Algorithm", {}, verticalStyle()),
@@ -82,9 +82,8 @@ public:
         attachToggle(state, parameters::ToggleId::limiterSpeedLinked, getLimiterLinkButton());
 
         // Native attachments notify listeners for host playback and state restore too.
-        target.onValueChange = [this] { refreshDependentControls(); };
-        speed.onValueChange = [this] { refreshDependentControls(); };
-        silence.onValueChange = [this] { refreshDependentControls(); };
+        target.onValueChange = [this] { silence.setUserMaximum(target.getValue()); };
+        speed.onValueChange = [this] { refreshLinkedSpeedDisplay(); };
 
         getSettingsButton().onClick = [this] { showSettings(true); };
         getSilenceButton().onClick = [this] { refreshDependentControls(); };
@@ -133,7 +132,7 @@ public:
 
         // Never push an effective value into an unrelated automation parameter.
         silence.setUserMaximum(target.getValue());
-        limiterSpeed.setDisplayOverride(linked ? std::optional<double>{ speed.getValue() } : std::nullopt);
+        refreshLinkedSpeedDisplay();
         silence.setEnabled(silenceOn);
         silence.setAlpha(silenceOn ? 1.0f : 0.45f);
         limiterTarget.setEnabled(limiterOn);
@@ -192,6 +191,12 @@ public:
     }
 
 private:
+    void refreshLinkedSpeedDisplay()
+    {
+        limiterSpeed.setDisplayOverride(getLimiterLinkButton().getToggleState()
+            ? std::optional<double>{ speed.getValue() } : std::nullopt);
+    }
+
     void showSettings(bool visible)
     {
         root.setEnabled(!visible);

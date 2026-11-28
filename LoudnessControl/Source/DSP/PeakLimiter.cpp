@@ -1,5 +1,13 @@
 #include "PeakLimiter.h"
 
+#if defined(__AVX__) && !defined(LOUDNESS_SCALAR_FIR)
+ #include <immintrin.h>
+#elif (defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)) && !defined(LOUDNESS_SCALAR_FIR)
+ #include <emmintrin.h>
+#elif defined(__aarch64__) && !defined(LOUDNESS_SCALAR_FIR)
+ #include <arm_neon.h>
+#endif
+
 namespace loudness::dsp
 {
 namespace
@@ -21,16 +29,18 @@ void PeakLimiter::prepare(double rate, int channelCount, int tileSamples)
     reserve = fromDb(-tuning::peakReserveDb);
     fadeSamples = std::max(1, static_cast<int>(std::lround(rate * tuning::automationSeconds)));
     // Fractional-delay, Blackman-windowed sinc. Each phase has unity DC gain.
-    kernelNorm = 1.0;
-    kernels[0].resize(tuning::peakTaps);
-    kernels[1].resize(tuning::shortPeakTaps);
-    for (auto& kernel : kernels)
+    kernels[0].weights.resize(tuning::peakTaps);
+    kernels[1].weights.resize(tuning::shortPeakTaps);
+    for (auto& bank : kernels)
     {
+        auto& kernel = bank.weights;
+        bank.norm = 1.0;
+        bank.distanceNorm = 0.0;
         const int taps = static_cast<int>(kernel.size());
         for (int p = 0; p < phases; ++p)
         {
             const double fraction = static_cast<double>(p + 1) / tuning::peakPhases;
-            double sum = 0.0, absSum = 0.0;
+            double sum = 0.0, absSum = 0.0, distanceSum = 0.0;
             for (int j = 0; j < taps; ++j)
             {
                 const double d = j - (taps / 2 - 1 + fraction);
@@ -39,11 +49,22 @@ void PeakLimiter::prepare(double rate, int channelCount, int tileSamples)
                 kernel[j][p] = window * std::sin(pi * d) / (pi * d);
                 sum += kernel[j][p];
             }
-            for (auto& row : kernel) { row[p] /= sum; absSum += std::abs(row[p]); }
-            kernelNorm = std::max(kernelNorm, absSum);
+            for (int j = 0; j < taps; ++j)
+            {
+                auto& w = kernel[j][p];
+                w /= sum;
+                absSum += std::abs(w);
+                distanceSum += std::abs(w) * std::abs(j - (taps / 2 - 1));
+            }
+            bank.norm = std::max(bank.norm, absSum);
+            bank.distanceNorm = std::max(bank.distanceNorm, distanceSum);
         }
     }
-    for (auto& t : tiles) t.points.resize(static_cast<std::size_t>(size));
+    for (auto& t : tiles)
+    {
+        t.points.resize(static_cast<std::size_t>(size));
+        for (auto& parts : t.parts) parts.resize(static_cast<std::size_t>(size));
+    }
     ready.resize(static_cast<std::size_t>(size));
     reset();
 }
@@ -52,8 +73,9 @@ void PeakLimiter::reset() noexcept
 {
     for (auto& t : tiles)
     {
-        t.peak = t.speed = 0.0; t.ceiling = infinity; t.bound = t.gain = 1.0;
+        t.peak = t.speed = t.maxStep = 0.0; t.ceiling = infinity; t.bound = t.gain = 1.0;
         std::fill(t.points.begin(), t.points.end(), Point {});
+        for (auto& parts : t.parts) std::fill(parts.begin(), parts.end(), Shares {});
     }
     std::fill(ready.begin(), ready.end(), Output {});
     index = 0; pos = 0; lastCeiling = 1.0;
@@ -83,7 +105,9 @@ PeakLimiter::Output PeakLimiter::push(const AudioPoint& input) noexcept
     {
         s.audio[ch] = static_cast<float>(input.audio[ch] * gain);
         const double right = s.audio[ch] * u;
-        s.parts[ch] = { s.audio[ch] - right, right };
+        t.parts[ch][pos] = { s.audio[ch] - right, right };
+        if (pos > 0)
+            t.maxStep = std::max(t.maxStep, std::abs(static_cast<double>(s.audio[ch]) - t.points[pos - 1].audio[ch]));
         t.peak = std::max(t.peak, std::abs(static_cast<double>(s.audio[ch])));
     }
     t.speed += input.limiterSpeed;
@@ -93,44 +117,130 @@ PeakLimiter::Output PeakLimiter::push(const AudioPoint& input) noexcept
         finishTile();
         ++index;
         auto& next = at(index);
-        next.peak = next.speed = 0.0;
+        next.peak = next.speed = next.maxStep = 0.0;
         next.ceiling = infinity;
         pos = 0;
     }
     return result;
 }
 
-PeakLimiter::Filtered PeakLimiter::filter(const Tile& tile, int ch, int posInTile,
-                                          const Phases* weights, int length) const noexcept
+PeakLimiter::Filtered PeakLimiter::filter(const Shares* parts, const Phases* weights, int length) const noexcept
 {
     Filtered f;
+    // Accumulate independent phases in SIMD lanes, retaining the original
+    // double precision and tap order. No CPU-specific flags are required.
+#if !defined(LOUDNESS_SCALAR_FIR) && (defined(__AVX__) || defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2) || defined(__aarch64__))
+    #if defined(__AVX__)
+        using Vec = __m256d;
+        constexpr int lanes = 4;
+        #define LC_ZERO() _mm256_setzero_pd()
+        #define LC_LOAD(p) _mm256_loadu_pd(p)
+        #define LC_SPLAT(x) _mm256_set1_pd(x)
+        #define LC_ADD(a,b) _mm256_add_pd(a,b)
+        #define LC_MUL(a,b) _mm256_mul_pd(a,b)
+        #define LC_STORE(p,v) _mm256_storeu_pd(p,v)
+    #elif defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+        using Vec = __m128d;
+        constexpr int lanes = 2;
+        #define LC_ZERO() _mm_setzero_pd()
+        #define LC_LOAD(p) _mm_loadu_pd(p)
+        #define LC_SPLAT(x) _mm_set1_pd(x)
+        #define LC_ADD(a,b) _mm_add_pd(a,b)
+        #define LC_MUL(a,b) _mm_mul_pd(a,b)
+        #define LC_STORE(p,v) _mm_storeu_pd(p,v)
+    #else
+        using Vec = float64x2_t;
+        constexpr int lanes = 2;
+        #define LC_ZERO() vdupq_n_f64(0.0)
+        #define LC_LOAD(p) vld1q_f64(p)
+        #define LC_SPLAT(x) vdupq_n_f64(x)
+        #define LC_ADD(a,b) vaddq_f64(a,b)
+        #define LC_MUL(a,b) vmulq_f64(a,b)
+        #define LC_STORE(p,v) vst1q_f64(p,v)
+    #endif
+    constexpr int vectors = paddedPhases / lanes;
+    static_assert(paddedPhases == 8, "Update the unrolled FIR when changing phase count");
+    Vec left[vectors], right[vectors];
+    for (int v = 0; v < vectors; ++v) left[v] = right[v] = LC_ZERO();
     for (int i = 0; i < length; ++i)
     {
-        const auto& part = tile.points[posInTile + i].parts[ch];
-        const auto& h = weights[i];
+        const auto l = LC_SPLAT(parts[i].left), r = LC_SPLAT(parts[i].right);
+        const auto* h = weights[i].data();
+        #define LC_ACCUM(v) { const auto w = LC_LOAD(h + (v) * lanes); \
+            left[v] = LC_ADD(left[v], LC_MUL(w, l)); \
+            right[v] = LC_ADD(right[v], LC_MUL(w, r)); }
+        LC_ACCUM(0)
+        LC_ACCUM(1)
+        if constexpr (vectors == 4)
+        {
+            LC_ACCUM(2)
+            LC_ACCUM(3)
+        }
+        #undef LC_ACCUM
+    }
+    for (int v = 0; v < vectors; ++v)
+    {
+        LC_STORE(f.left.data() + v * lanes, left[v]);
+        LC_STORE(f.right.data() + v * lanes, right[v]);
+    }
+    #undef LC_ZERO
+    #undef LC_LOAD
+    #undef LC_SPLAT
+    #undef LC_ADD
+    #undef LC_MUL
+    #undef LC_STORE
+#else
+    auto* left = f.left.data();
+    auto* right = f.right.data();
+    for (int i = 0; i < length; ++i)
+    {
+        const auto* h = weights[i].data();
         for (int p = 0; p < phases; ++p)
         {
-            f.left[p]  += h[p] * part.left;
-            f.right[p] += h[p] * part.right;
+            left[p] += h[p] * parts[i].left;
+            right[p] += h[p] * parts[i].right;
         }
     }
+#endif
     return f;
 }
 
-void PeakLimiter::constrain(const std::vector<Phases>& kernel, Tile& previous, Tile& current, Tile& next) noexcept
+void PeakLimiter::constrain(const Kernel& bank, Tile& previous, Tile& current, Tile& next) noexcept
 {
+    const auto& kernel = bank.weights;
     const double sharedCeiling = std::min(previous.ceiling, current.ceiling);
     const int taps = static_cast<int>(kernel.size());
+    const double peak = std::max(previous.peak, current.peak);
+    double step = std::max(previous.maxStep, current.maxStep);
+    for (int ch = 0; ch < channels; ++ch)
+        step = std::max(step, std::abs(static_cast<double>(current.points.front().audio[ch])
+                                    - previous.points.back().audio[ch]));
+    // A gain envelope has adjacent gain changes <= 1/size, even across
+    // a tile boundary. For a unity-DC FIR, |FIR(y)| <= peak + distanceNorm
+    // * max adjacent |y[n]-y[n-1]|. This is a second conservative skip
+    // test, particularly useful for smooth signals that fail the L1 test.
+    // Small margin keeps floating-point rounding away from the threshold.
+    const auto needsFilter = [&](double amplitude, double maxStep, double ceiling)
+    {
+        constexpr double margin = 1.0 + 1.0e-12;
+        return std::min(amplitude * bank.norm,
+                        amplitude + bank.distanceNorm * (maxStep + amplitude / size)) * margin > ceiling;
+    };
+    const bool checkCrossing = needsFilter(peak, step, sharedCeiling);
+    const bool checkInterior = needsFilter(current.peak, current.maxStep, current.ceiling);
+    if (!checkCrossing && !checkInterior) return;
     double crossingPeak = 0.0, interiorPeak = current.peak;
     for (int ch = 0; ch < channels; ++ch)
     {
         // The FIR can touch at most two tiles and three gain anchors. Splitting
         // the dot product by anchor accounts for peaks CREATED by changing gain.
-        for (int end = 0; end < taps - 1; ++end)
+        const auto* oldParts = previous.parts[ch].data();
+        const auto* newParts = current.parts[ch].data();
+        for (int end = 0; checkCrossing && end < taps - 1; ++end)
         {
             const int old = taps - 1 - end;
-            const auto a = filter(previous, ch, size - old, kernel.data(), old);
-            const auto b = filter(current, ch, 0, kernel.data() + old, end + 1);
+            const auto a = filter(oldParts + size - old, kernel.data(), old);
+            const auto b = filter(newParts, kernel.data() + old, end + 1);
             for (int p = 0; p < phases; ++p)
             {
                 const double left = a.left[p], mid = a.right[p] + b.left[p], right = b.right[p];
@@ -140,10 +250,10 @@ void PeakLimiter::constrain(const std::vector<Phases>& kernel, Tile& previous, T
                 crossingPeak = std::max(crossingPeak, bound);
             }
         }
-        if (current.peak * kernelNorm <= current.ceiling) continue;
+        if (!checkInterior) continue;
         for (int start = 0; start <= size - taps; ++start)
         {
-            const auto f = filter(current, ch, start, kernel.data(), taps);
+            const auto f = filter(newParts + start, kernel.data(), taps);
             for (int p = 0; p < phases; ++p)
             {
                 const double left = f.left[p], right = f.right[p];
@@ -164,9 +274,9 @@ void PeakLimiter::finishTile() noexcept
     next.bound = 1.0;
     auto& previous = at(index - 1);
     auto& current = at(index);
-    // The FIR L1 bound also covers every admissible gain envelope, including
-    // when a neighbouring tile changes gain. Quiet material skips both banks.
-    if (std::max(previous.peak, current.peak) * kernelNorm > std::min(previous.ceiling, current.ceiling))
+    // Skip disabled tiles; each bank separately checks conservative bounds
+    // before evaluating any reconstructed phases.
+    if (std::min(previous.ceiling, current.ceiling) != infinity)
         for (const auto& kernel : kernels) constrain(kernel, previous, current, next);
     // Future FIR support is now complete for index-1. The extra preview is
     // exclusively for smoother limiting; it never changes reported latency.
@@ -200,7 +310,7 @@ void PeakLimiter::render(std::int64_t n) noexcept
         ready[i].preLimiterPeak = s.preLimiterPeak;
         for (int ch = 0; ch < channels; ++ch)
             ready[i].audio[ch] = left == right ? static_cast<float>(s.audio[ch] * left)
-                                               : static_cast<float>(s.parts[ch].left * left + s.parts[ch].right * right);
+                                               : static_cast<float>(t.parts[ch][i].left * left + t.parts[ch][i].right * right);
     }
 }
 }
