@@ -137,14 +137,21 @@ void LoudnessControlAudioProcessor::changeProgramName (int index, const juce::St
 //==============================================================================
 void LoudnessControlAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    // Use this method as the place to do any pre-playback
-    // initialisation that you need..
+    engine.prepare(sampleRate, samplesPerBlock, getTotalNumOutputChannels());
+    historyQueue.beginStream();
+    setLatencySamples(engine.getLatencySamples());
 }
 
 void LoudnessControlAudioProcessor::releaseResources()
 {
-    // When playback stops, you can use this as an opportunity to free up any
-    // spare memory, etc.
+    engine.releaseResources();
+    historyQueue.beginStream();
+}
+
+void LoudnessControlAudioProcessor::reset()
+{
+    engine.reset();
+    historyQueue.beginStream();
 }
 
 #ifndef JucePlugin_PreferredChannelConfigurations
@@ -188,18 +195,9 @@ void LoudnessControlAudioProcessor::processBlock (juce::AudioBuffer<float>& buff
     for (auto i = totalNumInputChannels; i < totalNumOutputChannels; ++i)
         buffer.clear (i, 0, buffer.getNumSamples());
 
-    // This is the place where you'd normally do the guts of your plugin's
-    // audio processing...
-    // Make sure to reset the state if your inner loop is processing
-    // the samples and the outer loop is handling the channels.
-    // Alternatively, you can process the samples with the channels
-    // interleaved by keeping the same state.
-    for (int channel = 0; channel < totalNumInputChannels; ++channel)
-    {
-        auto* channelData = buffer.getWritePointer (channel);
-
-        // ..do something to the data...
-    }
+    juce::ignoreUnused(midiMessages);
+    const auto values = getParameterValues();
+    engine.process(buffer, values, historyQueue);
 }
 
 //==============================================================================

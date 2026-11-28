@@ -10,6 +10,7 @@
 
 #include <JuceHeader.h>
 #include "Parameters.h"
+#include "DSP/AudioEngine.h"
 #include <atomic>
 
 //==============================================================================
@@ -26,6 +27,7 @@ public:
     //==============================================================================
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
+    void reset() override;
 
    #ifndef JucePlugin_PreferredChannelConfigurations
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
@@ -59,8 +61,11 @@ public:
     // The processor owns automation and state independently of the editor.
     juce::AudioProcessorValueTreeState parameters;
     loudness::parameters::Values getParameterValues() const noexcept;
+    loudness::dsp::HistoryQueue& getHistoryQueue() noexcept { return historyQueue; }
 
 private:
+    loudness::dsp::AudioEngine engine;
+    loudness::dsp::HistoryQueue historyQueue;
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
     std::array<std::atomic<float>*, loudness::parameters::dials.size()> rawDials {};
     std::array<std::atomic<float>*, loudness::parameters::toggles.size()> rawToggles {};

@@ -4,57 +4,24 @@
 #include "HistoryData.h"
 #include "../Parameters.h"
 #include <atomic>
+#include <cmath>
 #include <deque>
+#include <vector>
 
 namespace loudness::ui
 {
-// Temporary source: reads the real automation parameters, but generates fake LUFS.
-// Replace this source with real measurement frames when the DSP is implemented.
-class HistoryPreviewSource
-{
-public:
-    explicit HistoryPreviewSource(juce::AudioProcessorValueTreeState& state)
-        : target(state.getRawParameterValue(parameters::spec(parameters::DialId::target).id)),
-          silence(state.getRawParameterValue(parameters::spec(parameters::DialId::silence).id)),
-          pregain(state.getRawParameterValue(parameters::spec(parameters::DialId::pregain).id)),
-          downward(state.getRawParameterValue(parameters::spec(parameters::DialId::downward).id)),
-          upward(state.getRawParameterValue(parameters::spec(parameters::DialId::upward).id)),
-          silenceEnabled(state.getRawParameterValue(parameters::spec(parameters::ToggleId::silenceEnabled).id))
-    {
-        jassert(target && silence && pregain && downward && upward && silenceEnabled);
-    }
-
-    history::Controls getControls() const noexcept
-    {
-        const auto t = target->load(std::memory_order_relaxed);
-        return { t, parameters::effectiveSilence(silence->load(std::memory_order_relaxed), t),
-                 pregain->load(std::memory_order_relaxed), downward->load(std::memory_order_relaxed),
-                 upward->load(std::memory_order_relaxed), silenceEnabled->load(std::memory_order_relaxed) >= 0.5f };
-    }
-
-    static float inputAt(double elapsedSeconds) noexcept
-    {
-        // A sine wave in LUFS, not an audible sine wave. -58 to -2 LUFS.
-        constexpr double period = 4.0;
-        return -30.0f + 28.0f * static_cast<float>(std::sin(
-            juce::MathConstants<double>::twoPi * elapsedSeconds / period));
-    }
-
-private:
-    const std::atomic<float>* target;
-    const std::atomic<float>* silence;
-    const std::atomic<float>* pregain;
-    const std::atomic<float>* downward;
-    const std::atomic<float>* upward;
-    const std::atomic<float>* silenceEnabled;
-};
-
 class HistoryView : public juce::Component, private juce::Timer
 {
 public:
-    explicit HistoryView(const Fonts& fontsToUse, juce::AudioProcessorValueTreeState& state)
-        : fonts(fontsToUse), preview(state), controls(preview.getControls())
+    explicit HistoryView(const Fonts& fontsToUse, juce::AudioProcessorValueTreeState& state,
+                         dsp::HistoryQueue& historyQueue)
+        : fonts(fontsToUse), queue(historyQueue),
+          target(state.getRawParameterValue(parameters::spec(parameters::DialId::target).id))
     {
+        jassert(target);
+        queue.discardPending();
+        stream = queue.currentStream();
+        refreshGuides();
         startTimerHz(refreshRate);
     }
 
@@ -92,11 +59,34 @@ public:
             return plot.getY() + plot.getHeight() * (high - value) / (high - low);
         };
         const auto targetY = yForLUFS(controls.target);
-        const auto silenceY = controls.silenceEnabled ? yForLUFS(controls.silence) : plot.getBottom();
         const auto xForTime = [&plot, this](double time)
         {
             return plot.getRight() - plot.getWidth() * static_cast<float>((displayTime - time) / historySeconds);
         };
+
+        // Exclusion is a time interval reported by the DSP, not a loudness boundary.
+        // Merge consecutive excluded intervals before painting or measuring labels.
+        std::vector<juce::Rectangle<float>> excludedRegions;
+        for (std::size_t i = 1; i < samples.size(); ++i)
+        {
+            const auto& a = samples[i - 1];
+            const auto& b = samples[i];
+            if (!a.excludedFromWindow || b.time - a.time > maximumSampleGap)
+                continue;
+
+            const auto left = std::max(plot.getX(), xForTime(a.time));
+            const auto right = std::min(plot.getRight(), xForTime(b.time));
+            if (right <= left) continue;
+
+            if (!excludedRegions.empty() && excludedRegions.back().getRight() >= left - 0.001f)
+                excludedRegions.back().setRight(right);
+            else
+                excludedRegions.emplace_back(left, plot.getY(), right - left, plot.getHeight());
+        }
+
+        g.setColour(colours::silence.withAlpha(0.12f));
+        for (const auto& region : excludedRegions)
+            g.fillRect(region);
 
         juce::Path rawArea, pregainArea, downwardArea, upwardArea;
         Trace rawLine, pregainLine, downwardLine, upwardLine;
@@ -140,18 +130,10 @@ public:
             });
         }
 
-        // Keep the exclusion region free of fills. Traces remain visible there,
-        // including the capped upward correction, to make the behaviour testable.
-        {
-            juce::Graphics::ScopedSaveState clip(g);
-            juce::Path fillClip;
-            fillClip.addRectangle(plot.withBottom(silenceY));
-            g.reduceClipRegion(fillClip);
-            fill(g, rawArea, rawColour());
-            fill(g, pregainArea, colours::pregain);
-            fill(g, upwardArea, colours::upward);
-            fill(g, downwardArea, colours::downward);
-        }
+        fill(g, rawArea, rawColour());
+        fill(g, pregainArea, colours::pregain);
+        fill(g, upwardArea, colours::upward);
+        fill(g, downwardArea, colours::downward);
 
         constexpr float dashes[] { 1.0f, 4.0f };
         juce::Path dotted;
@@ -165,19 +147,26 @@ public:
 
         g.setColour(colours::target);
         g.drawLine(plot.getX(), targetY, plot.getRight(), targetY, 1.5f);
-        g.setFont(fonts.make(14.0f));
-        if (controls.silenceEnabled)
+        const auto labelFont = fonts.make(14.0f);
+        g.setFont(labelFont);
+        const juce::String exclusionLabel = "Excluded from sample window";
+        juce::GlyphArrangement glyphs;
+        glyphs.addLineOfText(labelFont, exclusionLabel, 0.0f, 0.0f);
+        const auto labelWidth = glyphs.getBoundingBox(0, -1, true).getWidth();
+        g.setColour(colours::silence);
+        for (const auto& region : excludedRegions)
         {
-            g.setColour(colours::silence);
-            g.drawLine(plot.getX(), silenceY, plot.getRight(), silenceY, 1.5f);
-            if (plot.getBottom() - silenceY >= 24.0f)
-                g.drawFittedText("Excluded from sample window",
-                    plot.withY(silenceY + 4.0f).withHeight(24.0f).toNearestInt(),
-                    juce::Justification::centredLeft, 1);
+            // Never shrink, wrap or truncate the label to fit a narrow region.
+            if (region.getWidth() >= labelWidth + 16.0f && region.getHeight() >= 30.0f)
+                g.drawText(exclusionLabel, region.reduced(8.0f, 4.0f).withHeight(22.0f).toNearestInt(),
+                           juce::Justification::centred, false);
         }
-        g.setColour(colours::text.withAlpha(0.65f));
-        g.drawFittedText("History preview (synthetic LUFS)",
-            plot.withHeight(26.0f).toNearestInt(), juce::Justification::centredLeft, 1);
+        if (samples.empty())
+        {
+            g.setColour(colours::text.withAlpha(0.65f));
+            g.drawFittedText("Waiting for loudness measurements",
+                plot.withHeight(26.0f).toNearestInt(), juce::Justification::centredLeft, 1);
+        }
     }
 
 private:
@@ -228,10 +217,11 @@ private:
                                                juce::PathStrokeType::rounded));
     }
 
-    // Message-thread entry point for captured frames. Real DSP will need a
-    // thread-safe transport to here, rather than calling this from processBlock.
+    // Message-thread only. The audio thread publishes through HistoryQueue.
     void appendSample(history::Sample sample)
     {
+        if (!std::isfinite(sample.time) || !std::isfinite(sample.input)
+            || !std::isfinite(sample.adjusted) || !std::isfinite(sample.output)) return;
         if (!samples.empty() && sample.time <= samples.back().time) return;
         samples.push_back(sample);
         displayTime = sample.time;
@@ -241,25 +231,44 @@ private:
             samples.pop_front();
     }
 
+    void refreshGuides() noexcept
+    {
+        controls.target = target->load(std::memory_order_relaxed);
+    }
+
+    void updateStream(std::uint32_t nextStream)
+    {
+        if (nextStream == stream) return;
+        samples.clear();
+        displayTime = 0.0;
+        stream = nextStream;
+    }
+
     void timerCallback() override
     {
-        if (!isShowing()) return;
-        const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
-        if (!started)
+        refreshGuides();
+        updateStream(queue.currentStream());
+        dsp::HistoryQueue::Frame frame {};
+        // Bound work per tick even during faster-than-real-time rendering.
+        for (std::uint32_t i = 0; i < dsp::HistoryQueue::capacity && queue.tryPop(frame); ++i)
         {
-            startTime = now;
-            started = true;
+            updateStream(queue.currentStream());
+            if (frame.stream == stream)
+                appendSample(frame.sample);
         }
-        controls = preview.getControls();
-        appendSample(history::evaluate(now, HistoryPreviewSource::inputAt(now - startTime), controls));
-        repaint();
+        updateStream(queue.currentStream());
+        if (isShowing()) repaint();
     }
 
     const Fonts& fonts;
-    HistoryPreviewSource preview;
-    history::Controls controls;
+    dsp::HistoryQueue& queue;
+    const std::atomic<float>* target;
+    struct Guides
+    {
+        float target = 0.0f;
+    } controls;
     std::deque<history::Sample> samples;
-    double startTime = 0.0, displayTime = 0.0;
-    bool started = false;
+    double displayTime = 0.0;
+    std::uint32_t stream = 0;
 };
 }

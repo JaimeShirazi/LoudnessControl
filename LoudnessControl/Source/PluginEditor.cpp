@@ -46,7 +46,7 @@ loudness::ui::Fonts makeFonts()
 
 //==============================================================================
 LoudnessControlAudioProcessorEditor::LoudnessControlAudioProcessorEditor (LoudnessControlAudioProcessor& p)
-    : AudioProcessorEditor (&p), view (p.parameters, makeFonts())
+    : AudioProcessorEditor (&p), view (p.parameters, p.getHistoryQueue(), makeFonts())
 {
     addAndMakeVisible(view);
     setResizable(true, true);

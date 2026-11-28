@@ -29,6 +29,11 @@
       </GROUP>
     </GROUP>
     <GROUP id="{9E127398-CFD3-AC0E-8A77-8431B6C849FF}" name="Source">
+      <GROUP id="LcDsp1" name="DSP">
+        <FILE id="LcEngH" name="AudioEngine.h" compile="0" resource="0" file="Source/DSP/AudioEngine.h"/>
+        <FILE id="LcEngC" name="AudioEngine.cpp" compile="1" resource="0" file="Source/DSP/AudioEngine.cpp"/>
+        <FILE id="LcHisQ" name="HistoryQueue.h" compile="0" resource="0" file="Source/DSP/HistoryQueue.h"/>
+      </GROUP>
       <GROUP id="{5092F9D4-5861-FF0F-78AF-28E6343FF639}" name="UI">
         <FILE id="DgVE7w" name="ControlGroup.h" compile="0" resource="0" file="Source/UI/ControlGroup.h"/>
         <FILE id="n87Hqb" name="HistoryData.h" compile="0" resource="0" file="Source/UI/HistoryData.h"/>

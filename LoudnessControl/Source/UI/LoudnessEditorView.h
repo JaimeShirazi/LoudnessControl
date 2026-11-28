@@ -29,10 +29,12 @@ public:
     };
 
     explicit LoudnessEditorView(juce::AudioProcessorValueTreeState& state,
+                                dsp::HistoryQueue& historyQueue,
                                 Fonts fontsToUse = {}, juce::String version = "v1.0")
-        : LoudnessEditorView(state, std::move(fontsToUse), std::move(version), Layout{}) {}
+        : LoudnessEditorView(state, historyQueue, std::move(fontsToUse), std::move(version), Layout{}) {}
 
     LoudnessEditorView(juce::AudioProcessorValueTreeState& state,
+                       dsp::HistoryQueue& historyQueue,
                        Fonts fontsToUse, juce::String version, Layout layoutToUse)
         : fonts(std::move(fontsToUse)), layout(layoutToUse),
           target(fonts, "Target", dialStyle(DialId::target, ValueDial::Shape::radial, colours::target)),
@@ -48,7 +50,7 @@ public:
           compress(fonts, "Compress", {}, verticalStyle()),
           utilities(fonts, {}, {}, utilityStyle()),
           limit(fonts, "Limit", {}, limiterStyle()),
-          history(fonts, state), settings(fonts)
+          history(fonts, state, historyQueue), settings(fonts)
     {
         setOpaque(true);
         addAndMakeVisible(root);
