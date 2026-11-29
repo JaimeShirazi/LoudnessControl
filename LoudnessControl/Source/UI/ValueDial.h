@@ -1,6 +1,8 @@
 #pragma once
 
 #include "UiCommon.h"
+#include <cstdint>
+#include <cstring>
 #include <optional>
 #include <utility>
 
@@ -324,87 +326,55 @@ private:
         constexpr float insetAccentOpacity = 0.48f;
         constexpr float insetAccentSaturation = 0.85f;
         constexpr float insetAngularSpread = 6.0f; // Full transition length, in glow widths.
-        constexpr int angularSteps = 48;
-        constexpr int radialSteps = 32;
+        constexpr float insetRadialDecay = 5.5f;
+        constexpr float insetTailPower = 1.7f;
+        constexpr bool insetDither = true; // Subtle, stable 8-bit quantisation dither.
 
-        const auto centre = disc.getCentre();
         const auto lip = disc.expanded(thickness * (0.5f + faceOverhang));
         const auto lipRadius = lip.getWidth() * 0.5f;
         const auto glowWidth = thickness * insetGlowWidth;
         if (lipRadius <= 0.0f || glowWidth <= 0.0f) return;
         const auto reach = lipRadius + glowWidth;
         const auto glowBounds = lip.expanded(glowWidth);
-        const auto innerProportion = juce::jmax(0.0f, lipRadius - thickness * 0.25f) / reach;
 
-        // Preserve the steep initial falloff and the gentler tail. All layers
-        // share the same radial coordinates, even around the moving endpoint.
-        const auto falloff = [](float t)
-        {
-            t = juce::jlimit(0.0f, 1.0f, t);
-            // Drop off more quickly near the ring, then soften into a short tail.
-            // This keeps the glow intense at the inset edge without leaving a hard outer rim.
-            const auto fast = std::exp(-5.5f * t);
-            const auto tail = std::pow(1.0f - t, 1.7f);
-            return fast * tail;
-        };
-
-        // Nested sectors are composited over each other. Solve source-over
-        // alpha for the increment from previousWeight to nextWeight so that
-        // overlapping sectors do not accidentally amplify the illumination.
-        const auto makeGlow = [&](juce::Colour colour, float opacity,
-                                  float previousWeight, float nextWeight)
-        {
-            const auto colourAt = [&](float t)
-            {
-                const auto alpha = juce::jlimit(0.0f, 0.999f, opacity * falloff(t));
-                return colour.withAlpha(juce::jlimit(0.0f, 1.0f,
-                    alpha * (nextWeight - previousWeight) / (1.0f - alpha * previousWeight)));
-            };
-            juce::ColourGradient gradient(colourAt(0.0f), centre, colourAt(1.0f),
-                                          centre.translated(reach, 0.0f), true);
-            gradient.addColour(lipRadius / reach, colourAt(0.0f));
-            // Use many evenly spaced radial stops so the glow fades smoothly,
-            // especially in the outer tail where banding is most obvious.
-            for (int step = 1; step < radialSteps; ++step)
-            {
-                const auto t = static_cast<float>(step) / radialSteps;
-                gradient.addColour((lipRadius + glowWidth * t) / reach, colourAt(t));
-            }
-            gradient.addColour(1.0f, colourAt(1.0f));
-            return gradient;
-        };
-
-        g.setGradientFill(makeGlow(juce::Colours::white, insetNeutralOpacity, 0.0f, 1.0f));
-        g.fillEllipse(glowBounds);
-        if (amount <= 0.0f) return;
+        // Render only the glow into a temporary CPU-backed image, at the
+        // actual graphics scale. The face and ring remain native vector paths.
+        const auto scale = juce::jmax(0.5f, g.getInternalContext().getPhysicalPixelScaleFactor());
+        const auto size = juce::jlimit(1, 1024, static_cast<int>(std::ceil(2.0f * reach * scale)));
+        const auto pixelSize = 2.0f * reach / static_cast<float>(size);
+        const auto innerRadius = juce::jmax(0.0f, lipRadius - juce::jmax(thickness * 0.25f, 2.0f * pixelSize));
+        const auto innerSquared = innerRadius * innerRadius;
+        const auto outerSquared = reach * reach;
 
         const auto accent = style.accent
             .withSaturation(style.accent == colours::neutral
                 ? style.accent.getSaturation() : insetAccentSaturation)
             .withBrightness(1.0f);
-        if (amount >= 1.0f)
-        {
-            g.setGradientFill(makeGlow(accent, insetAccentOpacity, 0.0f, 1.0f));
-            g.fillEllipse(glowBounds);
-            return;
-        }
-
+        const auto red = accent.getFloatRed();
+        const auto green = accent.getFloatGreen();
+        const auto blue = accent.getFloatBlue();
+        amount = juce::jlimit(0.0f, 1.0f, amount);
         const auto halfSweep = pi * amount;
         const auto arcCentre = pi + halfSweep;
+        const auto axisX = std::sin(arcCentre);
+        const auto axisY = -std::cos(arcCentre);
         const auto spread = juce::jlimit(0.001f, pi * 0.5f,
                                          glowWidth * insetAngularSpread * 0.5f / lipRadius);
 
-        // Integrate a triangular angular kernel over the lit arc, wrapping
-        // around the circle. This softens BOTH sides of each endpoint and
-        // naturally handles tiny arcs and nearly closed gaps without seams.
+        // Same continuous circular blur as before, evaluated per sample rather
+        // than quantised into angular sectors. The endpoints wrap seamlessly.
         const auto kernelCDF = [spread](float x)
         {
             const auto u = juce::jlimit(-1.0f, 1.0f, x / spread);
             if (u < 0.0f) return 0.5f * (u + 1.0f) * (u + 1.0f);
             return 1.0f - 0.5f * (1.0f - u) * (1.0f - u);
         };
-        const auto coverage = [&](float distance)
+        const auto coverage = [&](float x, float y)
         {
+            if (amount <= 0.0f) return 0.0f;
+            if (amount >= 1.0f) return 1.0f;
+            const auto distance = std::abs(std::atan2(x * axisY - y * axisX,
+                                                       x * axisX + y * axisY));
             float weight = 0.0f;
             for (int turn = -1; turn <= 1; ++turn)
             {
@@ -414,43 +384,71 @@ private:
             return juce::jlimit(0.0f, 1.0f, weight);
         };
 
-        // Coverage is symmetric and monotonically decreases away from the arc
-        // centre. Its minimum is a uniform layer; the rest is approximated by
-        // nested, antialiased annular sectors, not independent cap gradients.
-        const auto minimum = coverage(pi);
-        const auto maximum = coverage(0.0f);
-        if (minimum > 0.0f)
+        // A small local floating-point table avoids expensive exp/pow calls per
+        // pixel. Linear interpolation here does not quantise the opacity.
+        constexpr int falloffSamples = 256;
+        float falloff[falloffSamples + 1];
+        for (int i = 0; i <= falloffSamples; ++i)
         {
-            g.setGradientFill(makeGlow(accent, insetAccentOpacity, 0.0f, minimum));
-            g.fillEllipse(glowBounds);
+            const auto t = static_cast<float>(i) / falloffSamples;
+            falloff[i] = std::exp(-insetRadialDecay * t) * std::pow(1.0f - t, insetTailPower);
         }
-        const auto range = maximum - minimum;
-        if (range <= 0.0001f) return;
-        const auto steps = juce::jmax(1, static_cast<int>(std::ceil(range * angularSteps)));
-        auto previousWeight = minimum;
-        auto searchLimit = pi;
-        for (int i = 0; i < steps; ++i)
+        const auto radialWeight = [&](float radius)
         {
-            const auto nextWeight = minimum + range * (i + 1) / steps;
-            const auto threshold = (previousWeight + nextWeight) * 0.5f;
-            auto low = 0.0f;
-            auto high = searchLimit;
-            for (int iteration = 0; iteration < 16; ++iteration)
-            {
-                const auto mid = (low + high) * 0.5f;
-                if (coverage(mid) >= threshold) low = mid;
-                else high = mid;
-            }
-            searchLimit = (low + high) * 0.5f;
-            if (searchLimit <= 0.0f) break;
+            const auto t = juce::jlimit(0.0f, 1.0f, (radius - lipRadius) / glowWidth) * falloffSamples;
+            const auto i = juce::jmin(falloffSamples - 1, static_cast<int>(t));
+            return juce::jmap(t - static_cast<float>(i), falloff[i], falloff[i + 1]);
+        };
 
-            juce::Path sector;
-            sector.addPieSegment(glowBounds, arcCentre - searchLimit,
-                                  arcCentre + searchLimit, innerProportion);
-            g.setGradientFill(makeGlow(accent, insetAccentOpacity, previousWeight, nextWeight));
-            g.fillPath(sector);
-            previousWeight = nextWeight;
+        juce::Image glow(juce::Image::ARGB, size, size, true, juce::SoftwareImageType());
+        {
+            juce::Image::BitmapData bitmap(glow, juce::Image::BitmapData::writeOnly);
+            for (int y = 0; y < size; ++y)
+            {
+                const auto dy = (static_cast<float>(y) + 0.5f) * pixelSize - reach;
+                auto* row = bitmap.getLinePointer(y);
+                for (int x = 0; x < size; ++x)
+                {
+                    const auto dx = (static_cast<float>(x) + 0.5f) * pixelSize - reach;
+                    const auto squared = dx * dx + dy * dy;
+                    // The face will cover the interior; the rest is transparent.
+                    if (squared < innerSquared || squared >= outerSquared) continue;
+                    const auto radial = radialWeight(std::sqrt(squared));
+                    const auto white = radial * insetNeutralOpacity;
+                    const auto coloured = radial * insetAccentOpacity * coverage(dx, dy);
+                    // Composite both contributions in floating point BEFORE
+                    // converting to 8-bit premultiplied ARGB, just once.
+                    const auto neutral = white * (1.0f - coloured);
+                    const auto alpha = coloured + neutral;
+
+                    // Stable spatial dither breaks up low-opacity contour bands
+                    // without changing the mean illumination or flickering.
+                    float rounding = 0.5f;
+                    if (insetDither)
+                    {
+                        auto hash = static_cast<std::uint32_t>(x) * 0x8da6b343u
+                                  ^ static_cast<std::uint32_t>(y) * 0xd8163841u;
+                        hash ^= hash >> 16;
+                        hash *= 0x7feb352du;
+                        hash ^= hash >> 15;
+                        rounding = static_cast<float>(hash & 0xffffu) / 65536.0f;
+                    }
+                    const auto quantise = [rounding](float v)
+                    {
+                        return static_cast<juce::uint8>(juce::jlimit(0, 255,
+                            static_cast<int>(v * 255.0f + rounding)));
+                    };
+                    juce::PixelARGB pixel;
+                    // Already premultiplied: do NOT call pixel.premultiply().
+                    pixel.setARGB(quantise(alpha), quantise(neutral + red * coloured),
+                                  quantise(neutral + green * coloured), quantise(neutral + blue * coloured));
+                    std::memcpy(row + x * bitmap.pixelStride, &pixel, sizeof(pixel));
+                }
+            }
         }
+
+        g.setOpacity(1.0f);
+        g.drawImage(glow, glowBounds);
     }
 
     void drawRadialFace(juce::Graphics& g, juce::Rectangle<float> disc,
