@@ -41,6 +41,7 @@
         <FILE id="LcSpHd" name="SpectralLoudness.h" compile="0" resource="0" file="Source/DSP/SpectralLoudness.h"/>
         <FILE id="LcSpCp" name="SpectralLoudness.cpp" compile="1" resource="0" file="Source/DSP/SpectralLoudness.cpp"/>
         <FILE id="LcHisQ" name="HistoryQueue.h" compile="0" resource="0" file="Source/DSP/HistoryQueue.h"/>
+        <FILE id="LcTrcH" name="PerformanceTrace.h" compile="0" resource="0" file="Source/DSP/PerformanceTrace.h"/>
       </GROUP>
       <GROUP id="{5092F9D4-5861-FF0F-78AF-28E6343FF639}" name="UI">
         <FILE id="DgVE7w" name="ControlGroup.h" compile="0" resource="0" file="Source/UI/ControlGroup.h"/>

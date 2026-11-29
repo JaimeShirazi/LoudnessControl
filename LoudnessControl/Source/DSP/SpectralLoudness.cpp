@@ -1,4 +1,5 @@
 #include "SpectralLoudness.h"
+#include "PerformanceTrace.h"
 
 namespace loudness::dsp
 {
@@ -76,8 +77,9 @@ void SpectralLoudness::reset() noexcept
     reference = offset = 0.0;
 }
 
-double SpectralLoudness::observe(const std::vector<AudioPoint>& audio) noexcept
+double SpectralLoudness::observe(const std::vector<AudioPoint>& audio, int detectorChannels) noexcept
 {
+    channels = detectorChannels;
     for (const auto& s : audio)
     {
         ring[write] = { s.audio[0], s.audio[1] };
@@ -94,6 +96,9 @@ double SpectralLoudness::observe(const std::vector<AudioPoint>& audio) noexcept
 
 void SpectralLoudness::analyse() noexcept
 {
+   #if LOUDNESS_PROFILE
+    profile::Stage stage { &profile::Callback::fftUs };
+   #endif
     // Pack the two real channels in one transform. Bit reversal, Hann weights,
     // twiddles and the bin-to-band map were all computed off the audio thread.
     for (int i = 0; i < size; ++i)

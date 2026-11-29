@@ -31,6 +31,10 @@ public:
         dialog.repaint();
     }
 
+   #if LOUDNESS_PROFILE
+    void setTimingExport(std::function<void()> copy) { dialog.copyTimings.onClick = std::move(copy); }
+   #endif
+
     void focusDismiss() { dialog.dismiss.grabKeyboardFocus(); }
 
     bool keyPressed(const juce::KeyPress& key) override
@@ -87,6 +91,9 @@ private:
             dismiss.setColour(juce::TextButton::textColourOffId, colours::text);
             dismiss.setWantsKeyboardFocus(true);
             addAndMakeVisible(dismiss);
+           #if LOUDNESS_PROFILE
+            addAndMakeVisible(copyTimings);
+           #endif
         }
         ~Dialog() override { dismiss.setLookAndFeel(nullptr); }
 
@@ -108,6 +115,9 @@ private:
         void resized() override
         {
             scale.setBounds(16, 79, getWidth() - 32, 36);
+           #if LOUDNESS_PROFILE
+            copyTimings.setBounds(16, getHeight() - 56, 128, 40);
+           #endif
             dismiss.setBounds(getWidth() - 112, getHeight() - 56, 96, 40);
         }
     private:
@@ -116,6 +126,9 @@ private:
     public:
         juce::Slider scale;
         juce::TextButton dismiss { "Done" };
+       #if LOUDNESS_PROFILE
+        juce::TextButton copyTimings { "Copy timings" };
+       #endif
     };
     Dialog dialog;
 };

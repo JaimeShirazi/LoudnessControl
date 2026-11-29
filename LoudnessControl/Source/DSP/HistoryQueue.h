@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PerformanceTrace.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -20,6 +21,10 @@ struct HistorySample
     // Positive dB of peak limiter attenuation since the preceding frame,
     // including this timestamp. Zero for unaffected audio, silence or dry bypass.
     float limiterReductionDb = 0.0f;
+    // True if the displayed programme meter window contains actual input.
+    // Filter ring-out in digital silence should not set the plot's scale.
+    bool programmePresent = true;
+    bool followsDrop = false;   // missing measurements before this one
 };
 
 // Single producer (audio processing/lifecycle), single consumer (editor timer).
@@ -30,6 +35,10 @@ class HistoryQueue
 public:
     static constexpr std::uint32_t capacity = 2048;
 
+   #if LOUDNESS_PROFILE
+    profile::Trace timings;
+   #endif
+
     struct Frame
     {
         HistorySample sample;
@@ -39,6 +48,7 @@ public:
     // Call only from the producer/lifecycle, not concurrently with publish().
     void beginStream() noexcept
     {
+        droppedSincePublish = false;
         stream.fetch_add(1, std::memory_order_release);
     }
 
@@ -52,7 +62,19 @@ public:
     {
         const auto write = writeIndex.load(std::memory_order_relaxed);
         const auto next = (write + 1) % storageSize;
-        if (next == readIndex.load(std::memory_order_acquire)) return false;
+        if (next == readIndex.load(std::memory_order_acquire))
+        {
+           #if LOUDNESS_PROFILE
+            if (profile::active) ++profile::active->droppedHistory;
+           #endif
+            droppedSincePublish = true;
+            return false;
+        }
+       #if LOUDNESS_PROFILE
+        if (profile::active) ++profile::active->published;
+       #endif
+        sample.followsDrop = droppedSincePublish;
+        droppedSincePublish = false;
         frames[write] = { sample, stream.load(std::memory_order_relaxed) };
         writeIndex.store(next, std::memory_order_release);
         return true;
@@ -77,6 +99,7 @@ private:
     static constexpr std::uint32_t storageSize = capacity + 1;
     static_assert(std::atomic<std::uint32_t>::is_always_lock_free,
                   "History transport requires lock-free 32-bit atomics");
+    bool droppedSincePublish = false;  // producer only
     std::array<Frame, storageSize> frames {};
     std::atomic<std::uint32_t> readIndex { 0 }, writeIndex { 0 }, stream { 0 };
 };

@@ -18,6 +18,7 @@ namespace colours
     inline const juce::Colour upward     { 0xff60df92 };
     inline const juce::Colour pregain    { 0xffbd87ee };
     inline const juce::Colour silence    { 0xffe8c75a };
+    inline const juce::Colour limiter    { 0xffffa064 };
     inline const juce::Colour neutral    { 0xffbdcbd9 };
 }
 

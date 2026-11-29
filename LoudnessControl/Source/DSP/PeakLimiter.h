@@ -15,6 +15,12 @@ public:
     // The two values refer to the same source sample, across the entire limiter delay.
     struct Output { Stereo audio {}; float preLimiterPeak = 0.0f; };
     Output push(const AudioPoint&) noexcept;
+    // Bulk scans are cheaper when a whole tile is guaranteed to fit inside this
+    // callback. A tile spanning callbacks always keeps the short-slice schedule.
+    void beginBlock(int samples) noexcept
+    {
+        bulkEnd = samples >= 2 * size ? index + (static_cast<std::int64_t>(pos) + samples) / size : index;
+    }
     int latency() const noexcept { return (3 + tuning::limiterPreviewTiles) * size; }
 
 private:
@@ -37,20 +43,34 @@ private:
     struct Kernel
     {
         std::vector<Phases> weights;
-        double norm = 1.0, distanceNorm = 0.0;
+        double norm = 1.0, stepNorm = 0.0;
     };
     Tile& at(std::int64_t n) noexcept { return tiles[n < 0 ? count - 1 : static_cast<std::size_t>(n % count)]; }
     void finishTile() noexcept;
-    void constrain(const Kernel&, Tile& previous, Tile& current, Tile& next) noexcept;
+    // Bounds are gathered as input arrives. A later ceiling edit may invalidate
+    // a cheap rejection; retain its proof so only those slices need revisiting.
+    struct Slice { double skippedCross = 0.0, skippedInside = 0.0; };
+    struct Scan
+    {
+        std::vector<Slice> slices;
+        double crossingPeak = 0.0, insidePeak = 0.0;
+        double skippedCross = 0.0, skippedInside = 0.0;
+    };
+    void scanSlice(int first, int last) noexcept;
+    void measure(const Kernel&, Scan&, const Tile&, const Tile&, int first, int last,
+                 bool crossing, bool inside) noexcept;
+    void applyBounds(Tile& previous, Tile& current, Tile& next) noexcept;
     Filtered filter(const Shares*, const Phases* kernel, int length) const noexcept;
     void render(std::int64_t n) noexcept;
 
     std::array<Kernel, 2> kernels;
+    std::array<Scan, 2> scans;
     std::array<Tile, count> tiles;
     std::vector<Output> ready;
     Ramp clipEnabled;
     double tileSeconds = 0.0, reserve = 1.0, lastCeiling = 1.0;
     int size = 0, channels = 0, pos = 0, fadeSamples = 1;
-    std::int64_t index = 0;
+    std::int64_t index = 0, bulkEnd = 0;
+    bool bulk = false;
 };
 }

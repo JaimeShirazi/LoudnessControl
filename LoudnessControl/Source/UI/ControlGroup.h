@@ -30,6 +30,7 @@ public:
         Decoration decoration = Decoration::panel;
         std::optional<ButtonStyle> leftButton;
         std::optional<ButtonStyle> rightButton;
+        std::optional<ButtonStyle> beforeRightButton;
     };
 
     ControlGroup(const Fonts& fontsToUse, juce::String titleToUse,
@@ -42,6 +43,7 @@ public:
     {
         setName(title);
         if (style.leftButton)  leftButton = createButton(*style.leftButton);
+        if (style.beforeRightButton) beforeRightButton = createButton(*style.beforeRightButton);
         if (style.rightButton) rightButton = createButton(*style.rightButton);
     }
 
@@ -75,6 +77,7 @@ public:
     }
 
     juce::Button* getLeftButton() const { return leftButton.get(); }
+    juce::Button* getBeforeRightButton() const { return beforeRightButton.get(); }
     juce::Button* getRightButton() const { return rightButton.get(); }
 
     void paint(juce::Graphics& g) override
@@ -92,6 +95,7 @@ public:
         auto textArea = getHeaderBounds();
         if (leftButton)  textArea.removeFromLeft(buttonWidth + gap);
         if (rightButton) textArea.removeFromRight(buttonWidth + gap);
+        if (beforeRightButton) textArea.removeFromRight(textButtonWidth + gap);
         if (textArea.isEmpty()) return;
 
         const bool titleBar = style.decoration == Decoration::titleBar;
@@ -122,6 +126,11 @@ public:
         auto header = getHeaderBounds();
         if (leftButton)  leftButton->setBounds(header.removeFromLeft(buttonWidth));
         if (rightButton) rightButton->setBounds(header.removeFromRight(buttonWidth));
+        if (beforeRightButton)
+        {
+            header.removeFromRight(gap);
+            beforeRightButton->setBounds(header.removeFromRight(textButtonWidth));
+        }
         auto body = getLocalBounds().reduced(padding);
         body.removeFromTop(headerHeight + gap);
         if (items.empty()) return;
@@ -152,7 +161,7 @@ private:
     class HeaderButton final : public juce::Button
     {
     public:
-        explicit HeaderButton(const ButtonStyle& s) : juce::Button(s.name), style(s)
+        HeaderButton(const ButtonStyle& s, const Fonts& f) : juce::Button(s.name), style(s), fonts(f)
         {
             setTitle(s.name);
             setTooltip(s.name);
@@ -213,18 +222,24 @@ private:
                 g.drawRoundedRectangle(area.reduced(0.5f), 5.0f, 1.0f);
             }
             g.setColour(active ? style.accent : colours::text.withAlpha(
-                style.mode == ButtonMode::latching ? 0.55f : 1.0f));
+                style.mode == ButtonMode::latching ? (style.icon.isEmpty() ? 0.80f : 0.55f) : 1.0f));
             if (!style.icon.isEmpty())
                 g.fillPath(style.icon, style.icon.getTransformToScaleToFit(area.reduced(8.0f), true));
+            else
+            {
+                g.setFont(fonts.make(16.0f));
+                g.drawText(style.name, area.toNearestInt(), juce::Justification::centred, false);
+            }
         }
     private:
         ButtonStyle style;
+        const Fonts& fonts;
         std::optional<juce::MouseInputSource> pressSource;
     };
 
     std::unique_ptr<HeaderButton> createButton(const ButtonStyle& buttonStyle)
     {
-        auto button = std::make_unique<HeaderButton>(buttonStyle);
+        auto button = std::make_unique<HeaderButton>(buttonStyle, fonts);
         addAndMakeVisible(*button);
         return button;
     }
@@ -243,12 +258,12 @@ private:
     }
 
     struct Item { juce::Component* control; int height; };
-    static constexpr int padding = 8, gap = 8, headerHeight = 40, buttonWidth = 40;
+    static constexpr int padding = 8, gap = 8, headerHeight = 40, buttonWidth = 40, textButtonWidth = 88;
     const Fonts& fonts;
     juce::String title, subtitle;
     Style style;
     loudness::ui::Fonts::Style titleStyle, subtitleStyle;
     std::vector<Item> items;
-    std::unique_ptr<HeaderButton> leftButton, rightButton;
+    std::unique_ptr<HeaderButton> leftButton, rightButton, beforeRightButton;
 };
 }

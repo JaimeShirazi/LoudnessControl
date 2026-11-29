@@ -39,6 +39,8 @@ inline constexpr double spectralDeadbandDb = 0.12, spectralLimitDb = 2.0;
 // Finite interpolation grid and reconstruction-filter variation. The reserve
 // includes the 8x phase-grid allowance in BS.1770-5 Annex 2 and extra headroom
 // for differences seen between independent interpolation filters in burst tests.
+inline constexpr int limiterSliceSamples = 16;    // distribute reconstruction within a tile
+static_assert(limiterSliceSamples > 0);
 inline constexpr int peakPhases = 8;
 inline constexpr int peakTaps = 128;
 inline constexpr int shortPeakTaps = 32;           // also cover shorter meter reconstructions

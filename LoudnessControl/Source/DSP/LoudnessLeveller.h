@@ -15,7 +15,8 @@ public:
     void prepare(double rate, int channels, int hopSamples);
     void reset() noexcept;
     void setParameters(const parameters::Values&, bool initialise) noexcept;
-    AudioPoint push(const Stereo&, HistorySample& marker) noexcept;
+    void setDetectorChannels(int externalChannels, bool initialise) noexcept;
+    AudioPoint push(const Stereo&, HistorySample& marker, const Stereo& key = {}) noexcept;
     void playbackStarted() noexcept { at(index).restart = true; }
     int latency() const noexcept { return (tuning::previewHops + 3) * hop; }
 
@@ -51,12 +52,14 @@ private:
     };
     struct Hop
     {
-        std::vector<AudioPoint> signal;
+        std::vector<AudioPoint> signal;  // selected detector, plus limiter automation
+        std::vector<Stereo> programme;   // the trimmed main bus, in source-sample order
         Curve curve {};
         double input = 0.0, adjusted = 0.0, anchorDb = 0.0;
-        std::array<double, 2> channelPower {};
+        std::array<double, 2> channelPower {}, programmePower {};
+        int detectorChannels = 0;
         double evidence = 0.0, levelDb = 0.0, peak = 0.0, cyclePower = 0.0, cycleTrust = 0.0;
-        bool hasSignal = false, excluded = false, restart = false;
+        bool hasSignal = false, excluded = false, restart = false, reroute = false;
     };
 
     // The causal history can grow independently of lookahead and host latency.
@@ -73,10 +76,11 @@ private:
     HistorySample readyFrame {};
     std::array<Coefficients, 2> coefficients {};
     std::array<CycleAverage, 2> cycles {};
-    Meter inputMeter, adjustedMeter, correctedMeter;
+    Meter inputMeter, adjustedMeter, correctedMeter, keyMeter;
     std::array<Hop, slots> timeline;
     std::vector<AudioPoint> ready;
     std::array<std::array<double, 3>, tuning::meterHops> meterHistory {};
+    std::array<bool, tuning::meterHops> meterHasProgramme {};
     Ramp pregain, ceiling, limiterSpeed, target, speed, downward, upward, threshold;
     double rate = 0.0, hopSeconds = 0.0, edgeRatio = 1.0, floorPower = 0.0;
     double memoryPower = 0.0, correctionDb = 0.0, nextDisplay = 0.0;
@@ -84,6 +88,8 @@ private:
     double boundaryDb = 0.0, cycleAgreement = 1.0;
     int shortestCycle = 0, longestCycle = 0;
     double commandedCeiling = 1.0;
+    double lastAppliedGain = 1.0, transitionGain = 1.0;
+    int keyChannels = 0, transitionLeft = 0;
     int channels = 0, hop = 0, pos = 0, automationSamples = 1, automationHops = 1;
     int staleHops = 1, acquisitionHops = 1, quietHops = 0, activeHops = 0;
     bool memoryValid = false, gate = true, limiterOn = true, lastExcluded = false;

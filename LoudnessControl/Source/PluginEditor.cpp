@@ -48,6 +48,8 @@ loudness::ui::Fonts makeFonts()
 LoudnessControlAudioProcessorEditor::LoudnessControlAudioProcessorEditor (LoudnessControlAudioProcessor& p)
     : AudioProcessorEditor (&p), view (p.parameters, p.getHistoryQueue(), makeFonts())
 {
+    if (auto* localSidechain = p.getEditorOnlySidechain())
+        view.bindEditorOnlySidechain(*localSidechain);
     addAndMakeVisible(view);
     setResizable(true, true);
     setResizeLimits(320, 260, 4096, 4096);

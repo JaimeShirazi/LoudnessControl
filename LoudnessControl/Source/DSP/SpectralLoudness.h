@@ -15,7 +15,8 @@ public:
     void prepare(double rate, int channels, int hop, const std::array<BiquadCoefficients, 2>&);
     void reset() noexcept;
     void interrupt() noexcept;
-    double observe(const std::vector<AudioPoint>&) noexcept;
+    double observe(const std::vector<AudioPoint>& samples, int detectorChannels) noexcept;
+    double observe(const std::vector<AudioPoint>& samples) noexcept { return observe(samples, channels); }
 
 private:
     using Complex = std::complex<double>;

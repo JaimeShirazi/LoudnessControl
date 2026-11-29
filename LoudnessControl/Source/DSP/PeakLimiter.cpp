@@ -1,4 +1,5 @@
 #include "PeakLimiter.h"
+#include "PerformanceTrace.h"
 
 #if defined(__AVX__) && !defined(LOUDNESS_SCALAR_FIR)
  #include <immintrin.h>
@@ -35,12 +36,12 @@ void PeakLimiter::prepare(double rate, int channelCount, int tileSamples)
     {
         auto& kernel = bank.weights;
         bank.norm = 1.0;
-        bank.distanceNorm = 0.0;
+        bank.stepNorm = 0.0;
         const int taps = static_cast<int>(kernel.size());
         for (int p = 0; p < phases; ++p)
         {
             const double fraction = static_cast<double>(p + 1) / tuning::peakPhases;
-            double sum = 0.0, absSum = 0.0, distanceSum = 0.0;
+            double sum = 0.0, absSum = 0.0;
             for (int j = 0; j < taps; ++j)
             {
                 const double d = j - (taps / 2 - 1 + fraction);
@@ -54,10 +55,20 @@ void PeakLimiter::prepare(double rate, int channelCount, int tileSamples)
                 auto& w = kernel[j][p];
                 w /= sum;
                 absSum += std::abs(w);
-                distanceSum += std::abs(w) * std::abs(j - (taps / 2 - 1));
             }
             bank.norm = std::max(bank.norm, absSum);
-            bank.distanceNorm = std::max(bank.distanceNorm, distanceSum);
+            // Subtract a convex mix of the two centre samples. The remainder
+            // has zero DC. Summation by parts bounds its output by the largest
+            // adjacent step times the L1 norm of its cumulative coefficients.
+            const int centre = taps / 2 - 1;
+            double prefix = 0.0, norm = 0.0;
+            for (int j = 0; j < taps - 1; ++j)
+            {
+                prefix += kernel[j][p];
+                const double reference = j < centre ? 0.0 : j == centre ? std::clamp(prefix, 0.0, 1.0) : 1.0;
+                norm += std::abs(prefix - reference);
+            }
+            bank.stepNorm = std::max(bank.stepNorm, norm);
         }
     }
     for (auto& t : tiles)
@@ -65,6 +76,8 @@ void PeakLimiter::prepare(double rate, int channelCount, int tileSamples)
         t.points.resize(static_cast<std::size_t>(size));
         for (auto& parts : t.parts) parts.resize(static_cast<std::size_t>(size));
     }
+    for (auto& scan : scans)
+        scan.slices.resize(static_cast<std::size_t>((size + tuning::limiterSliceSamples - 1) / tuning::limiterSliceSamples));
     ready.resize(static_cast<std::size_t>(size));
     reset();
 }
@@ -78,12 +91,16 @@ void PeakLimiter::reset() noexcept
         for (auto& parts : t.parts) std::fill(parts.begin(), parts.end(), Shares {});
     }
     std::fill(ready.begin(), ready.end(), Output {});
-    index = 0; pos = 0; lastCeiling = 1.0;
+    for (auto& scan : scans)
+        scan.crossingPeak = scan.insidePeak = scan.skippedCross = scan.skippedInside = 0.0;
+    bulk = false;
+    bulkEnd = index = 0; pos = 0; lastCeiling = 1.0;
     clipEnabled.set(0.0, 1, true);
 }
 
 PeakLimiter::Output PeakLimiter::push(const AudioPoint& input) noexcept
 {
+    if (pos == 0) bulk = index < bulkEnd;
     const Output result = ready[pos];
     auto& t = at(index);
     auto& s = t.points[pos];
@@ -111,7 +128,10 @@ PeakLimiter::Output PeakLimiter::push(const AudioPoint& input) noexcept
         t.peak = std::max(t.peak, std::abs(static_cast<double>(s.audio[ch])));
     }
     t.speed += input.limiterSpeed;
-    if (++pos == size)
+    ++pos;
+    if (pos == size || (!bulk && pos % tuning::limiterSliceSamples == 0))
+        scanSlice(bulk ? 0 : ((pos - 1) / tuning::limiterSliceSamples) * tuning::limiterSliceSamples, pos);
+    if (pos == size)
     {
         t.speed /= size;
         finishTile();
@@ -205,38 +225,65 @@ PeakLimiter::Filtered PeakLimiter::filter(const Shares* parts, const Phases* wei
     return f;
 }
 
-void PeakLimiter::constrain(const Kernel& bank, Tile& previous, Tile& current, Tile& next) noexcept
+void PeakLimiter::scanSlice(int first, int last) noexcept
 {
-    const auto& kernel = bank.weights;
+   #if LOUDNESS_PROFILE
+    profile::Stage stage { &profile::Callback::limiterUs };
+   #endif
+    const auto& previous = at(index - 1);
+    const auto& current = at(index);
     const double sharedCeiling = std::min(previous.ceiling, current.ceiling);
-    const int taps = static_cast<int>(kernel.size());
     const double peak = std::max(previous.peak, current.peak);
     double step = std::max(previous.maxStep, current.maxStep);
     for (int ch = 0; ch < channels; ++ch)
         step = std::max(step, std::abs(static_cast<double>(current.points.front().audio[ch])
-                                    - previous.points.back().audio[ch]));
-    // A gain envelope has adjacent gain changes <= 1/size, even across
-    // a tile boundary. For a unity-DC FIR, |FIR(y)| <= peak + distanceNorm
-    // * max adjacent |y[n]-y[n-1]|. This is a second conservative skip
-    // test, particularly useful for smooth signals that fail the L1 test.
-    // Small margin keeps floating-point rounding away from the threshold.
-    const auto needsFilter = [&](double amplitude, double maxStep, double ceiling)
+                                      - previous.points.back().audio[ch]));
+    for (std::size_t k = 0; k < kernels.size(); ++k)
     {
-        constexpr double margin = 1.0 + 1.0e-12;
-        return std::min(amplitude * bank.norm,
-                        amplitude + bank.distanceNorm * (maxStep + amplitude / size)) * margin > ceiling;
-    };
-    const bool checkCrossing = needsFilter(peak, step, sharedCeiling);
-    const bool checkInterior = needsFilter(current.peak, current.maxStep, current.ceiling);
-    if (!checkCrossing && !checkInterior) return;
-    double crossingPeak = 0.0, interiorPeak = current.peak;
+        auto& scan = scans[k];
+        const auto& bank = kernels[k];
+        const int boundary = static_cast<int>(bank.weights.size()) - 1;
+        // Every possible gain is in [0,1] and its adjacent change <= 1/size.
+        // These bounds also hold for the split-anchor maximisation in measure().
+        const auto upper = [&](double amplitude, double delta)
+        {
+            return (1.0 + 1.0e-12) * std::min(amplitude * bank.norm,
+                amplitude + bank.stepNorm * (delta + amplitude / size));
+        };
+        const double cross = first < boundary ? upper(peak, step) : 0.0;
+        const double inside = last > boundary ? upper(current.peak, current.maxStep) : 0.0;
+        const bool checkCross = cross > sharedCeiling, checkInside = inside > current.ceiling;
+        auto& proof = scan.slices[static_cast<std::size_t>(first / tuning::limiterSliceSamples)];
+        proof = { checkCross ? 0.0 : cross, checkInside ? 0.0 : inside };
+        scan.skippedCross = std::max(scan.skippedCross, proof.skippedCross);
+        scan.skippedInside = std::max(scan.skippedInside, proof.skippedInside);
+        if (checkCross || checkInside)
+            measure(bank, scan, previous, current, first, last, checkCross, checkInside);
+    }
+}
+
+void PeakLimiter::measure(const Kernel& bank, Scan& scan, const Tile& previous, const Tile& current,
+                          int first, int last, bool crossing, bool inside) noexcept
+{
+    const auto& kernel = bank.weights;
+    const int taps = static_cast<int>(kernel.size());
+   #if LOUDNESS_PROFILE
+    if (profile::active)
+    {
+        const int cross = crossing ? std::max(0, std::min(last, taps - 1) - first) : 0;
+        const int inner = inside ? std::max(0, last - std::max(first, taps - 1)) : 0;
+        auto& windows = &bank == &kernels[0] ? profile::active->longWindows : profile::active->shortWindows;
+        windows += static_cast<unsigned>(cross + inner);
+    }
+   #endif
+    double crossingPeak = scan.crossingPeak, insidePeak = scan.insidePeak;
     for (int ch = 0; ch < channels; ++ch)
     {
         // The FIR can touch at most two tiles and three gain anchors. Splitting
         // the dot product by anchor accounts for peaks CREATED by changing gain.
         const auto* oldParts = previous.parts[ch].data();
         const auto* newParts = current.parts[ch].data();
-        for (int end = 0; checkCrossing && end < taps - 1; ++end)
+        for (int end = first; crossing && end < std::min(last, taps - 1); ++end)
         {
             const int old = taps - 1 - end;
             const auto a = filter(oldParts + size - old, kernel.data(), old);
@@ -250,34 +297,62 @@ void PeakLimiter::constrain(const Kernel& bank, Tile& previous, Tile& current, T
                 crossingPeak = std::max(crossingPeak, bound);
             }
         }
-        if (!checkInterior) continue;
-        for (int start = 0; start <= size - taps; ++start)
+        if (!inside) continue;
+        for (int start = std::max(0, first - taps + 1); start <= last - taps; ++start)
         {
             const auto f = filter(newParts + start, kernel.data(), taps);
             for (int p = 0; p < phases; ++p)
             {
                 const double left = f.left[p], right = f.right[p];
-                interiorPeak = std::max({ interiorPeak, std::abs(left), std::abs(right), std::abs(left + right) });
+                insidePeak = std::max({ insidePeak, std::abs(left), std::abs(right), std::abs(left + right) });
             }
         }
     }
-    const double across = safeGain(crossingPeak, sharedCeiling);
-    const double both = std::min(across, safeGain(interiorPeak, current.ceiling));
-    previous.bound = std::min(previous.bound, across);
-    current.bound  = std::min(current.bound, both);
-    next.bound     = std::min(next.bound, both);
+    scan.crossingPeak = crossingPeak;
+    scan.insidePeak = insidePeak;
+}
+
+void PeakLimiter::applyBounds(Tile& previous, Tile& current, Tile& next) noexcept
+{
+    const double sharedCeiling = std::min(previous.ceiling, current.ceiling);
+    for (std::size_t k = 0; k < scans.size(); ++k)
+    {
+        auto& scan = scans[k];
+        if (scan.skippedCross > sharedCeiling || scan.skippedInside > current.ceiling)
+        {
+            // A stricter ceiling arrived after a slice was checked (including
+            // enable automation). Never use an earlier, now insufficient proof.
+            for (std::size_t j = 0; j < scan.slices.size(); ++j)
+            {
+                const auto& proof = scan.slices[j];
+                const bool crossing = proof.skippedCross > sharedCeiling;
+                const bool inside = proof.skippedInside > current.ceiling;
+                if (crossing || inside)
+                {
+                    const int first = static_cast<int>(j) * tuning::limiterSliceSamples;
+                    measure(kernels[k], scan, previous, current, first,
+                            std::min(size, first + tuning::limiterSliceSamples), crossing, inside);
+                }
+            }
+        }
+        const double across = safeGain(scan.crossingPeak, sharedCeiling);
+        const double both = std::min(across, safeGain(std::max(scan.insidePeak, current.peak), current.ceiling));
+        previous.bound = std::min(previous.bound, across);
+        current.bound  = std::min(current.bound, both);
+        next.bound     = std::min(next.bound, both);
+        scan.crossingPeak = scan.insidePeak = scan.skippedCross = scan.skippedInside = 0.0;
+    }
 }
 
 void PeakLimiter::finishTile() noexcept
 {
+   #if LOUDNESS_PROFILE
+    profile::Stage stage { &profile::Callback::limiterUs };
+    if (profile::active) ++profile::active->tiles;
+   #endif
     auto& next = at(index + 1);
     next.bound = 1.0;
-    auto& previous = at(index - 1);
-    auto& current = at(index);
-    // Skip disabled tiles; each bank separately checks conservative bounds
-    // before evaluating any reconstructed phases.
-    if (std::min(previous.ceiling, current.ceiling) != infinity)
-        for (const auto& kernel : kernels) constrain(kernel, previous, current, next);
+    applyBounds(at(index - 1), at(index), next);
     // Future FIR support is now complete for index-1. The extra preview is
     // exclusively for smoother limiting; it never changes reported latency.
     const auto final = index - 1 - tuning::limiterPreviewTiles;

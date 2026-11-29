@@ -30,7 +30,8 @@ void AudioEngine::reset() noexcept
     std::fill(dryDelay.begin(), dryDelay.end(), Stereo {});
     delayPos = 0;
     frameRead = frameWrite = 0;
-    clock = 0;
+    clock = firstHistoryClock = 0;
+    transportStopped = false;
     intervalGain = 1.0;
     recentPeak = 0.0;
     emergencyGain = 1.0;
@@ -48,9 +49,14 @@ void AudioEngine::releaseResources() noexcept
 }
 
 void AudioEngine::process(float* const* audio, int channelCount, int samples,
-                          const parameters::Values& p, HistoryQueue& history, bool bypassed) noexcept
+                          const parameters::Values& p, HistoryQueue& history, bool bypassed,
+                          const float* const* sidechain, int sidechainChannels) noexcept
 {
     if (dryDelay.empty() || channelCount != channels || samples <= 0) return;
+    const int keys = p.sidechain && sidechain != nullptr && (sidechainChannels == 1 || sidechainChannels == 2)
+                   ? sidechainChannels : 0;
+    limiter.beginBlock(samples);
+    leveller.setDetectorChannels(keys, firstBlock);
     leveller.setParameters(p, firstBlock);
     bypass.set(bypassed ? 1.0 : 0.0, fadeSamples, firstBlock);
     firstBlock = false;
@@ -71,7 +77,10 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
 
         HistorySample marker {};
         marker.time = -1.0;
-        const auto limited = limiter.push(leveller.push(input, marker));
+        Stereo key {};
+        for (int ch = 0; ch < keys; ++ch)
+            key[ch] = std::isfinite(sidechain[ch][i]) ? sidechain[ch][i] : 0.0f;
+        const auto limited = limiter.push(leveller.push(input, marker, key));
         if (marker.time >= 0.0)
         {
             pending[frameWrite] = { clock + static_cast<unsigned>(limiter.latency()), marker };
@@ -99,13 +108,16 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
         const double dryPeak = mix > 0.0 ? std::max(std::abs(dry[0]), std::abs(dry[1])) : 0.0;
         const double reference = (1.0-mix) * limited.preLimiterPeak + mix * dryPeak;
         const double actual = peak * gain;
-        if (actual < intervalGain * reference) intervalGain = actual / reference;
+        if (clock >= firstHistoryClock && actual < intervalGain * reference) intervalGain = actual / reference;
         if (frameRead != frameWrite && pending[frameRead].due == clock)
         {
             auto frame = pending[frameRead].frame;
             if (intervalGain < 1.0 - 2.0*std::numeric_limits<float>::epsilon())
                 frame.limiterReductionDb = static_cast<float>(-20.0 * std::log10(std::max(intervalGain, 1.0e-38)));
-            if (history.publish(frame)) intervalGain = 1.0;
+            // Some hosts keep rendering silent blocks after Stop. Preserve the
+            // last visible history while still displaying live monitored input.
+            const bool idle = transportStopped && !frame.programmePresent && frame.limiterReductionDb == 0.0f;
+            if (idle || (clock >= firstHistoryClock && history.publish(frame))) intervalGain = 1.0;
             if (++frameRead == pending.size()) frameRead = 0;
         }
         ++clock;

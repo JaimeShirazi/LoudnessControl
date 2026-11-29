@@ -111,7 +111,11 @@ void LoudnessLeveller::prepare(double sampleRate, int channelCount, int hopSampl
     const double damp = h / 0.5003270373238773, norm = 1.0 + damp + h*h;
     coefficients[1] = { 1.0, -2.0, 1.0, 2.0 * (h*h - 1.0) / norm, (1.0 - damp + h*h) / norm };
     spectral.prepare(rate, channels, hop, coefficients);
-    for (auto& item : timeline) item.signal.resize(static_cast<std::size_t>(hop));
+    for (auto& item : timeline)
+    {
+        item.signal.resize(static_cast<std::size_t>(hop));
+        item.programme.resize(static_cast<std::size_t>(hop));
+    }
     ready.resize(static_cast<std::size_t>(hop));
     reset();
 }
@@ -119,16 +123,20 @@ void LoudnessLeveller::prepare(double sampleRate, int channelCount, int hopSampl
 void LoudnessLeveller::reset() noexcept
 {
     for (auto& c : cycles) c.reset();
-    inputMeter = {}; adjustedMeter = {}; correctedMeter = {};
+    inputMeter = {}; adjustedMeter = {}; correctedMeter = {}; keyMeter = {};
+    keyChannels = transitionLeft = 0;
+    lastAppliedGain = transitionGain = 1.0;
     meterHistory = {};
+    meterHasProgramme = {};
     spectral.reset();
     readyFrame.time = -1.0;
     for (auto& item : timeline)
     {
         item.input = item.adjusted = item.anchorDb = 0.0;
-        item.channelPower = {};
+        item.channelPower = item.programmePower = {};
+        item.detectorChannels = 0;
         item.peak = 0.0;
-        item.hasSignal = item.excluded = item.restart = false;
+        item.hasSignal = item.excluded = item.restart = item.reroute = false;
     }
     std::fill(ready.begin(), ready.end(), AudioPoint {});
     pos = 0; index = 0; nextDisplay = 0.0;
@@ -153,7 +161,20 @@ void LoudnessLeveller::setParameters(const parameters::Values& p, bool initialis
     limiterOn = p.limiterEnabled;
 }
 
-AudioPoint LoudnessLeveller::push(const Stereo& dry, HistorySample& marker) noexcept
+void LoudnessLeveller::setDetectorChannels(int count, bool initialise) noexcept
+{
+    if (count == keyChannels) return;
+    keyChannels = count;
+    keyMeter = {};
+    for (auto& cycle : cycles) cycle.reset();
+    if (!initialise)
+    {
+        at(index).restart = true;
+        at(index).reroute = true;
+    }
+}
+
+AudioPoint LoudnessLeveller::push(const Stereo& dry, HistorySample& marker, const Stereo& key) noexcept
 {
     auto& current = at(index);
     const AudioPoint result = ready[pos];
@@ -162,14 +183,32 @@ AudioPoint LoudnessLeveller::push(const Stereo& dry, HistorySample& marker) noex
     const double trim = pregain.next();
     s.audio = {};
     for (int ch = 0; ch < channels; ++ch) s.audio[ch] = finiteFloat(dry[ch] * trim);
+    current.programme[pos] = s.audio;
     const double bound = std::min(commandedCeiling, ceiling.next());
     s.ceiling = limiterOn ? static_cast<float>(bound) : 0.0f;
     s.limiterSpeed = static_cast<float>(limiterSpeed.next());
 
     current.input += inputMeter.power(dry, channels, coefficients);
+    std::array<double, 2> filtered {};
     for (int ch = 0; ch < channels; ++ch)
     {
-        const double y = adjustedMeter.weighted(s.audio[ch], ch, coefficients);
+        filtered[ch] = adjustedMeter.weighted(s.audio[ch], ch, coefficients);
+        current.programmePower[ch] += filtered[ch] * filtered[ch];
+    }
+    if (keyChannels != 0)
+    {
+        s.audio = {};
+        for (int ch = 0; ch < keyChannels; ++ch)
+        {
+            s.audio[ch] = finiteFloat(key[ch] * trim);
+            filtered[ch] = keyMeter.weighted(s.audio[ch], ch, coefficients);
+        }
+    }
+    const int detectorChannels = keyChannels != 0 ? keyChannels : channels;
+    current.detectorChannels = std::max(current.detectorChannels, detectorChannels);
+    for (int ch = 0; ch < detectorChannels; ++ch)
+    {
+        const double y = filtered[ch];
         const double square = y * y;
         current.channelPower[ch] += square;
         current.peak = std::max(current.peak, std::abs(static_cast<double>(s.audio[ch])));
@@ -189,9 +228,10 @@ AudioPoint LoudnessLeveller::push(const Stereo& dry, HistorySample& marker) noex
         ++index;
         auto& next = at(index);
         next.input = 0.0;
-        next.channelPower = {};
+        next.channelPower = next.programmePower = {};
+        next.detectorChannels = 0;
         next.peak = 0.0;
-        next.restart = false;
+        next.restart = next.reroute = false;
     }
     return result;
 }
@@ -243,6 +283,9 @@ double LoudnessLeveller::stabilisedPower(const Hop& item, double local) const no
 
 void LoudnessLeveller::finishHop() noexcept
 {
+   #if LOUDNESS_PROFILE
+    profile::Stage stage { &profile::Callback::hopUs };
+   #endif
     auto& current = at(index);
     current.input /= hop;
     current.adjusted = (current.channelPower[0] + current.channelPower[1]) / hop;
@@ -251,7 +294,7 @@ void LoudnessLeveller::finishHop() noexcept
     current.levelDb = lufs(current.evidence, floorPower);
     current.cyclePower = 0.0;
     current.cycleTrust = current.hasSignal ? 1.0 : 0.0;
-    for (int ch = 0; ch < channels; ++ch)
+    for (int ch = 0; ch < current.detectorChannels; ++ch)
     {
         auto& cycle = cycles[ch];
         if (current.channelPower[ch] > floorPower * hop)
@@ -351,7 +394,7 @@ void LoudnessLeveller::estimate(std::int64_t n) noexcept
         memoryValid = true;
         if (n > 0 && std::abs(item.levelDb - at(n-1).levelDb) > 1.5*tuning::edgeToleranceLu)
             spectral.interrupt();
-        const double timbreDb = spectral.observe(item.signal);
+        const double timbreDb = spectral.observe(item.signal, item.detectorChannels);
         const double freshDb = lufs(fresh, floorPower) + timbreDb;
         localGain = p.gainFor(freshDb);
         desired = p.gainFor(lufs(memoryPower, floorPower) + timbreDb);
@@ -394,7 +437,12 @@ void LoudnessLeveller::render(std::int64_t n) noexcept
     const double sum = item.evidence + next.evidence;
     double fraction = sum > floorPower ? next.evidence / sum : 0.5;
     if (item.excluded != next.excluded) fraction = item.excluded ? 1.0 : 0.0;
-    const double endDb = item.anchorDb + fraction * (next.anchorDb - item.anchorDb);
+    const double endDb = next.reroute ? item.anchorDb : item.anchorDb + fraction * (next.anchorDb - item.anchorDb);
+    if (item.reroute)
+    {
+        transitionGain = lastAppliedGain;
+        transitionLeft = automationSamples;
+    }
     if (n == 0) boundaryDb = item.anchorDb;
 
     // Anchor the gain at each hop centre. Place a large boundary adjustment
@@ -403,6 +451,7 @@ void LoudnessLeveller::render(std::int64_t n) noexcept
     const int half = hop / 2;
     double ratio = fromDb((item.anchorDb - boundaryDb) / half);
     double outPower = 0.0;
+    bool programmePresent = false;
     for (int i = 0; i < hop; ++i)
     {
         if (i == half)
@@ -411,14 +460,26 @@ void LoudnessLeveller::render(std::int64_t n) noexcept
             ratio = fromDb((endDb - item.anchorDb) / (hop - half));
         }
         auto s = item.signal[i];
-        for (int ch = 0; ch < channels; ++ch) s.audio[ch] = finiteFloat(s.audio[ch] * gain);
+        programmePresent |= item.programme[i][0] != 0.0f || item.programme[i][1] != 0.0f;
+        double applied = gain;
+        if (transitionLeft > 0)
+        {
+            const double weight = static_cast<double>(transitionLeft--) / automationSamples;
+            applied += weight * (transitionGain - gain);
+        }
+        lastAppliedGain = applied;
+        for (int ch = 0; ch < channels; ++ch) s.audio[ch] = finiteFloat(item.programme[i][ch] * applied);
+        if (channels == 1) s.audio[1] = 0.0f;
         outPower += correctedMeter.power(s.audio, channels, coefficients);
         ready[i] = s;
         gain *= ratio;
     }
     boundaryDb = endDb;
 
-    meterHistory[static_cast<std::size_t>(n % tuning::meterHops)] = { item.input, item.adjusted, outPower / hop };
+    const auto meterSlot = static_cast<std::size_t>(n % tuning::meterHops);
+    meterHasProgramme[meterSlot] = programmePresent;
+    meterHistory[meterSlot] = { item.input,
+        (item.programmePower[0] + item.programmePower[1]) / hop, outPower / hop };
     const double sample = static_cast<double>(n) * hop;
     readyFrame.time = -1.0;
     if (sample < nextDisplay && item.excluded == lastExcluded) return;
@@ -429,6 +490,7 @@ void LoudnessLeveller::render(std::int64_t n) noexcept
         for (int k = 0; k < 3; ++k) power[k] += entry[k];
     const auto count = static_cast<double>(std::min<std::int64_t>(n + 1, tuning::meterHops));
     const auto level = [&](int k) { return static_cast<float>(lufs(power[k] / count, floorPower)); };
-    readyFrame = { sample / rate, level(0), level(1), level(2), item.excluded };
+    readyFrame = { sample / rate, level(0), level(1), level(2), item.excluded, 0.0f,
+                   std::find(meterHasProgramme.begin(), meterHasProgramme.end(), true) != meterHasProgramme.end() };
 }
 }

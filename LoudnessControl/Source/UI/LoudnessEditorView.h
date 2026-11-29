@@ -43,8 +43,8 @@ public:
           upward(fonts, "Upward", dialStyle(DialId::upward, ValueDial::Shape::radial, colours::upward)),
           silence(fonts, "Silence", dialStyle(DialId::silence, ValueDial::Shape::vertical, colours::silence)),
           pregain(fonts, "Pregain", dialStyle(DialId::pregain, ValueDial::Shape::vertical, colours::pregain)),
-          limiterTarget(fonts, "Peak", dialStyle(DialId::limiterTarget, ValueDial::Shape::vertical, colours::neutral)),
-          limiterSpeed(fonts, "Speed", dialStyle(DialId::limiterSpeed, ValueDial::Shape::vertical, colours::neutral)),
+          limiterTarget(fonts, "Peak", dialStyle(DialId::limiterTarget, ValueDial::Shape::vertical, colours::limiter)),
+          limiterSpeed(fonts, "Speed", dialStyle(DialId::limiterSpeed, ValueDial::Shape::vertical, colours::limiter)),
           titleBar(fonts, "LOUDNESS Control", std::move(version), titleStyle(), loudness::ui::Fonts::Style::headerBold, loudness::ui::Fonts::Style::headerVersion),
           algorithm(fonts, "Algorithm", {}, verticalStyle()),
           compress(fonts, "Compress", {}, verticalStyle()),
@@ -81,6 +81,10 @@ public:
         attachToggle(state, parameters::ToggleId::limiterEnabled, getLimiterButton());
         attachToggle(state, parameters::ToggleId::limiterSpeedLinked, getLimiterLinkButton());
 
+        if (state.getParameter(parameters::spec(parameters::ToggleId::sidechain).id) != nullptr)
+            attachToggle(state, parameters::ToggleId::sidechain, *titleBar.getBeforeRightButton());
+        titleBar.getBeforeRightButton()->setTooltip("Use the host sidechain to control gain on the main track. With no sidechain bus, the main input controls gain.");
+
         // Native attachments notify listeners for host playback and state restore too.
         target.onValueChange = [this] { silence.setUserMaximum(target.getValue()); };
         speed.onValueChange = [this] { refreshLinkedSpeedDisplay(); };
@@ -89,6 +93,9 @@ public:
         getSilenceButton().onClick = [this] { refreshDependentControls(); };
         getLimiterButton().onClick = [this] { refreshDependentControls(); };
         getLimiterLinkButton().onClick = [this] { refreshDependentControls(); };
+       #if LOUDNESS_PROFILE
+        settings.setTimingExport([&historyQueue] { copyTimings(historyQueue.timings); });
+       #endif
         settings.onScaleChanged = [this](double value) { setBaseScale(value); };
         settings.onDismiss = [this] { showSettings(false); };
         refreshDependentControls();
@@ -99,6 +106,17 @@ public:
         // End any open gesture while the parameter attachments still exist.
         for (std::size_t i = 0; i < parameters::dials.size(); ++i)
             getDial(static_cast<DialId>(i)).endInteraction();
+    }
+
+    void bindEditorOnlySidechain(juce::AudioParameterBool& parameter)
+    {
+        auto& button = *titleBar.getBeforeRightButton();
+        localSidechainAttachment = std::make_unique<juce::ParameterAttachment>(parameter, [&button](float value)
+        {
+            button.setToggleState(value >= 0.5f, juce::dontSendNotification);
+        }, nullptr);
+        button.onClick = [&parameter, &button] { parameter = button.getToggleState(); };
+        localSidechainAttachment->sendInitialUpdate();
     }
 
     ValueDial& getDial(DialId id)
@@ -191,6 +209,28 @@ public:
     }
 
 private:
+   #if LOUDNESS_PROFILE
+    static void copyTimings(dsp::profile::Trace& trace)
+    {
+        juce::MemoryOutputStream out;
+        out << "rate,samples,callback_us,leveller_hop_us,fft_within_hop_us,limiter_work_us,tiles,long_windows,short_windows,history_sent,history_full\n";
+        trace.audio.drain([&](const auto& r)
+        {
+            out << r.rate << "," << (int) r.samples << "," << r.wallUs << "," << r.hopUs << "," << r.fftUs
+                << "," << r.limiterUs << "," << (int) r.tiles << "," << (int) r.longWindows << "," << (int) r.shortWindows
+                << "," << (int) r.published << "," << (int) r.droppedHistory << "\n";
+        });
+        out << "event,work_us,timer_interval_ms,history_drained\n";
+        trace.gui.drain([&](const auto& r)
+        {
+            out << (r.paint ? "paint," : "tick,") << r.wallUs << "," << r.timerIntervalMs << "," << (int) r.drained << "\n";
+        });
+        out << "unsaved_audio_records,unsaved_ui_records\n"
+            << (juce::int64) trace.audio.dropped.exchange(0) << "," << (juce::int64) trace.gui.dropped.exchange(0) << "\n";
+        juce::SystemClipboard::copyTextToClipboard(out.toUTF8());
+    }
+   #endif
+
     void refreshLinkedSpeedDisplay()
     {
         limiterSpeed.setDisplayOverride(getLimiterLinkButton().getToggleState()
@@ -231,6 +271,7 @@ private:
         s.decoration = ControlGroup::Decoration::titleBar;
         s.layout = ControlGroup::Layout::horizontal;
         s.rightButton = ControlGroup::ButtonStyle { "Settings", icons::gear() };
+        s.beforeRightButton = ControlGroup::ButtonStyle { "Sidechain", {}, ControlGroup::ButtonMode::latching };
         return s;
     }
     static ControlGroup::Style utilityStyle()
@@ -246,7 +287,7 @@ private:
         ControlGroup::Style s;
         s.layout = ControlGroup::Layout::horizontal;
         s.leftButton = ControlGroup::ButtonStyle { "Enable limiter", icons::power(),
-            ControlGroup::ButtonMode::latching, true, colours::neutral };
+            ControlGroup::ButtonMode::latching, true, colours::limiter };
         s.rightButton = ControlGroup::ButtonStyle { "Link limiter speed", icons::link(),
             ControlGroup::ButtonMode::latching, true, colours::target };
         return s;
@@ -262,6 +303,7 @@ private:
     HistoryView history;
     SettingsOverlay settings;
     // Destroy attachments before the controls they reference.
+    std::unique_ptr<juce::ParameterAttachment> localSidechainAttachment;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,
                parameters::dials.size()> dialAttachments;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>,

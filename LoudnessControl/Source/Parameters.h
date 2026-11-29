@@ -9,7 +9,7 @@ namespace loudness::parameters
 // Keep IDs, order, version hints and ranges stable once a plugin is released.
 // These are actual parameter units, not normalised host values.
 enum class DialId { target, speed, downward, upward, silence, pregain, limiterTarget, limiterSpeed };
-enum class ToggleId { silenceEnabled, limiterEnabled, limiterSpeedLinked };
+enum class ToggleId { silenceEnabled, limiterEnabled, limiterSpeedLinked, sidechain };
 
 struct DialSpec
 {
@@ -35,12 +35,14 @@ struct ToggleSpec
     const char* id;
     const char* name;
     bool defaultValue;
+    int versionHint = 1;
 };
 
-inline constexpr std::array<ToggleSpec, 3> toggles {{
+inline constexpr std::array<ToggleSpec, 4> toggles {{
     { "silenceEnabled",    "Silence Threshold Enabled", true },
     { "limiterEnabled",    "Limiter Enabled",           true },
-    { "limiterSpeedLinked", "Limiter Speed Linked",     true }
+    { "limiterSpeedLinked", "Limiter Speed Linked",     true },
+    { "sidechain",         "Sidechain",                 false, 2 }
 }};
 
 constexpr const DialSpec& spec(DialId id) noexcept { return dials[static_cast<std::size_t>(id)]; }
@@ -61,5 +63,6 @@ struct Values
 {
     float target, speed, downward, upward, silence, pregain, limiterTarget, limiterSpeed;
     bool silenceEnabled, limiterEnabled, limiterSpeedLinked;
+    bool sidechain = false;
 };
 }

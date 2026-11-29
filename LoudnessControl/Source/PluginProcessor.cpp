@@ -9,6 +9,19 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
+namespace
+{
+constexpr auto& sidechainSpec = loudness::parameters::spec(loudness::parameters::ToggleId::sidechain);
+
+juce::ValueTree sidechainState(bool enabled)
+{
+    juce::ValueTree node("PARAM");
+    node.setProperty("id", sidechainSpec.id, nullptr);
+    node.setProperty("value", enabled ? 1.0f : 0.0f, nullptr);
+    return node;
+}
+}
+
 //==============================================================================
 LoudnessControlAudioProcessor::LoudnessControlAudioProcessor()
 #ifndef JucePlugin_PreferredChannelConfigurations
@@ -16,6 +29,7 @@ LoudnessControlAudioProcessor::LoudnessControlAudioProcessor()
                      #if ! JucePlugin_IsMidiEffect
                       #if ! JucePlugin_IsSynth
                        .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
+                       .withInput  ("Sidechain", juce::AudioChannelSet::stereo(), false)
                       #endif
                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
                      #endif
@@ -23,8 +37,13 @@ LoudnessControlAudioProcessor::LoudnessControlAudioProcessor()
 #else
      :
 #endif
-       parameters (*this, nullptr, "LoudnessControlParameters", createParameterLayout())
+       parameters (*this, nullptr, "LoudnessControlParameters", createParameterLayout(wrapperType != wrapperType_AudioUnitv3))
 {
+    // AUv3 cannot guarantee stable host parameter indices when adding a lane.
+    // Keep the original tree exposed to the host and store the latch in state.
+    if (wrapperType == wrapperType_AudioUnitv3)
+        editorOnlySidechain = std::make_unique<juce::AudioParameterBool>(
+            juce::ParameterID { sidechainSpec.id, sidechainSpec.versionHint }, sidechainSpec.name, false);
     for (std::size_t i = 0; i < rawDials.size(); ++i)
         rawDials[i] = parameters.getRawParameterValue(loudness::parameters::dials[i].id);
     for (std::size_t i = 0; i < rawToggles.size(); ++i)
@@ -36,7 +55,7 @@ LoudnessControlAudioProcessor::~LoudnessControlAudioProcessor()
 }
 
 //==============================================================================
-juce::AudioProcessorValueTreeState::ParameterLayout LoudnessControlAudioProcessor::createParameterLayout()
+juce::AudioProcessorValueTreeState::ParameterLayout LoudnessControlAudioProcessor::createParameterLayout(bool publishSidechain)
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
     for (const auto& spec : loudness::parameters::dials)
@@ -48,8 +67,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout LoudnessControlAudioProcesso
             juce::AudioParameterFloatAttributes().withLabel(spec.units)));
     }
     for (const auto& spec : loudness::parameters::toggles)
+    {
+        if (!publishSidechain && &spec == &sidechainSpec) continue;
         layout.add(std::make_unique<juce::AudioParameterBool>(
-            juce::ParameterID { spec.id, 1 }, spec.name, spec.defaultValue));
+            juce::ParameterID { spec.id, spec.versionHint },
+            spec.name, spec.defaultValue));
+    }
     return layout;
 }
 
@@ -70,7 +93,8 @@ loudness::parameters::Values LoudnessControlAudioProcessor::getParameterValues()
     return { target, speed, dial(DialId::downward), dial(DialId::upward),
              effectiveSilence(dial(DialId::silence), target), dial(DialId::pregain),
              dial(DialId::limiterTarget), effectiveLimiterSpeed(dial(DialId::limiterSpeed), speed, linked),
-             toggle(ToggleId::silenceEnabled), toggle(ToggleId::limiterEnabled), linked };
+             toggle(ToggleId::silenceEnabled), toggle(ToggleId::limiterEnabled), linked,
+             editorOnlySidechain ? editorOnlySidechain->get() : toggle(ToggleId::sidechain) };
 }
 
 const juce::String LoudnessControlAudioProcessor::getName() const
@@ -139,7 +163,7 @@ void LoudnessControlAudioProcessor::changeProgramName (int index, const juce::St
 void LoudnessControlAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     transportPlaying = havePosition = false;
-    engine.prepare(sampleRate, samplesPerBlock, getTotalNumOutputChannels());
+    engine.prepare(sampleRate, samplesPerBlock, getMainBusNumOutputChannels());
     historyQueue.beginStream();
     setLatencySamples(engine.getLatencySamples());
 }
@@ -176,6 +200,12 @@ bool LoudnessControlAudioProcessor::isBusesLayoutSupported (const BusesLayout& l
    #if ! JucePlugin_IsSynth
     if (layouts.getMainOutputChannelSet() != layouts.getMainInputChannelSet())
         return false;
+    if (layouts.inputBuses.size() > 1)
+    {
+        const auto& key = layouts.inputBuses[1];
+        if (!key.isDisabled() && key != juce::AudioChannelSet::mono() && key != juce::AudioChannelSet::stereo())
+            return false;
+    }
    #endif
 
     return true;
@@ -187,8 +217,8 @@ void LoudnessControlAudioProcessor::updateTransport(int blockSamples) noexcept
 {
     if (blockSamples <= 0) return;
     auto* head = getPlayHead();
-    if (head == nullptr) return;
-    const auto position = head->getPosition();
+    const auto position = head != nullptr ? head->getPosition() : juce::Optional<juce::AudioPlayHead::PositionInfo>{};
+    engine.setTransportStopped(position && !position->getIsPlaying() && !isNonRealtime());
     if (!position) return;
     const bool playing = position->getIsPlaying();
     const auto start = position->getTimeInSamples();
@@ -196,39 +226,52 @@ void LoudnessControlAudioProcessor::updateTransport(int blockSamples) noexcept
     // entirely. Ignore a fixed placeholder sample position used by some hosts.
     const bool jumped = start && havePosition && *start != previousStart
                      && std::abs(static_cast<double>(*start) - previousStart - previousLength) > 1.0;
-    if (playing && (!transportPlaying || jumped)) engine.playbackStarted();
+    if (playing && (!transportPlaying || jumped))
+    {
+        engine.playbackStarted();
+        historyQueue.beginStream();
+        engine.discardHistoryBeforeNow();
+    }
     transportPlaying = playing;
     havePosition = static_cast<bool>(start);
     if (start) previousStart = *start;
     previousLength = blockSamples;
 }
 
-void LoudnessControlAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
+void LoudnessControlAudioProcessor::processAudio(juce::AudioBuffer<float>& buffer, bool bypassed)
 {
+   #if LOUDNESS_PROFILE
+    loudness::dsp::profile::CallbackScope capture(historyQueue.timings, buffer.getNumSamples(), getSampleRate());
+   #endif
     juce::ScopedNoDenormals noDenormals;
-    auto totalNumInputChannels  = getTotalNumInputChannels();
-    auto totalNumOutputChannels = getTotalNumOutputChannels();
-
-    // In case we have more outputs than inputs, this code clears any output
-    // channels that didn't contain input data, (because these aren't
-    // guaranteed to be empty - they may contain garbage).
-    // This is here to avoid people getting screaming feedback
-    // when they first compile a plugin, but obviously you don't need to keep
-    // this code if your algorithm always overwrites all the output channels.
-    for (auto i = totalNumInputChannels; i < totalNumOutputChannels; ++i)
-        buffer.clear (i, 0, buffer.getNumSamples());
-
-    juce::ignoreUnused(midiMessages);
-    const auto values = getParameterValues();
     updateTransport(buffer.getNumSamples());
-    engine.process(buffer, values, historyQueue);
+    const auto values = getParameterValues();
+    auto main = getBusBuffer(buffer, false, 0);
+    for (int ch = getMainBusNumInputChannels(); ch < main.getNumChannels(); ++ch)
+        main.clear(ch, 0, main.getNumSamples());
+
+    const float* key[2] {};
+    int count = values.sidechain ? getChannelCountOfBus(true, 1) : 0;
+    if (count > 0 && count <= 2)
+    {
+        const int first = getChannelIndexInProcessBlockBuffer(true, 1, 0);
+        if (first >= 0 && first + count <= buffer.getNumChannels())
+            for (int ch = 0; ch < count; ++ch) key[ch] = buffer.getReadPointer(first + ch);
+        else
+            count = 0;
+    }
+    engine.process(main.getArrayOfWritePointers(), main.getNumChannels(), main.getNumSamples(),
+                   values, historyQueue, bypassed, key, count);
+}
+
+void LoudnessControlAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    processAudio(buffer, false);
 }
 
 void LoudnessControlAudioProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
-    juce::ScopedNoDenormals noDenormals;
-    updateTransport(buffer.getNumSamples());
-    engine.process(buffer, getParameterValues(), historyQueue, true);
+    processAudio(buffer, true);
 }
 
 //==============================================================================
@@ -245,7 +288,9 @@ juce::AudioProcessorEditor* LoudnessControlAudioProcessor::createEditor()
 //==============================================================================
 void LoudnessControlAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    if (auto xml = parameters.copyState().createXml())
+    auto state = parameters.copyState();
+    if (editorOnlySidechain) state.appendChild(sidechainState(editorOnlySidechain->get()), nullptr);
+    if (auto xml = state.createXml())
         copyXmlToBinary(*xml, destData);
 }
 
@@ -253,7 +298,18 @@ void LoudnessControlAudioProcessor::setStateInformation (const void* data, int s
 {
     if (auto xml = getXmlFromBinary(data, sizeInBytes))
         if (xml->hasTagName(parameters.state.getType().toString()))
-            parameters.replaceState(juce::ValueTree::fromXml(*xml));
+        {
+            auto saved = juce::ValueTree::fromXml(*xml);
+            auto route = saved.getChildWithProperty("id", sidechainSpec.id);
+            if (editorOnlySidechain)
+            {
+                *editorOnlySidechain = route.isValid() && static_cast<float>(route.getProperty("value", 0.0f)) >= 0.5f;
+                if (route.isValid()) saved.removeChild(route, nullptr);
+            }
+            else if (!route.isValid())
+                saved.appendChild(sidechainState(false), nullptr);
+            parameters.replaceState(saved);
+        }
 }
 
 //==============================================================================
