@@ -308,43 +308,55 @@ private:
         constexpr auto pi = juce::MathConstants<float>::pi;
         constexpr auto tau = juce::MathConstants<float>::twoPi;
         constexpr int gradientSteps = 16;
-        constexpr float coreSaturation = 1;
-        constexpr float coreBrightness = 1.5f;
-        constexpr float rimStrength = 1;
+
+        constexpr float coreSaturation = 1.0f;
+        constexpr float coreTopBrightness = 0.95f;
+        constexpr float coreBottomBrightness = 0.75f;
+
+        constexpr float rimSaturation = 0.65f;
+        constexpr float rimBrightness = 1.0f;
+        constexpr float rimStrength = 1.0f;
         constexpr float rimPower = 1.25f;
 
         const auto centre = disc.getCentre();
         const auto radius = disc.getWidth() * 0.5f;
         const auto halfWidth = thickness * 0.5f;
         const auto outerRadius = radius + halfWidth;
-        if (halfWidth <= 0.0f || radius <= halfWidth) return;
+        if (halfWidth <= 0.0f || radius <= halfWidth || amount <= 0.0f) return;
 
-        // A circular cross-section viewed face-on: the normal faces the viewer
-        // at its centre and becomes grazing at both edges of the stroke.
-        const auto core = style.accent
-            .withSaturation(juce::jmap(
-                style.accent == colours::neutral ? 0.0f : coreSaturation,
-                style.accent.getSaturation(),
-                1.0f))
-            .withBrightness(coreBrightness);
+        const auto core = style.accent.withSaturation(juce::jmap(
+            style.accent == colours::neutral ? 0.0f : coreSaturation,
+            style.accent.getSaturation(), 1.0f));
 
-        const auto rim = style.accent.interpolatedWith(
-            juce::Colours::white, rimStrength);
+        const auto rim = style.accent
+            .withSaturation(style.accent == colours::neutral
+                ? style.accent.getSaturation()
+                : rimSaturation)
+            .withBrightness(rimBrightness);
 
+        // Fixed in dial coordinates, not in arc or endpoint coordinates.
+        const juce::ColourGradient coreGradient(
+            core.withBrightness(coreTopBrightness), centre.translated(0.0f, -outerRadius),
+            core.withBrightness(coreBottomBrightness), centre.translated(0.0f, outerRadius), false);
+
+        // The Fresnel is now an opacity profile over the vertical core.
+        // Keep the rim RGB even at zero alpha to avoid muddy interpolation.
+        const auto transparentRim = rim.withAlpha(0.0f);
         const auto fresnelColour = [&](float u)
         {
-            const auto normalZ = std::sqrt(juce::jmax(0.0f, 1.0f - u * u));
-            return core.interpolatedWith(rim, std::pow(1.0f - normalZ, rimPower));
+            const auto normalZ = std::sqrt(
+                juce::jmax(0.0f, 1.0f - u * u));
+
+            return rim.withAlpha(
+                rimStrength * std::pow(1.0f - normalZ, rimPower));
         };
 
-        // One radial gradient contains both halves of the ring's profile.
-        // The endpoint gradient uses exactly the same colours and distances.
         juce::ColourGradient ringGradient(rim, centre, rim,
                                           centre.translated(outerRadius, 0.0f), true);
         ringGradient.addColour((radius - halfWidth) / outerRadius, rim);
-        ringGradient.addColour(radius / outerRadius, core);
+        ringGradient.addColour(radius / outerRadius, transparentRim);
 
-        juce::ColourGradient capGradient(core, centre, rim,
+        juce::ColourGradient capGradient(transparentRim, centre, rim,
                                          centre.translated(halfWidth, 0.0f), true);
         for (int i = 1; i < gradientSteps; ++i)
         {
@@ -358,7 +370,8 @@ private:
         const auto endAngle = pi + tau * amount;
         if (amount >= 1.0f || endAngle >= pi + tau)
         {
-            // A closed ring needs no caps and has no join at the origin.
+            g.setGradientFill(coreGradient);
+            g.drawEllipse(disc, thickness);
             g.setGradientFill(ringGradient);
             g.drawEllipse(disc, thickness);
             return;
@@ -375,56 +388,78 @@ private:
             g.setGradientFill(capGradient);
         };
 
-        // A subpixel-length stroke can degenerate into an empty Path in some
-        // renderers. Its limiting shape is simply a circle at the origin.
         if ((endAngle - pi) * radius < 0.01f)
         {
             const auto origin = pointOnRing(pi);
+            g.setGradientFill(coreGradient);
+            g.fillEllipse(origin.x - halfWidth, origin.y - halfWidth, thickness, thickness);
             setCapGradient(origin);
             g.fillEllipse(origin.x - halfWidth, origin.y - halfWidth, thickness, thickness);
             return;
         }
 
-        // Underpaint the entire rounded stroke so antialiased joins cannot
-        // reveal a thin line of the inactive track between the gradients.
         juce::Path arc;
         arc.addCentredArc(centre.x, centre.y, radius, radius, 0.0f, pi, endAngle, true);
-        g.setGradientFill(ringGradient);
+
+        // Underpaint the entire rounded stroke with the same vertical gradient.
+        // The body and caps need only supply their local Fresnel opacity.
+        g.setGradientFill(coreGradient);
         g.strokePath(arc, juce::PathStrokeType(thickness,
                      juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-        const auto drawCap = [&](float angle, bool isStart)
+        const auto makeCap = [&](float angle, bool isStart)
         {
             const auto capCentre = pointOnRing(angle);
             juce::Path cap;
-            // Only the exposed semicircle is shaded with the local gradient.
-            // At its diameter the distance from capCentre equals the distance
-            // from the ring's centreline, so the two profiles meet exactly.
             cap.addCentredArc(capCentre.x, capCentre.y, halfWidth, halfWidth, 0.0f,
                               isStart ? angle - pi : angle,
                               isStart ? angle : angle + pi, true);
             cap.closeSubPath();
-            setCapGradient(capCentre);
-            g.fillPath(cap);
+            return cap;
         };
 
-        // Close to a full revolution, the starting cap can cross into the
-        // moving end's body. Clip that cap to the remaining angular gap.
-        if (pi + tau - endAngle < std::asin(halfWidth / radius))
+        const auto startCap = makeCap(pi, true);
+        const auto endCap = makeCap(endAngle, false);
+        const auto gapAngle = pi + tau - endAngle;
+        const auto capReach = std::asin(halfWidth / radius);
+        const bool capsMayOverlap = gapAngle < 2.0f * capReach;
+
+        // A translucent highlight cannot simply overpaint another highlight.
+        // Near a full revolution, reserve the moving cap's area for its own
+        // Fresnel profile, so the overlapping highlights do not add together.
+        juce::Path outsideEndCap;
+        if (capsMayOverlap)
         {
-            juce::Graphics::ScopedSaveState save(g);
-            juce::Path gap;
-            gap.addPieSegment(disc.expanded(halfWidth + 1.0f), endAngle, pi + tau, 0.0f);
-            g.reduceClipRegion(gap);
-            drawCap(pi, true);
-        }
-        else
-        {
-            drawCap(pi, true);
+            outsideEndCap.addRectangle(disc.expanded(halfWidth + 1.0f));
+            outsideEndCap.addPath(endCap);
+            outsideEndCap.setUsingNonZeroWinding(false);
         }
 
-        // The moving endpoint always draws last, including when the caps meet.
-        drawCap(endAngle, false);
+        {
+            juce::Graphics::ScopedSaveState save(g);
+            if (capsMayOverlap)
+                g.reduceClipRegion(outsideEndCap);
+            g.setGradientFill(ringGradient);
+            g.strokePath(arc, juce::PathStrokeType(thickness,
+                         juce::PathStrokeType::curved, juce::PathStrokeType::butt));
+        }
+
+        {
+            juce::Graphics::ScopedSaveState save(g);
+            if (gapAngle < capReach)
+            {
+                juce::Path gap;
+                gap.addPieSegment(disc.expanded(halfWidth + 1.0f), endAngle, pi + tau, 0.0f);
+                g.reduceClipRegion(gap);
+            }
+            if (capsMayOverlap)
+                g.reduceClipRegion(outsideEndCap);
+            setCapGradient(pointOnRing(pi));
+            g.fillPath(startCap);
+        }
+
+        setCapGradient(pointOnRing(endAngle));
+        g.fillPath(endCap);
     }
 
     void drawVertical(juce::Graphics& g, const Geometry& geometry, float amount)
