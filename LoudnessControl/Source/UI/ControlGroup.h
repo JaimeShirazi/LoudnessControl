@@ -87,9 +87,9 @@ public:
         {
             const auto titleBar = style.decoration == Decoration::titleBar;
             g.setColour(titleBar ? colours::panel.brighter(0.05f) : colours::panel);
-            g.fillRoundedRectangle(bounds, 6.0f);
+            g.fillRoundedRectangle(bounds, 16.0f);
             g.setColour(colours::border);
-            g.drawRoundedRectangle(bounds, 6.0f, 1.0f);
+            g.drawRoundedRectangle(bounds, 16.0f, 1.0f);
         }
 
         auto textArea = getHeaderBounds();
@@ -104,7 +104,12 @@ public:
         const int titleWidth = textWidth(titleFont, title);
         const int subtitleWidth = textWidth(subtitleFont, subtitle);
         const int separation = !title.isEmpty() && !subtitle.isEmpty() ? 6 : 0;
-        if (!titleBar)
+        if (titleBar)
+        {
+            constexpr int titleLeftPadding = 12;
+            textArea.removeFromLeft(juce::jmin(titleLeftPadding, textArea.getWidth()));
+        }
+        else
         {
             const auto blockWidth = juce::jmin(textArea.getWidth(), titleWidth + separation + subtitleWidth);
             textArea = textArea.withSizeKeepingCentre(blockWidth, textArea.getHeight());

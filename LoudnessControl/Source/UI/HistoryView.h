@@ -46,9 +46,9 @@ public:
         }
         auto bounds = getLocalBounds().toFloat().reduced(0.5f);
         g.setColour(colours::plot);
-        g.fillRoundedRectangle(bounds, 6.0f);
+        g.fillRoundedRectangle(bounds, 16.0f);
         g.setColour(colours::border);
-        g.drawRoundedRectangle(bounds, 6.0f, 1.0f);
+        g.drawRoundedRectangle(bounds, 16.0f, 1.0f);
         auto plot = bounds.reduced(8.0f);
         auto axis = plot.removeFromRight(40.0f);
         const auto caption = plot.removeFromTop(16.0f);
