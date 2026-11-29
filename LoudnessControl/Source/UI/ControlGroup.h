@@ -106,7 +106,7 @@ public:
         const int separation = !title.isEmpty() && !subtitle.isEmpty() ? 6 : 0;
         if (titleBar)
         {
-            constexpr int titleLeftPadding = 12;
+            constexpr int titleLeftPadding = 10;
             textArea.removeFromLeft(juce::jmin(titleLeftPadding, textArea.getWidth()));
         }
         else
