@@ -304,6 +304,7 @@ private:
     void drawRadialFace(juce::Graphics& g, juce::Rectangle<float> disc,
                         float thickness)
     {
+        constexpr float faceOverhang = 0.30f;        // Beyond the ring, in stroke widths.
         constexpr float faceHighlightYOffset = 0.12f; // Fraction of face radius.
         constexpr float faceHighlightRadius = 1.10f;  // Fraction of face radius.
         constexpr float faceCentreLift = 0.025f;      // Blend towards white.
@@ -312,12 +313,13 @@ private:
         constexpr float ringShadowAlpha = 0.10f;
         constexpr float bottomBiasAlpha = 0.025f;
 
+        const auto faceBounds = disc.expanded(thickness * (0.5f + faceOverhang));
         const auto centre = disc.getCentre();
         const auto faceRadius = (disc.getWidth() - thickness) * 0.5f;
         if (faceRadius <= 0.0f)
         {
             g.setColour(colours::plot);
-            g.fillEllipse(disc);
+            g.fillEllipse(faceBounds);
             return;
         }
 
@@ -326,14 +328,15 @@ private:
         const auto faceDark = faceBase.interpolatedWith(juce::Colours::black, faceEdgeDarken);
         const auto highlightCentre = centre.translated(0.0f, -faceRadius * faceHighlightYOffset);
 
-        // Paint beneath the full track to avoid a gap at its inner edge.
+        // Extend the face beyond the full track, leaving a shaded outer lip.
+        // Keep lighting anchored to the inner radius so its appearance is unchanged.
         juce::ColourGradient faceGradient(
             faceBright, highlightCentre, faceDark,
             highlightCentre.translated(faceRadius * faceHighlightRadius, 0.0f), true);
         faceGradient.addColour(0.45, faceBase.interpolatedWith(faceBright, 0.45f));
         faceGradient.addColour(0.78, faceBase);
         g.setGradientFill(faceGradient);
-        g.fillEllipse(disc);
+        g.fillEllipse(faceBounds);
 
         // A stationary inward shadow cast by the entire track, independent of progress.
         juce::ColourGradient ringShadow(
@@ -342,7 +345,7 @@ private:
             centre.translated(faceRadius, 0.0f), true);
         ringShadow.addColour(ringShadowStart, juce::Colours::transparentBlack);
         g.setGradientFill(ringShadow);
-        g.fillEllipse(disc);
+        g.fillEllipse(faceBounds);
 
         // A little more shading on the lower half reinforces the overhead light.
         juce::ColourGradient bottomBias(
@@ -350,7 +353,7 @@ private:
             juce::Colours::black.withAlpha(bottomBiasAlpha),
             centre.translated(0.0f, faceRadius), false);
         g.setGradientFill(bottomBias);
-        g.fillEllipse(disc);
+        g.fillEllipse(faceBounds);
     }
 
     void drawRadialProgress(juce::Graphics& g, juce::Rectangle<float> disc,
