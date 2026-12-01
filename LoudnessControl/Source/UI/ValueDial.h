@@ -174,10 +174,21 @@ public:
                 drawRadialValueText(g, geometry);
             else
             {
-                g.setColour(getReadout().colour);
-                g.setFont(fonts.make(geometry.fontHeight));
-                g.drawFittedText(getDisplayText(dragChangedValue), geometry.valueBounds.toNearestInt(),
-                                 juce::Justification::centred, 1, 0.6f);
+                const auto readout = getReadout();
+                if (const auto stacked = getStackedReadout(geometry, readout))
+                {
+                    g.setColour(readout.colour);
+                    g.fillPath(stacked->primary);
+                    g.setColour(colours::text.withAlpha(secondaryReadoutOpacity));
+                    g.fillPath(stacked->secondary);
+                }
+                else
+                {
+                    g.setColour(readout.colour);
+                    g.setFont(fonts.make(geometry.fontHeight));
+                    g.drawFittedText(getDisplayText(dragChangedValue), geometry.valueBounds.toNearestInt(),
+                                     juce::Justification::centred, 1, 0.6f);
+                }
             }
         }
     }
@@ -1024,10 +1035,89 @@ private:
         return held ? text : text + readout.units;
     }
 
+    struct StackedReadout
+    {
+        juce::Path primary, secondary;
+    };
+
+    static constexpr float secondaryReadoutFontScale = 0.52f;
+    static constexpr float secondaryReadoutOpacity = 0.55f;
+    static constexpr float secondaryReadoutGap = 0.20f; // Fraction of the primary font height.
+
+    std::optional<StackedReadout> getStackedReadout(const Geometry& geometry,
+                                                   const Readout& readout) const
+    {
+        // Only show the underlying value when the idle readout uses another
+        // unit. During a drag, or when the mapped unit already matches, a
+        // second line would duplicate the primary value.
+        if (style.shape != Shape::vertical || !readoutFormatter || dragChangedValue
+            || readout.units.trim() == style.units.trim()
+            || geometry.valueBounds.isEmpty() || geometry.fontHeight <= 0.0f)
+            return std::nullopt;
+
+        const auto bounds = geometry.valueBounds;
+        const auto makePath = [&](const juce::String& text, float fontHeight)
+        {
+            juce::GlyphArrangement glyphs;
+            glyphs.addFittedText(fonts.make(fontHeight), text,
+                                 bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight(),
+                                 juce::Justification::centred, 1, 0.6f);
+            juce::Path path;
+            glyphs.createPath(path);
+            return path;
+        };
+
+        const Readout raw { getDisplayedValue(), style.units, colours::text };
+        StackedReadout stacked {
+            makePath(formatReadout(readout, 1, true) + readout.units, geometry.fontHeight),
+            makePath(formatReadout(raw, 1, true) + raw.units,
+                     geometry.fontHeight * secondaryReadoutFontScale)
+        };
+        if (stacked.primary.isEmpty() || stacked.secondary.isEmpty()) return std::nullopt;
+
+        auto primaryBounds = stacked.primary.getBounds();
+        auto secondaryBounds = stacked.secondary.getBounds();
+        auto gap = geometry.fontHeight * secondaryReadoutGap;
+        const auto totalHeight = primaryBounds.getHeight() + gap + secondaryBounds.getHeight();
+        const auto totalWidth = juce::jmax(primaryBounds.getWidth(), secondaryBounds.getWidth());
+        if (totalHeight <= 0.0f || totalWidth <= 0.0f) return std::nullopt;
+
+        // Preserve the relative sizes if the combined readout needs to shrink.
+        const auto fit = juce::jmin(1.0f, bounds.getHeight() / totalHeight,
+                                   bounds.getWidth() / totalWidth);
+        if (fit < 1.0f)
+        {
+            const auto scale = juce::AffineTransform::scale(fit);
+            stacked.primary.applyTransform(scale);
+            stacked.secondary.applyTransform(scale);
+            primaryBounds = stacked.primary.getBounds();
+            secondaryBounds = stacked.secondary.getBounds();
+            gap *= fit;
+        }
+
+        // Centre the visible glyph outlines, not their font line boxes. This
+        // keeps the two lines visually centred as a single block on the face.
+        const auto top = bounds.getCentreY()
+            - (primaryBounds.getHeight() + gap + secondaryBounds.getHeight()) * 0.5f;
+        stacked.primary.applyTransform(juce::AffineTransform::translation(
+            bounds.getCentreX() - primaryBounds.getCentreX(), top - primaryBounds.getY()));
+        stacked.secondary.applyTransform(juce::AffineTransform::translation(
+            bounds.getCentreX() - secondaryBounds.getCentreX(),
+            top + primaryBounds.getHeight() + gap - secondaryBounds.getY()));
+        return stacked;
+    }
+
     bool isOverValue(juce::Point<float> position)
     {
         const auto geometry = getGeometry();
         if (!geometry.valueBounds.contains(position)) return false;
+        if (const auto stacked = getStackedReadout(geometry, getReadout()))
+        {
+            const auto textWidth = juce::jmax(stacked->primary.getBounds().getWidth(),
+                                             stacked->secondary.getBounds().getWidth());
+            const auto width = juce::jmin(geometry.valueBounds.getWidth(), juce::jmax(32.0f, textWidth + 8.0f));
+            return geometry.valueBounds.withSizeKeepingCentre(width, geometry.valueBounds.getHeight()).contains(position);
+        }
         juce::GlyphArrangement glyphs;
         glyphs.addLineOfText(fonts.make(geometry.fontHeight), getDisplayText(), 0.0f, 0.0f);
         const auto textWidth = glyphs.getBoundingBox(0, -1, true).getWidth();
