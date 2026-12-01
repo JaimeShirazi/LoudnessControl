@@ -146,10 +146,15 @@ public:
 
         if (!editor.isVisible())
         {
-            g.setColour(style.accent);
-            g.setFont(fonts.make(geometry.fontHeight));
-            g.drawFittedText(getDisplayText(dragChangedValue), geometry.valueBounds.toNearestInt(),
-                             juce::Justification::centred, 1, 0.6f);
+            if (style.shape == Shape::radial)
+                drawRadialValueText(g, geometry);
+            else
+            {
+                g.setColour(style.accent);
+                g.setFont(fonts.make(geometry.fontHeight));
+                g.drawFittedText(getDisplayText(dragChangedValue), geometry.valueBounds.toNearestInt(),
+                                 juce::Justification::centred, 1, 0.6f);
+            }
         }
     }
 
@@ -675,27 +680,18 @@ private:
         g.fillEllipse(faceBounds);
     }
 
-    void drawRadialProgress(juce::Graphics& g, juce::Rectangle<float> disc,
-                            float thickness, float amount)
+    struct RadialMaterial
     {
-        constexpr auto pi = juce::MathConstants<float>::pi;
-        constexpr auto tau = juce::MathConstants<float>::twoPi;
-        constexpr int gradientSteps = 16;
+        juce::Colour coreTop, coreBottom, rim;
+    };
 
+    RadialMaterial getRadialMaterial() const
+    {
         constexpr float coreSaturation = 1.0f;
         constexpr float coreTopBrightness = 0.95f;
         constexpr float coreBottomBrightness = 0.75f;
-
         constexpr float rimSaturation = 0.65f;
         constexpr float rimBrightness = 1.0f;
-        constexpr float rimStrength = 1.0f;
-        constexpr float rimPower = 1.25f;
-
-        const auto centre = disc.getCentre();
-        const auto radius = disc.getWidth() * 0.5f;
-        const auto halfWidth = thickness * 0.5f;
-        const auto outerRadius = radius + halfWidth;
-        if (halfWidth <= 0.0f || radius <= halfWidth || amount <= 0.0f) return;
 
         const auto core = style.accent.withSaturation(juce::jmap(
             style.accent == colours::neutral ? 0.0f : coreSaturation,
@@ -707,10 +703,98 @@ private:
                 : rimSaturation)
             .withBrightness(rimBrightness);
 
+        return { core.withBrightness(coreTopBrightness),
+                 core.withBrightness(coreBottomBrightness), rim };
+    }
+
+    void drawRadialValueText(juce::Graphics& g, const Geometry& geometry) const
+    {
+        // Fractions of the readout font height, so the bevel scales with the dial.
+        constexpr float valueEdgeFalloff = 0.035f;
+        constexpr float valueEdgeOffsetX = 0.0f;
+        constexpr float valueEdgeOffsetY = 0.0125f;
+        constexpr float valueEdgeStrength = 0.85f;
+
+        const auto bounds = geometry.valueBounds.toNearestInt().toFloat();
+        if (bounds.isEmpty() || geometry.fontHeight <= 0.0f) return;
+
+        juce::GlyphArrangement glyphs;
+        glyphs.addFittedText(fonts.make(geometry.fontHeight), getDisplayText(dragChangedValue),
+                            bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight(),
+                            juce::Justification::centred, 1, 0.6f);
+
+        juce::Path path;
+        glyphs.createPath(path);
+        if (path.isEmpty()) return;
+
+        const auto material = getRadialMaterial();
+        const auto glyphBounds = path.getBounds();
+        if (glyphBounds.isEmpty()) return;
+
+        // The same saturated core and vertical lighting as the ring, fitted
+        // to the readout rather than spanning the whole dial.
+        juce::Graphics::ScopedSaveState textState(g);
+        juce::ColourGradient coreGradient(
+            material.coreTop, glyphBounds.getTopLeft(),
+            material.coreBottom, glyphBounds.getBottomLeft(), false);
+        g.setGradientFill(coreGradient);
+        g.fillPath(path);
+
+        if (valueEdgeFalloff <= 0.0f || valueEdgeStrength <= 0.0f) return;
+
+        const auto falloff = geometry.fontHeight * valueEdgeFalloff;
+        const auto offsetX = geometry.fontHeight * valueEdgeOffsetX;
+        const auto offsetY = geometry.fontHeight * valueEdgeOffsetY;
+
+        // Blur the OUTSIDE of the glyphs, including their counters (holes).
+        // The clip below admits only the part that falls inside the text.
+        juce::Path outside;
+        outside.setUsingNonZeroWinding(false);
+        outside.addRectangle(glyphBounds.expanded(
+            falloff + juce::jmax(std::abs(offsetX), std::abs(offsetY)) + 2.0f));
+        outside.addPath(path);
+
+        if (!g.reduceClipRegion(path)) return;
+
+        // DropShadow has an integer blur radius and offset. Work in a higher
+        // resolution coordinate space to retain subpixel-sized bevels.
+        const auto shadowScale = juce::jlimit(3.0f, 4.0f,
+            std::ceil(g.getInternalContext().getPhysicalPixelScaleFactor()));
+        const auto radius = juce::jmax(1, juce::roundToInt(falloff * shadowScale));
+        const juce::Point<int> offset(juce::roundToInt(offsetX * shadowScale),
+                                      juce::roundToInt(offsetY * shadowScale));
+
+        outside.applyTransform(juce::AffineTransform::scale(shadowScale));
+        g.addTransform(juce::AffineTransform::scale(1.0f / shadowScale));
+
+        const juce::DropShadow edge(material.rim.withAlpha(valueEdgeStrength),
+                                    radius, offset);
+        edge.drawForPath(g, outside);
+    }
+
+    void drawRadialProgress(juce::Graphics& g, juce::Rectangle<float> disc,
+                            float thickness, float amount)
+    {
+        constexpr auto pi = juce::MathConstants<float>::pi;
+        constexpr auto tau = juce::MathConstants<float>::twoPi;
+        constexpr int gradientSteps = 16;
+
+        constexpr float rimStrength = 1.0f;
+        constexpr float rimPower = 1.25f;
+
+        const auto centre = disc.getCentre();
+        const auto radius = disc.getWidth() * 0.5f;
+        const auto halfWidth = thickness * 0.5f;
+        const auto outerRadius = radius + halfWidth;
+        if (halfWidth <= 0.0f || radius <= halfWidth || amount <= 0.0f) return;
+
+        const auto material = getRadialMaterial();
+        const auto rim = material.rim;
+
         // Fixed in dial coordinates, not in arc or endpoint coordinates.
         const juce::ColourGradient coreGradient(
-            core.withBrightness(coreTopBrightness), centre.translated(0.0f, -outerRadius),
-            core.withBrightness(coreBottomBrightness), centre.translated(0.0f, outerRadius), false);
+            material.coreTop, centre.translated(0.0f, -outerRadius),
+            material.coreBottom, centre.translated(0.0f, outerRadius), false);
 
         // The Fresnel is now an opacity profile over the vertical core.
         // Keep the rim RGB even at zero alpha to avoid muddy interpolation.
