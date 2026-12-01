@@ -34,17 +34,23 @@
         <FILE id="LcEngC" name="AudioEngine.cpp" compile="1" resource="0" file="Source/DSP/AudioEngine.cpp"/>
         <FILE id="LcTune" name="DspTuning.h" compile="0" resource="0" file="Source/DSP/DspTuning.h"/>
         <FILE id="LcDsup" name="DspSupport.h" compile="0" resource="0" file="Source/DSP/DspSupport.h"/>
-        <FILE id="LcLvHd" name="LoudnessLeveller.h" compile="0" resource="0" file="Source/DSP/LoudnessLeveller.h"/>
-        <FILE id="LcLvCp" name="LoudnessLeveller.cpp" compile="1" resource="0" file="Source/DSP/LoudnessLeveller.cpp"/>
+        <FILE id="LcLvHd" name="LoudnessLeveller.h" compile="0" resource="0"
+              file="Source/DSP/LoudnessLeveller.h"/>
+        <FILE id="LcLvCp" name="LoudnessLeveller.cpp" compile="1" resource="0"
+              file="Source/DSP/LoudnessLeveller.cpp"/>
         <FILE id="LcPkHd" name="PeakLimiter.h" compile="0" resource="0" file="Source/DSP/PeakLimiter.h"/>
         <FILE id="LcPkCp" name="PeakLimiter.cpp" compile="1" resource="0" file="Source/DSP/PeakLimiter.cpp"/>
-        <FILE id="LcSpHd" name="SpectralLoudness.h" compile="0" resource="0" file="Source/DSP/SpectralLoudness.h"/>
-        <FILE id="LcSpCp" name="SpectralLoudness.cpp" compile="1" resource="0" file="Source/DSP/SpectralLoudness.cpp"/>
+        <FILE id="LcSpHd" name="SpectralLoudness.h" compile="0" resource="0"
+              file="Source/DSP/SpectralLoudness.h"/>
+        <FILE id="LcSpCp" name="SpectralLoudness.cpp" compile="1" resource="0"
+              file="Source/DSP/SpectralLoudness.cpp"/>
         <FILE id="LcHisQ" name="HistoryQueue.h" compile="0" resource="0" file="Source/DSP/HistoryQueue.h"/>
-        <FILE id="LcTrcH" name="PerformanceTrace.h" compile="0" resource="0" file="Source/DSP/PerformanceTrace.h"/>
+        <FILE id="LcTrcH" name="PerformanceTrace.h" compile="0" resource="0"
+              file="Source/DSP/PerformanceTrace.h"/>
       </GROUP>
       <GROUP id="{5092F9D4-5861-FF0F-78AF-28E6343FF639}" name="UI">
         <FILE id="DgVE7w" name="ControlGroup.h" compile="0" resource="0" file="Source/UI/ControlGroup.h"/>
+        <FILE id="jDxaXV" name="GroupBase.h" compile="0" resource="0" file="Source/UI/GroupBase.h"/>
         <FILE id="n87Hqb" name="HistoryData.h" compile="0" resource="0" file="Source/UI/HistoryData.h"/>
         <FILE id="a2KJIe" name="HistoryView.h" compile="0" resource="0" file="Source/UI/HistoryView.h"/>
         <FILE id="jaVwaZ" name="LayoutScale.h" compile="0" resource="0" file="Source/UI/LayoutScale.h"/>
@@ -52,6 +58,7 @@
               file="Source/UI/LoudnessEditorView.h"/>
         <FILE id="iV1ZhG" name="SettingsOverlay.h" compile="0" resource="0"
               file="Source/UI/SettingsOverlay.h"/>
+        <FILE id="sUFRGQ" name="TitleGroup.h" compile="0" resource="0" file="Source/UI/TitleGroup.h"/>
         <FILE id="x8mZ9g" name="UiCommon.h" compile="0" resource="0" file="Source/UI/UiCommon.h"/>
         <FILE id="z0IcgL" name="ValueDial.h" compile="0" resource="0" file="Source/UI/ValueDial.h"/>
       </GROUP>

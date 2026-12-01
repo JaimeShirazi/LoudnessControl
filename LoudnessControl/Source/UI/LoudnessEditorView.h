@@ -2,6 +2,7 @@
 
 #include "../Parameters.h"
 #include "ControlGroup.h"
+#include "TitleGroup.h"
 #include "HistoryView.h"
 #include "LayoutScale.h"
 #include "SettingsOverlay.h"
@@ -46,10 +47,10 @@ public:
           limiterTarget(fonts, "Peak", dialStyle(DialId::limiterTarget, ValueDial::Shape::vertical, colours::limiter)),
           limiterSpeed(fonts, "Speed", dialStyle(DialId::limiterSpeed, ValueDial::Shape::vertical, colours::limiter)),
           titleBar(fonts, "LOUDNESS Control", std::move(version), titleStyle(), loudness::ui::Fonts::Style::headerBold, loudness::ui::Fonts::Style::headerVersion),
-          algorithm(fonts, "Algorithm", {}, verticalStyle()),
-          compress(fonts, "Compress", {}, verticalStyle()),
-          utilities(fonts, {}, {}, utilityStyle()),
-          limit(fonts, "Limit", {}, limiterStyle()),
+          algorithm(fonts, "Algorithm", verticalStyle()),
+          compress(fonts, "Compress", verticalStyle()),
+          utilities(fonts, {}, utilityStyle()),
+          limit(fonts, "Limit", limiterStyle()),
           history(fonts, state, historyQueue), settings(fonts)
     {
         setOpaque(true);
@@ -82,8 +83,8 @@ public:
         attachToggle(state, parameters::ToggleId::limiterSpeedLinked, getLimiterLinkButton());
 
         if (state.getParameter(parameters::spec(parameters::ToggleId::sidechain).id) != nullptr)
-            attachToggle(state, parameters::ToggleId::sidechain, *titleBar.getBeforeRightButton());
-        titleBar.getBeforeRightButton()->setTooltip("Use the host sidechain to control gain on the main track. With no sidechain bus, the main input controls gain.");
+            attachToggle(state, parameters::ToggleId::sidechain, *titleBar.getRightButton(sidechainButtonIndex));
+        titleBar.getRightButton(sidechainButtonIndex)->setTooltip("Use the host sidechain to control gain on the main track. With no sidechain bus, the main input controls gain.");
 
         // Native attachments notify listeners for host playback and state restore too.
         target.onValueChange = [this] { silence.setUserMaximum(target.getValue()); };
@@ -110,7 +111,7 @@ public:
 
     void bindEditorOnlySidechain(juce::AudioParameterBool& parameter)
     {
-        auto& button = *titleBar.getBeforeRightButton();
+        auto& button = *titleBar.getRightButton(sidechainButtonIndex);
         localSidechainAttachment = std::make_unique<juce::ParameterAttachment>(parameter, [&button](float value)
         {
             button.setToggleState(value >= 0.5f, juce::dontSendNotification);
@@ -139,7 +140,7 @@ public:
     juce::Button& getSilenceButton()    { return *utilities.getLeftButton(); }
     juce::Button& getLimiterButton()    { return *limit.getLeftButton(); }
     juce::Button& getLimiterLinkButton(){ return *limit.getRightButton(); }
-    juce::Button& getSettingsButton()   { return *titleBar.getRightButton(); }
+    juce::Button& getSettingsButton()   { return *titleBar.getRightButton(settingsButtonIndex); }
     
     void refreshDependentControls()
     {
@@ -265,13 +266,14 @@ private:
     }
 
     static ControlGroup::Style verticalStyle() { return {}; }
-    static ControlGroup::Style titleStyle()
+    static constexpr std::size_t sidechainButtonIndex = 0, settingsButtonIndex = 1;
+    static TitleGroup::Style titleStyle()
     {
-        ControlGroup::Style s;
-        s.decoration = ControlGroup::Decoration::titleBar;
-        s.layout = ControlGroup::Layout::horizontal;
-        s.rightButton = ControlGroup::ButtonStyle { "Settings", icons::gear() };
-        s.beforeRightButton = ControlGroup::ButtonStyle { "Sidechain", {}, ControlGroup::ButtonMode::latching };
+        TitleGroup::Style s;
+        s.rightButtons = {
+            { "Sidechain", {}, TitleGroup::ButtonMode::latching },
+            { "Settings", icons::gear() }
+        };
         return s;
     }
     static ControlGroup::Style utilityStyle()
@@ -299,7 +301,8 @@ private:
     juce::Component root;
     // Groups are declared after their non-owning children, so groups die first.
     ValueDial target, speed, downward, upward, silence, pregain, limiterTarget, limiterSpeed;
-    ControlGroup titleBar, algorithm, compress, utilities, limit;
+    TitleGroup titleBar;
+    ControlGroup algorithm, compress, utilities, limit;
     HistoryView history;
     SettingsOverlay settings;
     // Destroy attachments before the controls they reference.
