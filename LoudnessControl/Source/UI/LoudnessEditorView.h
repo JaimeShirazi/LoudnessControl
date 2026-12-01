@@ -97,8 +97,40 @@ public:
             attachToggle(state, parameters::ToggleId::sidechain, *titleBar.getRightButton(sidechainButtonIndex));
         titleBar.getRightButton(sidechainButtonIndex)->setTooltip("Use the host sidechain to control gain on the main track. With no sidechain bus, the main input controls gain.");
 
+        // Silence Compress remains a signed percentage internally. Positive
+        // values represent a gain in LU relative to the effective threshold.
+        silenceCompress.setReadoutMapping(
+            [this](double percent) -> ValueDial::Readout
+            {
+                if (percent < 0.0)
+                    return { percent, "%", colours::downward };
+                const auto gain = getSilenceGainSpan() * (percent * 0.01);
+                return { gain, " LU", gain > 0.0 ? colours::upward : colours::neutral, true };
+            },
+            [this](double value, const juce::String& unit) -> std::optional<double>
+            {
+                // Bare negative numbers are percentages; bare nonnegative
+                // numbers are LU. An explicit % always selects raw percentage.
+                if (unit == "%" || (unit.isEmpty() && value < 0.0))
+                    return juce::jlimit(-100.0, 100.0, value);
+                if ((!unit.isEmpty() && !unit.equalsIgnoreCase("LU")) || value < 0.0)
+                    return std::nullopt;
+
+                const auto span = getSilenceGainSpan();
+                if (span <= 0.0)
+                    return value == 0.0 ? std::optional<double>{ 0.0 } : std::nullopt;
+                // Clamp before dividing to keep even very large entries finite.
+                return 100.0 * (juce::jlimit(0.0, span, value) / span);
+            },
+            "0123456789.-+%LUlu ");
+
         // Native attachments notify listeners for host playback and state restore too.
-        target.onValueChange = [this] { silence.setUserMaximum(target.getValue()); };
+        target.onValueChange = [this]
+        {
+            silence.setUserMaximum(target.getValue());
+            silenceCompress.repaint();
+        };
+        silence.onValueChange = [this] { silenceCompress.repaint(); };
         speed.onValueChange = [this] { refreshLinkedSpeedDisplay(); };
         upward.onValueChange = [this] { refreshLinkedSilenceDisplay(); };
 
@@ -264,6 +296,12 @@ private:
     {
         limiterSpeed.setDisplayOverride(getLimiterLinkButton().getToggleState()
             ? std::optional<double>{ speed.getValue() } : std::nullopt);
+    }
+
+    double getSilenceGainSpan() const
+    {
+        const auto aim = target.getValue();
+        return aim - parameters::effectiveSilence(silence.getValue(), aim);
     }
 
     void refreshLinkedSilenceDisplay()

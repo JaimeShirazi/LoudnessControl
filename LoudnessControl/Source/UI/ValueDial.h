@@ -3,6 +3,7 @@
 #include "UiCommon.h"
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <optional>
 #include <utility>
 
@@ -21,6 +22,29 @@ public:
         juce::String units;
         int decimalPlaces = 0;
     };
+
+    // Optional presentation mapping: the Slider and its host attachment retain
+    // their original units, range and value. Only the readout/editor are mapped.
+    struct Readout
+    {
+        double value;
+        juce::String units;
+        juce::Colour colour;
+        bool showPositiveSign = false;
+    };
+
+    using ReadoutFormatter = std::function<Readout(double)>;
+    using ReadoutParser = std::function<std::optional<double>(double, const juce::String&)>;
+
+    void setReadoutMapping(ReadoutFormatter formatter, ReadoutParser parser,
+                           const juce::String& allowedCharacters)
+    {
+        readoutFormatter = std::move(formatter);
+        readoutParser = std::move(parser);
+        editor.setInputRestrictions(32, allowedCharacters);
+        editor.setKeyboardType(juce::TextInputTarget::textKeyboard);
+        repaint();
+    }
 
     ValueDial(const Fonts& fontsToUse, juce::String titleToUse, Style styleToUse)
         : juce::Slider(titleToUse), fonts(fontsToUse), title(std::move(titleToUse)),
@@ -150,7 +174,7 @@ public:
                 drawRadialValueText(g, geometry);
             else
             {
-                g.setColour(style.accent);
+                g.setColour(getReadout().colour);
                 g.setFont(fonts.make(geometry.fontHeight));
                 g.drawFittedText(getDisplayText(dragChangedValue), geometry.valueBounds.toNearestInt(),
                                  juce::Justification::centred, 1, 0.6f);
@@ -966,18 +990,30 @@ private:
         return juce::jlimit(getMinimum(), getMaximum(), userMaximum.value_or(getMaximum()));
     }
 
-    juce::String getDisplayText(bool held = false) const
+    Readout getReadout() const
     {
-        const auto decimalPlaces = held ? 2 : 1;
-        auto text = juce::String(getDisplayedValue(), decimalPlaces);
+        const auto value = getDisplayedValue();
+        return readoutFormatter ? readoutFormatter(value) : Readout { value, style.units, style.accent };
+    }
 
-        if (!held)
+    static juce::String formatReadout(const Readout& readout, int decimalPlaces, bool trimZeros)
+    {
+        auto text = juce::String(readout.value, decimalPlaces);
+        if (trimZeros)
             text = text.trimCharactersAtEnd("0").trimCharactersAtEnd(".");
 
         if (text.startsWithChar('-') && text.getDoubleValue() == 0.0)
             text = text.substring(1);
+        if (readout.showPositiveSign && text.getDoubleValue() > 0.0)
+            text = "+" + text;
+        return text;
+    }
 
-        return held ? text : text + style.units;
+    juce::String getDisplayText(bool held = false) const
+    {
+        const auto readout = getReadout();
+        const auto text = formatReadout(readout, held ? 2 : 1, !held);
+        return held ? text : text + readout.units;
     }
 
     bool isOverValue(juce::Point<float> position)
@@ -1001,7 +1037,16 @@ private:
     void beginEditing()
     {
         if (editor.isVisible() || !isEnabled()) return;
-        initialEditText = juce::String(getDisplayedValue(), 3);
+        if (readoutFormatter)
+        {
+            const auto readout = getReadout();
+            // Include the active unit so the user can edit either domain explicitly.
+            initialEditText = formatReadout(readout, 3, false) + readout.units;
+            editor.setColour(juce::TextEditor::textColourId, readout.colour);
+            editor.setColour(juce::TextEditor::focusedOutlineColourId, readout.colour);
+        }
+        else
+            initialEditText = juce::String(getDisplayedValue(), 3);
         editor.setText(initialEditText, false);
         editor.setVisible(true);
         editor.toFront(false);
@@ -1016,10 +1061,31 @@ private:
         const auto text = editor.getText().trim();
         editor.setVisible(false); // Prevent recursive focus-loss commits.
         // Opening/closing the rounded readout must not quantise the actual parameter.
-        if (commit && isEnabled() && text != initialEditText && isValidNumber(text))
-            applyUserValue(text.getDoubleValue());
+        if (commit && isEnabled() && text != initialEditText)
+        {
+            if (const auto value = parseReadout(text))
+                applyUserValue(*value);
+        }
         if (restoreFocus && isEnabled() && isShowing()) grabKeyboardFocus();
         repaint();
+    }
+
+    std::optional<double> parseReadout(const juce::String& text) const
+    {
+        if (!readoutParser)
+            return isValidNumber(text) ? std::optional<double>{ text.getDoubleValue() } : std::nullopt;
+
+        // Extract the numeric prefix, then let the mapping validate the unit.
+        int end = 0;
+        while (end < text.length())
+        {
+            const auto c = text[end];
+            if (!((c >= '0' && c <= '9') || c == '.' || c == '+' || c == '-')) break;
+            ++end;
+        }
+        const auto number = text.substring(0, end);
+        if (!isValidNumber(number)) return std::nullopt;
+        return readoutParser(number.getDoubleValue(), text.substring(end).trim());
     }
 
     static bool isValidNumber(const juce::String& text)
@@ -1060,6 +1126,8 @@ private:
     Style style;
     juce::TextEditor editor;
     juce::String initialEditText;
+    ReadoutFormatter readoutFormatter;
+    ReadoutParser readoutParser;
     std::optional<double> userMaximum, displayOverride;
     std::optional<juce::MouseInputSource> activeSource;
     std::optional<ScopedDragNotification> drag;
