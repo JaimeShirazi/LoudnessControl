@@ -1045,7 +1045,7 @@ private:
         repaint();
     }
 
-    int labelHeight() const { return style.shape == Shape::radial ? 32 : 24; }
+    int labelHeight() const { return style.shape == Shape::radial ? 48 : 24; }
     static constexpr double dragDistance = 240.0;
     const Fonts& fonts;
     juce::String title;

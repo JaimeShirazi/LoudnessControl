@@ -2,6 +2,7 @@
 
 #include "UiCommon.h"
 #include "ValueDial.h"
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -96,10 +97,9 @@ public:
         {
             const auto titleBar = style.decoration == Decoration::titleBar;
             g.setColour(titleBar ? colours::panel.brighter(0.05f) : colours::panel);
-            g.fillRoundedRectangle(bounds, 16.0f);
+            g.fillRoundedRectangle(bounds, panelCornerRadius);
             paintControlShadows(g, bounds);
-            g.setColour(colours::border);
-            g.drawRoundedRectangle(bounds, 16.0f, 1.0f);
+            paintPanelLighting(g, bounds);
         }
 
         auto textArea = getHeaderBounds();
@@ -109,7 +109,7 @@ public:
         if (textArea.isEmpty()) return;
 
         const bool titleBar = style.decoration == Decoration::titleBar;
-        const auto titleFont = fonts.make(titleBar ? 25.0f : 20.0f, titleStyle);
+        const auto titleFont = fonts.make(titleBar ? 25.0f : 24.0f, titleStyle);
         const auto subtitleFont = fonts.make(titleBar ? 16.0f : 15.0f, subtitleStyle);
         const int titleWidth = textWidth(titleFont, title);
         const int subtitleWidth = textWidth(subtitleFont, subtitle);
@@ -138,6 +138,7 @@ public:
 
     void resized() override
     {
+        panelLightingMask = juce::Image();
         invalidateShadowMask();
         auto header = getHeaderBounds();
         if (leftButton)  leftButton->setBounds(header.removeFromLeft(buttonWidth));
@@ -174,21 +175,137 @@ public:
     }
 
 private:
+    juce::Point<int> getMaskDimensions(juce::Graphics& g) const
+    {
+        const auto bounds = getLocalBounds();
+        if (bounds.isEmpty()) return {};
+        const auto scale = juce::jmin(
+            juce::jmax(0.5f, g.getInternalContext().getPhysicalPixelScaleFactor()),
+            static_cast<float>(maxShadowMaskDimension) / juce::jmax(bounds.getWidth(), bounds.getHeight()));
+        return { juce::jmax(1, static_cast<int>(std::ceil(bounds.getWidth() * scale))),
+                 juce::jmax(1, static_cast<int>(std::ceil(bounds.getHeight() * scale))) };
+    }
+
+    void paintPanelLighting(juce::Graphics& g, juce::Rectangle<float> panelBounds)
+    {
+        if (panelBounds.isEmpty()) return;
+        const auto size = getMaskDimensions(g);
+        if (size.x <= 0 || size.y <= 0) return;
+        if (!panelLightingMask.isValid() || panelLightingMask.getWidth() != size.x
+            || panelLightingMask.getHeight() != size.y)
+            rebuildPanelLightingMask(size.x, size.y, panelBounds);
+
+        // The mask contains both the reflected rim and the inward scatter,
+        // with antialiased coverage of the rounded panel baked in once.
+        g.setColour(juce::Colours::white);
+        g.drawImage(panelLightingMask, getLocalBounds().toFloat(),
+                    juce::RectanglePlacement::stretchToFit, true);
+    }
+
+    void rebuildPanelLightingMask(int width, int height, juce::Rectangle<float> panelBounds)
+    {
+        panelLightingMask = juce::Image(juce::Image::SingleChannel, width, height, true,
+                                       juce::SoftwareImageType());
+        const auto halfWidth = panelBounds.getWidth() * 0.5f;
+        const auto halfHeight = panelBounds.getHeight() * 0.5f;
+        const auto radius = juce::jmin(panelCornerRadius, halfWidth, halfHeight);
+        const auto centre = panelBounds.getCentre();
+        const auto pixelWidth = static_cast<float>(getWidth()) / width;
+        const auto pixelHeight = static_cast<float>(getHeight()) / height;
+        const auto pixelReach = juce::jmax(pixelWidth, pixelHeight);
+
+        // Signed distance and outward normal of a rounded rectangle. The
+        // straight sides and curved corners share the same lighting equation.
+        const auto sample = [&](float x, float y)
+        {
+            const auto localX = x - centre.x;
+            const auto localY = y - centre.y;
+            const auto qx = std::abs(localX) - (halfWidth - radius);
+            const auto qy = std::abs(localY) - (halfHeight - radius);
+            const auto ox = juce::jmax(0.0f, qx);
+            const auto oy = juce::jmax(0.0f, qy);
+            const auto cornerDistance = std::sqrt(ox * ox + oy * oy);
+            const auto depth = radius - cornerDistance
+                - juce::jmin(0.0f, juce::jmax(qx, qy));
+            if (depth < 0.0f || depth >= panelGlowWidth) return 0.0f;
+
+            const auto normalY = cornerDistance > 0.0f ? oy / cornerDistance
+                : (qy >= qx ? 1.0f : 0.0f);
+            const auto source = localY < 0.0f ? panelTopLight : panelBottomLight;
+            const auto horizontal = juce::jlimit(0.0f, 1.0f, std::abs(localX) / halfWidth);
+            const auto centreWeight = 1.0f - panelHorizontalFalloff * horizontal * horizontal;
+            const auto directional = std::pow(normalY, panelCornerLightPower) * centreWeight;
+            const auto light = juce::jmap(directional, panelSideLight, source);
+
+            const auto rimT = juce::jlimit(0.0f, 1.0f, depth / panelBevelWidth);
+            const auto rim = light * (1.0f - rimT * rimT * (3.0f - 2.0f * rimT));
+
+            // Same rounded-normal Fresnel profile as the dial rims, spread
+            // over a wider inward distance to simulate murky glass scattering.
+            const auto u = 1.0f - depth / panelGlowWidth;
+            const auto normalZ = std::sqrt(juce::jmax(0.0f, 1.0f - u * u));
+            const auto fresnel = std::pow(1.0f - normalZ, panelGlowPower);
+            const auto glowLight = juce::jmap(light / panelTopLight, panelGlowAmbient, 1.0f);
+            const auto glow = panelGlowOpacity * glowLight * fresnel;
+            return rim + glow * (1.0f - rim);
+        };
+
+        juce::Image::BitmapData bitmap(panelLightingMask, juce::Image::BitmapData::writeOnly);
+        for (int row = 0; row < height; ++row)
+        {
+            const auto y = (static_cast<float>(row) + 0.5f) * pixelHeight;
+            const auto dy = std::abs(y - centre.y);
+            auto* dst = bitmap.getLinePointer(row);
+            for (int column = 0; column < width; ++column)
+            {
+                const auto x = (static_cast<float>(column) + 0.5f) * pixelWidth;
+                const auto dx = std::abs(x - centre.x);
+                // Skip the unlit interior, including a conservative corner margin.
+                if (dx < halfWidth - radius - panelGlowWidth - pixelReach
+                    && dy < halfHeight - radius - panelGlowWidth - pixelReach)
+                    continue;
+
+                // Supersample the thin bevel and rounded outer silhouette.
+                // The broad glow is smooth enough to sample at the pixel centre.
+                float alpha;
+                if (dx >= halfWidth - radius - panelBevelWidth - pixelReach
+                    || dy >= halfHeight - radius - panelBevelWidth - pixelReach)
+                {
+                    const auto sx = pixelWidth * 0.25f;
+                    const auto sy = pixelHeight * 0.25f;
+                    alpha = 0.25f * (sample(x - sx, y - sy) + sample(x + sx, y - sy)
+                                   + sample(x - sx, y + sy) + sample(x + sx, y + sy));
+                }
+                else
+                    alpha = sample(x, y);
+
+                // Stable spatial dither avoids visible 8-bit contours in the
+                // low-opacity glow. It never adds light outside the silhouette.
+                auto hash = static_cast<std::uint32_t>(column) * 0x8da6b343u
+                          ^ static_cast<std::uint32_t>(row) * 0xd8163841u;
+                hash ^= hash >> 16;
+                hash *= 0x7feb352du;
+                hash ^= hash >> 15;
+                const auto rounding = static_cast<float>(hash & 0xffffu) / 65536.0f;
+                dst[column] = static_cast<juce::uint8>(juce::jlimit(0, 255,
+                    static_cast<int>(alpha * 255.0f + rounding)));
+            }
+        }
+    }
+
     void paintControlShadows(juce::Graphics& g, juce::Rectangle<float> panelBounds)
     {
         if (items.empty() || panelBounds.isEmpty()) return;
         juce::Graphics::ScopedSaveState panelState(g);
         juce::Path panel;
-        panel.addRoundedRectangle(panelBounds, 16.0f);
+        panel.addRoundedRectangle(panelBounds, panelCornerRadius);
         if (!g.reduceClipRegion(panel)) return;
 
         const auto bounds = getLocalBounds();
         if (bounds.isEmpty()) return;
-        const auto scale = juce::jmin(
-            juce::jmax(0.5f, g.getInternalContext().getPhysicalPixelScaleFactor()),
-            static_cast<float>(maxShadowMaskDimension) / juce::jmax(bounds.getWidth(), bounds.getHeight()));
-        const auto width = juce::jmax(1, static_cast<int>(std::ceil(bounds.getWidth() * scale)));
-        const auto height = juce::jmax(1, static_cast<int>(std::ceil(bounds.getHeight() * scale)));
+        const auto size = getMaskDimensions(g);
+        const auto width = size.x;
+        const auto height = size.y;
 
         // Static shadows are independent of parameter changes. Only rebuild on
         // geometry/visibility changes or a change in the physical pixel scale.
@@ -246,6 +363,19 @@ private:
                         dst[column] = juce::jmax(dst[column], src[column]);
                 }
             }
+        }
+
+        // Apply the panel-space fade after the maximum blend, once per cache
+        // rebuild. It affects every child shadow equally at a given height.
+        juce::Image::BitmapData faded(shadowMask, juce::Image::BitmapData::readWrite);
+        for (int row = 0; row < height; ++row)
+        {
+            const auto t = height > 1 ? static_cast<float>(row) / (height - 1) : 0.5f;
+            const auto strength = juce::jmap(t, shadowTopStrength, shadowBottomStrength);
+            auto* dst = faded.getLinePointer(row);
+            for (int column = 0; column < width; ++column)
+                dst[column] = static_cast<juce::uint8>(juce::jlimit(0, 255,
+                    static_cast<int>(dst[column] * strength + 0.5f)));
         }
     }
 
@@ -362,11 +492,25 @@ private:
 
     struct Item { juce::Component* control; int height; };
     static constexpr int padding = 8, gap = 8, headerHeight = 40, buttonWidth = 40, textButtonWidth = 88;
+    static constexpr float panelCornerRadius = 24.0f;
+    static constexpr float panelBevelWidth = 2.25f; // Logical pixels.
+    static constexpr float panelTopLight = 0.6f;
+    static constexpr float panelBottomLight = 0.35f;
+    static constexpr float panelSideLight = 0.07f;
+    static constexpr float panelHorizontalFalloff = 0.35f;
+    static constexpr float panelCornerLightPower = 1.2f;
+    static constexpr float panelGlowWidth = 48.0f; // Logical pixels inward.
+    static constexpr float panelGlowOpacity = 0.15f;
+    static constexpr float panelGlowPower = 1.4f;
+    static constexpr float panelGlowAmbient = 0.28f;
+    static constexpr float shadowTopStrength = 0.5f;
+    static constexpr float shadowBottomStrength = 1.0f;
     static constexpr float shadowOffsetX = 0.0f;
     static constexpr float shadowOffsetY = 3.0f;
     static constexpr float shadowOpacity = 0.3f;
     static constexpr int maxShadowMaskDimension = 2048;
     juce::Image shadowMask;
+    juce::Image panelLightingMask;
     const Fonts& fonts;
     juce::String title, subtitle;
     Style style;
