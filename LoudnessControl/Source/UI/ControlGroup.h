@@ -138,6 +138,7 @@ public:
 
     void resized() override
     {
+        invalidateShadowMask();
         auto header = getHeaderBounds();
         if (leftButton)  leftButton->setBounds(header.removeFromLeft(buttonWidth));
         if (rightButton) rightButton->setBounds(header.removeFromRight(buttonWidth));
@@ -181,32 +182,84 @@ private:
         panel.addRoundedRectangle(panelBounds, 16.0f);
         if (!g.reduceClipRegion(panel)) return;
 
-        // Paint every shadow onto the panel before any foreground control or
-        // header text. Only the panel clips these shadows, so they can overlap.
+        const auto bounds = getLocalBounds();
+        if (bounds.isEmpty()) return;
+        const auto scale = juce::jmin(
+            juce::jmax(0.5f, g.getInternalContext().getPhysicalPixelScaleFactor()),
+            static_cast<float>(maxShadowMaskDimension) / juce::jmax(bounds.getWidth(), bounds.getHeight()));
+        const auto width = juce::jmax(1, static_cast<int>(std::ceil(bounds.getWidth() * scale)));
+        const auto height = juce::jmax(1, static_cast<int>(std::ceil(bounds.getHeight() * scale)));
+
+        // Static shadows are independent of parameter changes. Only rebuild on
+        // geometry/visibility changes or a change in the physical pixel scale.
+        if (!shadowMask.isValid() || shadowMask.getWidth() != width || shadowMask.getHeight() != height)
+            rebuildShadowMask(width, height);
+
+        // The rounded panel clip is applied only at composition, not to each
+        // source. All shadows share one final opacity after the maximum blend.
+        g.setColour(juce::Colours::black.withAlpha(shadowOpacity));
+        g.drawImage(shadowMask, bounds.toFloat(), juce::RectanglePlacement::stretchToFit, true);
+    }
+
+    void rebuildShadowMask(int width, int height)
+    {
+        shadowMask = juce::Image(juce::Image::SingleChannel, width, height, true,
+                                 juce::SoftwareImageType());
+        juce::Image scratch(juce::Image::SingleChannel, width, height, true,
+                            juce::SoftwareImageType());
+        const auto scale = juce::AffineTransform::scale(
+            static_cast<float>(width) / getWidth(), static_cast<float>(height) / getHeight());
+
+        // Each shadow must be rasterised independently, including the title and
+        // dial belonging to the same ValueDial. Source-over would accumulate
+        // partially transparent shadows even with a capped final layer opacity.
         for (const auto& item : items)
         {
             auto* dial = dynamic_cast<ValueDial*>(item.control);
-            if (dial == nullptr || dial->getParentComponent() != this || !dial->isVisible())
+            if (dial == nullptr || dial->getParentComponent() != this || !dial->hasShadow())
                 continue;
 
-            juce::Graphics::ScopedSaveState dialState(g);
-            // Map the dial's local coordinates into group space, including any
-            // child transform. The editor's common root scaling is inherited.
             const auto origin = getLocalPoint(dial, juce::Point<float>(0.0f, 0.0f));
             const auto x = getLocalPoint(dial, juce::Point<float>(1.0f, 0.0f));
             const auto y = getLocalPoint(dial, juce::Point<float>(0.0f, 1.0f));
-            g.addTransform(juce::AffineTransform::fromTargetPoints(
+            const auto transform = juce::AffineTransform::fromTargetPoints(
                 origin.x, origin.y, x.x, x.y, y.x, y.y)
-                .translated(shadowOffsetX, shadowOffsetY));
-            dial->paintShadow(g);
+                .translated(shadowOffsetX, shadowOffsetY).followedBy(scale);
+
+            for (const auto part : { ValueDial::ShadowPart::dial, ValueDial::ShadowPart::title })
+            {
+                scratch.clear(scratch.getBounds());
+                {
+                    juce::Graphics maskGraphics(scratch);
+                    maskGraphics.addTransform(transform);
+                    dial->paintShadow(maskGraphics, part);
+                }
+                // SingleChannel stores one alpha byte per pixel. Max preserves
+                // the strongest contribution without increasing overlap opacity.
+                const juce::Image::BitmapData source(scratch, juce::Image::BitmapData::readOnly);
+                juce::Image::BitmapData destination(shadowMask, juce::Image::BitmapData::readWrite);
+                for (int row = 0; row < height; ++row)
+                {
+                    const auto* src = source.getLinePointer(row);
+                    auto* dst = destination.getLinePointer(row);
+                    for (int column = 0; column < width; ++column)
+                        dst[column] = juce::jmax(dst[column], src[column]);
+                }
+            }
         }
     }
 
     // The old shadow may extend beyond the child's dirty rectangle. Invalidate
     // the whole panel when its controls change position, size or visibility.
-    void componentMovedOrResized(juce::Component&, bool, bool) override { repaint(); }
-    void componentVisibilityChanged(juce::Component&) override { repaint(); }
-    void componentParentHierarchyChanged(juce::Component&) override { repaint(); }
+    void invalidateShadowMask()
+    {
+        shadowMask = juce::Image();
+        repaint();
+    }
+
+    void componentMovedOrResized(juce::Component&, bool, bool) override { invalidateShadowMask(); }
+    void componentVisibilityChanged(juce::Component&) override { invalidateShadowMask(); }
+    void componentParentHierarchyChanged(juce::Component&) override { invalidateShadowMask(); }
 
     class HeaderButton final : public juce::Button
     {
@@ -311,6 +364,9 @@ private:
     static constexpr int padding = 8, gap = 8, headerHeight = 40, buttonWidth = 40, textButtonWidth = 88;
     static constexpr float shadowOffsetX = 0.0f;
     static constexpr float shadowOffsetY = 3.0f;
+    static constexpr float shadowOpacity = 0.3f;
+    static constexpr int maxShadowMaskDimension = 2048;
+    juce::Image shadowMask;
     const Fonts& fonts;
     juce::String title, subtitle;
     Style style;

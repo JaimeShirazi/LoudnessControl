@@ -12,6 +12,7 @@ class ValueDial : public juce::Slider, private juce::Timer
 {
 public:
     enum class Shape { radial, vertical };
+    enum class ShadowPart { dial, title, all };
 
     struct Style
     {
@@ -106,14 +107,21 @@ public:
 
     void endInteraction() { cancelInteraction(); }
 
-    // Called by the owning ControlGroup in dial-local coordinates, without
-    // the dial's own clip. The shadow always follows the current dial geometry.
-    void paintShadow(juce::Graphics& g) const
+    bool hasShadow() const { return style.shape == Shape::radial && isVisible(); }
+
+    // Called in dial-local coordinates. The group renders each part separately
+    // so their alpha masks can be combined without accumulating darkness.
+    void paintShadow(juce::Graphics& g, ShadowPart part = ShadowPart::all) const
     {
-        if (style.shape != Shape::radial || !isVisible()) return;
-        const auto geometry = getGeometry();
-        if (!geometry.bounds.isEmpty())
-            drawRadialShadow(g, geometry.bounds, geometry.thickness);
+        if (!hasShadow()) return;
+        if (part != ShadowPart::title)
+        {
+            const auto geometry = getGeometry();
+            if (!geometry.bounds.isEmpty())
+                drawRadialShadow(g, geometry.bounds, geometry.thickness);
+        }
+        if (part != ShadowPart::dial)
+            drawTitleShadow(g);
     }
 
     void paint(juce::Graphics& g) override
@@ -363,10 +371,71 @@ private:
         }
     }
 
+
+    void drawTitleShadow(juce::Graphics& g) const
+    {
+        constexpr int titleShadowRadius = 4;
+        constexpr float titleShadowSpread = 3.0f;
+        constexpr float titleShadowStrength = 1.0f;
+
+        const auto bounds = getLocalBounds()
+            .removeFromTop(labelHeight()).toFloat();
+
+        if (title.isEmpty() || bounds.isEmpty()) return;
+
+        juce::GlyphArrangement glyphs;
+        glyphs.addFittedText(
+            fonts.make(21.0f), title,
+            bounds.getX(), bounds.getY(),
+            bounds.getWidth(), bounds.getHeight(),
+            juce::Justification::centred, 1);
+
+        juce::Path path;
+        glyphs.createPath(path);
+        if (path.isEmpty()) return;
+
+        // Leave room for both the spread and subsequent blur.
+        const auto padding = static_cast<int>(
+            std::ceil(titleShadowSpread)) + titleShadowRadius + 2;
+
+        const auto maskBounds = path.getBounds()
+            .getSmallestIntegerContainer().expanded(padding);
+
+        juce::Image mask(
+            juce::Image::SingleChannel,
+            maskBounds.getWidth(), maskBounds.getHeight(),
+            true, juce::SoftwareImageType());
+
+        {
+            juce::Graphics mg(mask);
+            mg.setOrigin(-maskBounds.getX(), -maskBounds.getY());
+            mg.setColour(juce::Colours::white);
+
+            // Render the original glyphs.
+            mg.fillPath(path);
+
+            // Expand the silhouette equally in all directions.
+            if (titleShadowSpread > 0.0f)
+            {
+                mg.strokePath(path, juce::PathStrokeType(
+                    titleShadowSpread * 2.0f,
+                    juce::PathStrokeType::curved,
+                    juce::PathStrokeType::rounded));
+            }
+        }
+
+        // Blur the expanded silhouette.
+        const juce::DropShadow shadow(
+            juce::Colours::black.withAlpha(titleShadowStrength),
+            titleShadowRadius,
+            maskBounds.getPosition());
+
+        shadow.drawForImage(g, mask);
+    }
+
     static void drawRadialShadow(juce::Graphics& g, juce::Rectangle<float> disc,
                                  float thickness)
     {
-        constexpr float shadowOpacity = 0.3f;
         constexpr int shadowGradientSteps = 16;
 
         const auto face = disc.expanded(thickness * (0.5f + faceOverhang));
@@ -376,7 +445,8 @@ private:
 
         const auto centre = face.getCentre();
         const auto reach = faceRadius + shadowWidth;
-        const auto dark = juce::Colours::black.withAlpha(shadowOpacity);
+        // Full-strength mask; the group applies the final shadow opacity.
+        const auto dark = juce::Colours::black;
         juce::ColourGradient shadow(dark, centre, juce::Colours::transparentBlack,
                                     centre.translated(reach, 0.0f), true);
         shadow.addColour(faceRadius / reach, dark);
@@ -386,7 +456,7 @@ private:
             const auto t = static_cast<float>(i) / shadowGradientSteps;
             const auto falloff = (1.0f - t) * (1.0f - t) * (1.0f + 2.0f * t);
             shadow.addColour((faceRadius + shadowWidth * t) / reach,
-                             juce::Colours::black.withAlpha(shadowOpacity * falloff));
+                             juce::Colours::black.withAlpha(falloff));
         }
 
         // Subtle fade applied to the gradient that weakens the shadow from above.
@@ -891,7 +961,7 @@ private:
         repaint();
     }
 
-    int labelHeight() const { return style.shape == Shape::radial ? 28 : 24; }
+    int labelHeight() const { return style.shape == Shape::radial ? 32 : 24; }
     static constexpr double dragDistance = 240.0;
     const Fonts& fonts;
     juce::String title;
