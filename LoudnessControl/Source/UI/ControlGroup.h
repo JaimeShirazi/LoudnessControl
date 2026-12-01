@@ -53,6 +53,8 @@ public:
     {
         for (const auto& item : items)
             item.control->removeComponentListener(this);
+        for (auto* button : { leftButton.get(), beforeRightButton.get(), rightButton.get() })
+            if (button != nullptr) button->removeComponentListener(this);
     }
 
     // Non-owning: the caller owns controls and must keep them alive while in the group.
@@ -69,7 +71,7 @@ public:
 
     int getPreferredHeight() const
     {
-        int height = padding * 2 + headerHeight;
+        int height = getTopPadding() + getBottomPadding() + headerHeight;
         if (items.empty()) return height;
         height += gap;
         if (style.layout == Layout::vertical)
@@ -99,6 +101,7 @@ public:
             g.setColour(titleBar ? colours::panel.brighter(0.05f) : colours::panel);
             g.fillRoundedRectangle(bounds, panelCornerRadius);
             paintControlShadows(g, bounds);
+            paintHeaderButtonLighting(g, bounds);
             paintPanelLighting(g, bounds);
         }
 
@@ -148,8 +151,11 @@ public:
             header.removeFromRight(gap);
             beforeRightButton->setBounds(header.removeFromRight(textButtonWidth));
         }
-        auto body = getLocalBounds().reduced(padding);
-        body.removeFromTop(headerHeight + gap);
+        auto body = getLocalBounds();
+        body.removeFromLeft(horizontalPadding);
+        body.removeFromRight(horizontalPadding);
+        body.removeFromTop(getTopPadding() + headerHeight + gap);
+        body.removeFromBottom(getBottomPadding());
         if (items.empty()) return;
         if (style.layout == Layout::vertical)
         {
@@ -442,17 +448,54 @@ private:
             juce::Button::enablementChanged();
         }
 
+        void buttonStateChanged() override
+        {
+            juce::Button::buttonStateChanged();
+            const bool active = style.mode == ButtonMode::latching && getToggleState();
+            if (active == lastExteriorActive) return;
+            lastExteriorActive = active;
+
+            // The group paints the glow beyond our component bounds. Repaint
+            // that area on toggle changes, including silent parameter updates.
+            if (auto* parent = getParentComponent())
+                parent->repaint(getBounds().expanded(static_cast<int>(std::ceil(buttonGlowWidth)) + 2));
+        }
+
         void paintButton(juce::Graphics& g, bool highlighted, bool down) override
         {
-            const auto area = getLocalBounds().toFloat().reduced(3.0f);
+            const auto area = getFaceBounds();
+            if (area.isEmpty()) return;
+            const auto radius = getFaceRadius(area);
             const bool active = style.mode == ButtonMode::latching && getToggleState();
-            g.setColour(active ? style.accent.withAlpha(down ? 0.35f : highlighted ? 0.24f : 0.16f)
-                               : colours::background.withAlpha(down ? 0.95f : highlighted ? 0.65f : 0.35f));
-            g.fillRoundedRectangle(area, 5.0f);
+            const auto fill = active ? style.accent.withAlpha(down ? 0.35f : highlighted ? 0.24f : 0.16f)
+                                     : colours::background.withAlpha(down ? 0.95f : highlighted ? 0.65f : 0.35f);
+            const auto outline = active ? style.accent.withAlpha(0.45f)
+                                        : colours::border.withAlpha(0.50f);
+
+            // A gently lit surface, with the same overhead light as the panel.
+            const auto top = fill.interpolatedWith(juce::Colours::white.withAlpha(fill.getFloatAlpha()),
+                                                   buttonFaceLight);
+            const juce::ColourGradient face(top, area.getCentreX(), area.getY(),
+                                            fill.darker(buttonFaceShade), area.getCentreX(), area.getBottom(), false);
+            g.setGradientFill(face);
+            g.fillRoundedRectangle(area, radius);
+            g.setColour(outline);
+            g.drawRoundedRectangle(area.reduced(0.5f), juce::jmax(0.0f, radius - 0.5f), 1.0f);
+
+            // The bevel and inward scatter share the button's reflection colour.
+            // The outward scatter is painted independently by the group.
+            if (ensureLightingMasks(g))
+            {
+                const auto reflection = active
+                    ? juce::Colours::white.interpolatedWith(style.accent, buttonActiveReflectionTint)
+                    : juce::Colours::white;
+                g.setColour(reflection);
+                g.drawImage(bevelMask, lightingBounds, juce::RectanglePlacement::stretchToFit, true);
+            }
             if (hasKeyboardFocus(false))
             {
-                g.setColour(colours::text);
-                g.drawRoundedRectangle(area.reduced(0.5f), 5.0f, 1.0f);
+                g.setColour(active ? style.accent.withAlpha(0.90f) : colours::text.withAlpha(0.95f));
+                g.drawRoundedRectangle(area.reduced(0.5f), juce::jmax(0.0f, radius - 0.5f), 1.0f);
             }
             g.setColour(active ? style.accent : colours::text.withAlpha(
                 style.mode == ButtonMode::latching ? (style.icon.isEmpty() ? 0.80f : 0.55f) : 1.0f));
@@ -464,15 +507,176 @@ private:
                 g.drawText(style.name, area.toNearestInt(), juce::Justification::centred, false);
             }
         }
+        // Called in button-local coordinates by the group, without the
+        // button's component clip. Tint the cached mask at composition time.
+        void paintExteriorLighting(juce::Graphics& g)
+        {
+            if (!isVisible() || !ensureLightingMasks(g)) return;
+            const bool active = style.mode == ButtonMode::latching && getToggleState();
+            g.setColour(active
+                ? juce::Colours::white.interpolatedWith(style.accent, buttonActiveExteriorTint)
+                : juce::Colours::white);
+            g.drawImage(exteriorMask, lightingBounds, juce::RectanglePlacement::stretchToFit, true);
+        }
+
     private:
+        juce::Rectangle<float> getFaceBounds() const { return getLocalBounds().toFloat().reduced(3.0f); }
+
+        static float getFaceRadius(juce::Rectangle<float> area)
+        {
+            return juce::jmin(buttonCornerRadius, area.getWidth() * 0.5f, area.getHeight() * 0.5f);
+        }
+
+        bool ensureLightingMasks(juce::Graphics& g)
+        {
+            const auto area = getFaceBounds();
+            if (area.isEmpty()) return false;
+            const auto bounds = area.expanded(buttonGlowWidth);
+            const auto scale = juce::jmin(
+                juce::jmax(0.5f, g.getInternalContext().getPhysicalPixelScaleFactor()),
+                512.0f / juce::jmax(bounds.getWidth(), bounds.getHeight()));
+            const auto width = juce::jmax(1, static_cast<int>(std::ceil(bounds.getWidth() * scale)));
+            const auto height = juce::jmax(1, static_cast<int>(std::ceil(bounds.getHeight() * scale)));
+            if (!exteriorMask.isValid() || !bevelMask.isValid() || lightingBounds != bounds
+                || exteriorMask.getWidth() != width || exteriorMask.getHeight() != height)
+                rebuildLightingMasks(area, bounds, width, height);
+            return exteriorMask.isValid() && bevelMask.isValid();
+        }
+
+        void rebuildLightingMasks(juce::Rectangle<float> area, juce::Rectangle<float> bounds,
+                                  int width, int height)
+        {
+            lightingBounds = bounds;
+            exteriorMask = juce::Image(juce::Image::SingleChannel, width, height, true,
+                                        juce::SoftwareImageType());
+            bevelMask = juce::Image(juce::Image::SingleChannel, width, height, true,
+                                     juce::SoftwareImageType());
+            const auto centre = area.getCentre();
+            const auto halfWidth = area.getWidth() * 0.5f;
+            const auto halfHeight = area.getHeight() * 0.5f;
+            const auto radius = getFaceRadius(area);
+            const auto pixelWidth = bounds.getWidth() / width;
+            const auto pixelHeight = bounds.getHeight() / height;
+
+            struct Sample { float exterior, bevel; };
+            const auto sample = [&](float x, float y) -> Sample
+            {
+                // Same rounded-rectangle normals and environmental sources
+                // as the panel. Positive distance is OUTSIDE the button.
+                const auto localX = x - centre.x;
+                const auto localY = y - centre.y;
+                const auto qx = std::abs(localX) - (halfWidth - radius);
+                const auto qy = std::abs(localY) - (halfHeight - radius);
+                const auto ox = juce::jmax(0.0f, qx);
+                const auto oy = juce::jmax(0.0f, qy);
+                const auto cornerDistance = std::sqrt(ox * ox + oy * oy);
+                const auto distance = cornerDistance + juce::jmin(0.0f, juce::jmax(qx, qy)) - radius;
+                if (distance >= buttonGlowWidth
+                    || distance <= -juce::jmax(buttonBevelWidth, buttonInnerGlowWidth)) return {};
+
+                const auto normalY = cornerDistance > 0.0f ? oy / cornerDistance
+                    : (qy >= qx ? 1.0f : 0.0f);
+                const auto source = localY < 0.0f ? panelTopLight : panelBottomLight;
+                const auto horizontal = juce::jlimit(0.0f, 1.0f, std::abs(localX) / halfWidth);
+                const auto directional = std::pow(normalY, panelCornerLightPower)
+                    * (1.0f - panelHorizontalFalloff * horizontal * horizontal);
+                const auto light = juce::jmap(directional, panelSideLight, source);
+
+                const auto glowLight = juce::jmap(juce::jlimit(0.0f, 1.0f, light / juce::jmax(0.001f, panelTopLight)),
+                                                  panelGlowAmbient, 1.0f);
+                const auto fresnelFalloff = [](float depth, float width, float power)
+                {
+                    if (width <= 0.0f || depth >= width) return 0.0f;
+                    const auto u = 1.0f - juce::jlimit(0.0f, 1.0f, depth / width);
+                    const auto normalZ = std::sqrt(juce::jmax(0.0f, 1.0f - u * u));
+                    return std::pow(1.0f - normalZ, power);
+                };
+
+                if (distance < 0.0f)
+                {
+                    const auto depth = -distance;
+                    const auto t = juce::jlimit(0.0f, 1.0f, depth / buttonBevelWidth);
+                    const auto rim = buttonReflectionStrength * light * (1.0f - t * t * (3.0f - 2.0f * t));
+                    const auto scatter = buttonInnerGlowOpacity * glowLight
+                        * fresnelFalloff(depth, buttonInnerGlowWidth, buttonInnerGlowPower);
+                    // Both contributions are tinted together at paint time.
+                    return { 0.0f, rim + scatter * (1.0f - rim) };
+                }
+
+                // The panel's inward Fresnel profile, mirrored to the exterior.
+                return { buttonGlowOpacity * glowLight
+                    * fresnelFalloff(distance, buttonGlowWidth, buttonGlowPower), 0.0f };
+            };
+
+            juce::Image::BitmapData exterior(exteriorMask, juce::Image::BitmapData::writeOnly);
+            juce::Image::BitmapData bevel(bevelMask, juce::Image::BitmapData::writeOnly);
+            for (int row = 0; row < height; ++row)
+            {
+                auto* outer = exterior.getLinePointer(row);
+                auto* inner = bevel.getLinePointer(row);
+                const auto y = bounds.getY() + (static_cast<float>(row) + 0.5f) * pixelHeight;
+                for (int column = 0; column < width; ++column)
+                {
+                    const auto x = bounds.getX() + (static_cast<float>(column) + 0.5f) * pixelWidth;
+                    // Four subpixel samples give the rim smooth, stable coverage.
+                    const auto sx = pixelWidth * 0.25f;
+                    const auto sy = pixelHeight * 0.25f;
+                    const auto a = sample(x - sx, y - sy);
+                    const auto b = sample(x + sx, y - sy);
+                    const auto c = sample(x - sx, y + sy);
+                    const auto d = sample(x + sx, y + sy);
+                    const auto quantise = [](float alpha)
+                    {
+                        return static_cast<juce::uint8>(juce::jlimit(0, 255,
+                            static_cast<int>(alpha * 255.0f + 0.5f)));
+                    };
+                    outer[column] = quantise(0.25f * (a.exterior + b.exterior + c.exterior + d.exterior));
+                    inner[column] = quantise(0.25f * (a.bevel + b.bevel + c.bevel + d.bevel));
+                }
+            }
+        }
+
+        static constexpr float buttonCornerRadius = 14.0f;
+        static constexpr float buttonActiveReflectionTint = 0.65f;
+        static constexpr float buttonActiveExteriorTint = 0.65f;
+        static constexpr float buttonInnerGlowWidth = 7.0f;
+        static constexpr float buttonInnerGlowOpacity = 0.38f;
+        static constexpr float buttonInnerGlowPower = 0.75f;
+        static constexpr float buttonBevelWidth = 1.5f;
+        static constexpr float buttonReflectionStrength = 0.85f;
+        static constexpr float buttonGlowWidth = 7.0f;
+        static constexpr float buttonGlowOpacity = 0.22f;
+        static constexpr float buttonGlowPower = 1.0f;
+        static constexpr float buttonFaceLight = 0.10f;
+        static constexpr float buttonFaceShade = 0.12f;
+        juce::Image exteriorMask, bevelMask;
+        juce::Rectangle<float> lightingBounds;
         ButtonStyle style;
         const Fonts& fonts;
         std::optional<juce::MouseInputSource> pressSource;
+        bool lastExteriorActive = false;
     };
+
+    void paintHeaderButtonLighting(juce::Graphics& g, juce::Rectangle<float> panelBounds)
+    {
+        juce::Graphics::ScopedSaveState panelState(g);
+        juce::Path panel;
+        panel.addRoundedRectangle(panelBounds, panelCornerRadius);
+        if (!g.reduceClipRegion(panel)) return;
+
+        for (auto* button : { leftButton.get(), beforeRightButton.get(), rightButton.get() })
+        {
+            if (button == nullptr || !button->isVisible()) continue;
+            juce::Graphics::ScopedSaveState buttonState(g);
+            g.setOrigin(button->getX(), button->getY());
+            button->paintExteriorLighting(g);
+        }
+    }
 
     std::unique_ptr<HeaderButton> createButton(const ButtonStyle& buttonStyle)
     {
         auto button = std::make_unique<HeaderButton>(buttonStyle, fonts);
+        button->addComponentListener(this);
         addAndMakeVisible(*button);
         return button;
     }
@@ -485,13 +689,36 @@ private:
         return static_cast<int>(std::ceil(glyphs.getBoundingBox(0, -1, true).getWidth())) + 3;
     }
 
+    int getTopPadding() const
+    {
+        if (style.decoration == Decoration::titleBar) return titleBarPadding;
+        // Match the top and side clearances of the header buttons.
+        if (style.leftButton || style.rightButton || style.beforeRightButton)
+            return headerHorizontalPadding;
+        return topPadding;
+    }
+    int getBottomPadding() const { return style.decoration == Decoration::titleBar ? titleBarPadding : bottomPadding; }
+
     juce::Rectangle<int> getHeaderBounds() const
     {
-        return getLocalBounds().reduced(padding).removeFromTop(headerHeight);
+        auto header = getLocalBounds();
+        header.removeFromLeft(headerHorizontalPadding);
+        header.removeFromRight(headerHorizontalPadding);
+        // The standalone title bar must stay vertically centred, independent
+        // of the asymmetric body padding used by the dial panels.
+        if (style.decoration == Decoration::titleBar && items.empty())
+            return header.withSizeKeepingCentre(header.getWidth(), juce::jmin(headerHeight, header.getHeight()));
+        header.removeFromTop(getTopPadding());
+        return header.removeFromTop(headerHeight);
     }
 
     struct Item { juce::Component* control; int height; };
-    static constexpr int padding = 8, gap = 8, headerHeight = 40, buttonWidth = 40, textButtonWidth = 88;
+    static constexpr int horizontalPadding = 5;
+    static constexpr int topPadding = 4;
+    static constexpr int bottomPadding = 14;
+    static constexpr int titleBarPadding = 8;
+    static constexpr int headerHorizontalPadding = 8;
+    static constexpr int gap = 8, headerHeight = 40, buttonWidth = 40, textButtonWidth = 88;
     static constexpr float panelCornerRadius = 24.0f;
     static constexpr float panelBevelWidth = 2.25f; // Logical pixels.
     static constexpr float panelTopLight = 0.6f;

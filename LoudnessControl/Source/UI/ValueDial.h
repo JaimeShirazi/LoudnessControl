@@ -312,7 +312,15 @@ private:
     Geometry getGeometry() const
     {
         const auto available = getLocalBounds().withTrimmedTop(labelHeight()).toFloat();
-        auto bounds = available.reduced(6.0f);
+        constexpr float radialSideInset = 4.0f;
+        constexpr float radialTopInset = 2.0f;
+        constexpr float radialBottomInset = 12.0f;
+        constexpr float verticalInset = 6.0f;
+        auto bounds = style.shape == Shape::radial
+            ? available.withTrimmedTop(radialTopInset)
+                       .withTrimmedBottom(radialBottomInset)
+                       .reduced(radialSideInset, 0.0f)
+            : available.reduced(verticalInset);
         if (bounds.isEmpty()) return {};
         const bool radial = style.shape == Shape::radial;
         const auto aspect = radial ? 1.0f : 1.2f;
@@ -1045,7 +1053,7 @@ private:
         repaint();
     }
 
-    int labelHeight() const { return style.shape == Shape::radial ? 48 : 24; }
+    int labelHeight() const { return style.shape == Shape::radial ? 44 : 24; }
     static constexpr double dragDistance = 240.0;
     const Fonts& fonts;
     juce::String title;

@@ -24,8 +24,8 @@ public:
         int centreMinWidth = 280;
         int padding = 8;
         int gap = 8;
-        int largeDialHeight = 218;
-        int smallDialHeight = 104;
+        int largeDialHeight = 226;
+        int smallDialHeight = 108;
     };
 
     explicit LoudnessEditorView(juce::AudioProcessorValueTreeState& state,
