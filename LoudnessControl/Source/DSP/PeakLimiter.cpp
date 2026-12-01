@@ -86,13 +86,17 @@ void PeakLimiter::reset() noexcept
 {
     for (auto& t : tiles)
     {
-        t.peak = t.speed = t.maxStep = 0.0; t.ceiling = infinity; t.bound = t.gain = 1.0;
-        std::fill(t.points.begin(), t.points.end(), Point {});
+        t.peak = t.speed = t.independence = t.maxStep = 0.0; t.ceiling = infinity;
+        t.channelPeak = {}; t.bound = t.gain = t.applied = { 1.0, 1.0 }; t.linkedGain = 1.0;
+        std::fill(t.points.begin(), t.points.end(), Output {});
         for (auto& parts : t.parts) std::fill(parts.begin(), parts.end(), Shares {});
     }
     std::fill(ready.begin(), ready.end(), Output {});
     for (auto& scan : scans)
-        scan.crossingPeak = scan.insidePeak = scan.skippedCross = scan.skippedInside = 0.0;
+    {
+        scan.crossingPeak = scan.insidePeak = {};
+        scan.skippedCross = scan.skippedInside = 0.0;
+    }
     bulk = false;
     bulkEnd = index = 0; pos = 0; lastCeiling = 1.0;
     clipEnabled.set(0.0, 1, true);
@@ -115,29 +119,40 @@ PeakLimiter::Output PeakLimiter::push(const AudioPoint& input) noexcept
                               / (1.0 - tuning::clipBlendStart), 0.0, 1.0);
     const double mix = clipEnabled.next() * x * x * (3.0 - 2.0*x);
     const double peak = std::max(std::abs(input.audio[0]), std::abs(input.audio[1]));
-    s.preLimiterPeak = static_cast<float>(peak);
-    const double gain = (1.0 - mix) + mix * safeGain(peak, lastCeiling);
+    s.before = input.audio;
+    s.independence = input.stereoIndependence;
+    const double linkedClip = mix > 0.0 ? safeGain(peak, lastCeiling) : 1.0;
     const double u = static_cast<double>(pos) / size;
     for (int ch = 0; ch < channels; ++ch)
     {
-        s.audio[ch] = static_cast<float>(input.audio[ch] * gain);
+        s.audio[ch] = input.audio[ch];
+        if (mix > 0.0)
+        {
+            const double separate = safeGain(std::abs(input.audio[ch]), lastCeiling);
+            const double clip = (1.0 - s.independence)*linkedClip + s.independence*separate;
+            s.audio[ch] = static_cast<float>(input.audio[ch] * ((1.0 - mix) + mix * clip));
+        }
         const double right = s.audio[ch] * u;
         t.parts[ch][pos] = { s.audio[ch] - right, right };
         if (pos > 0)
             t.maxStep = std::max(t.maxStep, std::abs(static_cast<double>(s.audio[ch]) - t.points[pos - 1].audio[ch]));
-        t.peak = std::max(t.peak, std::abs(static_cast<double>(s.audio[ch])));
+        t.channelPeak[ch] = std::max(t.channelPeak[ch], std::abs(static_cast<double>(s.audio[ch])));
+        t.peak = std::max(t.peak, t.channelPeak[ch]);
     }
     t.speed += input.limiterSpeed;
+    t.independence += s.independence;
     ++pos;
     if (pos == size || (!bulk && pos % tuning::limiterSliceSamples == 0))
         scanSlice(bulk ? 0 : ((pos - 1) / tuning::limiterSliceSamples) * tuning::limiterSliceSamples, pos);
     if (pos == size)
     {
         t.speed /= size;
+        t.independence /= size;
         finishTile();
         ++index;
         auto& next = at(index);
-        next.peak = next.speed = next.maxStep = 0.0;
+        next.peak = next.speed = next.independence = next.maxStep = 0.0;
+        next.channelPeak = {};
         next.ceiling = infinity;
         pos = 0;
     }
@@ -276,9 +291,10 @@ void PeakLimiter::measure(const Kernel& bank, Scan& scan, const Tile& previous, 
         windows += static_cast<unsigned>(cross + inner);
     }
    #endif
-    double crossingPeak = scan.crossingPeak, insidePeak = scan.insidePeak;
     for (int ch = 0; ch < channels; ++ch)
     {
+        auto& crossingPeak = scan.crossingPeak[ch];
+        auto& insidePeak = scan.insidePeak[ch];
         // The FIR can touch at most two tiles and three gain anchors. Splitting
         // the dot product by anchor accounts for peaks CREATED by changing gain.
         const auto* oldParts = previous.parts[ch].data();
@@ -308,8 +324,6 @@ void PeakLimiter::measure(const Kernel& bank, Scan& scan, const Tile& previous, 
             }
         }
     }
-    scan.crossingPeak = crossingPeak;
-    scan.insidePeak = insidePeak;
 }
 
 void PeakLimiter::applyBounds(Tile& previous, Tile& current, Tile& next) noexcept
@@ -335,12 +349,16 @@ void PeakLimiter::applyBounds(Tile& previous, Tile& current, Tile& next) noexcep
                 }
             }
         }
-        const double across = safeGain(scan.crossingPeak, sharedCeiling);
-        const double both = std::min(across, safeGain(std::max(scan.insidePeak, current.peak), current.ceiling));
-        previous.bound = std::min(previous.bound, across);
-        current.bound  = std::min(current.bound, both);
-        next.bound     = std::min(next.bound, both);
-        scan.crossingPeak = scan.insidePeak = scan.skippedCross = scan.skippedInside = 0.0;
+        for (int ch = 0; ch < channels; ++ch)
+        {
+            const double across = safeGain(scan.crossingPeak[ch], sharedCeiling);
+            const double both = std::min(across, safeGain(std::max(scan.insidePeak[ch], current.channelPeak[ch]), current.ceiling));
+            previous.bound[ch] = std::min(previous.bound[ch], across);
+            current.bound[ch] = std::min(current.bound[ch], both);
+            next.bound[ch] = std::min(next.bound[ch], both);
+        }
+        scan.crossingPeak = scan.insidePeak = {};
+        scan.skippedCross = scan.skippedInside = 0.0;
     }
 }
 
@@ -351,7 +369,7 @@ void PeakLimiter::finishTile() noexcept
     if (profile::active) ++profile::active->tiles;
    #endif
     auto& next = at(index + 1);
-    next.bound = 1.0;
+    next.bound.fill(1.0);
     applyBounds(at(index - 1), at(index), next);
     // Future FIR support is now complete for index-1. The extra preview is
     // exclusively for smoother limiting; it never changes reported latency.
@@ -359,33 +377,49 @@ void PeakLimiter::finishTile() noexcept
     if (final < 0) return;
     auto& t = at(final);
     const double slow = std::clamp(1.0 - t.speed, 0.0, 1.0);
-    double allowed = t.bound;
+    Pair allowed = t.bound;
     const double span = 1.0 + tuning::limiterPreviewTiles * slow;
     for (int ahead = 1; ahead < span; ++ahead)
     {
         const double influence = 1.0 - ahead / span;
-        allowed = std::min(allowed, 1.0 - influence * (1.0 - at(final + ahead).bound));
+        for (int ch = 0; ch < channels; ++ch)
+            allowed[ch] = std::min(allowed[ch], 1.0 - influence * (1.0 - at(final + ahead).bound[ch]));
     }
     double tau = tileSeconds * std::expm1(slow * std::log1p(tuning::slowLimiterReleaseSeconds / tileSeconds));
     if (t.ceiling == infinity) tau = std::min(tau, tuning::automationSeconds / 3.0);
-    const double last = final == 0 ? 1.0 : at(final - 1).gain;
     const double recovery = tau > 0.0 ? -std::expm1(-tileSeconds / tau) : 1.0;
-    t.gain = allowed <= last ? allowed : std::min(allowed, last + recovery * (allowed - last));
-    if (allowed == 1.0 && 1.0 - t.gain < 1.0e-12) t.gain = 1.0;
+    const auto released = [recovery](double bound, double last)
+    {
+        const double g = bound <= last ? bound : std::min(bound, last + recovery * (bound - last));
+        return bound == 1.0 && 1.0-g < 1.0e-12 ? 1.0 : g;
+    };
+    const auto& previous = at(final - 1);
+    t.linkedGain = released(std::min(allowed[0], allowed[1]), final == 0 ? 1.0 : previous.linkedGain);
+    for (int ch = 0; ch < channels; ++ch)
+    {
+        t.gain[ch] = released(allowed[ch], final == 0 ? 1.0 : previous.gain[ch]);
+        // Blend safe anchors before interpolation. Both obey this channel's
+        // reconstruction bounds even when independence changes between tiles.
+        t.applied[ch] = (1.0-t.independence)*t.linkedGain + t.independence*t.gain[ch];
+    }
     if (final > 0) render(final - 1);
 }
 
 void PeakLimiter::render(std::int64_t n) noexcept
 {
     const auto& t = at(n);
-    const double left = t.gain, right = at(n + 1).gain;
+    const auto& next = at(n + 1);
     for (int i = 0; i < size; ++i)
     {
         const auto& s = t.points[i];
-        ready[i].preLimiterPeak = s.preLimiterPeak;
+        ready[i].before = s.before;
+        ready[i].independence = s.independence;
         for (int ch = 0; ch < channels; ++ch)
+        {
+            const double left = t.applied[ch], right = next.applied[ch];
             ready[i].audio[ch] = left == right ? static_cast<float>(s.audio[ch] * left)
                                                : static_cast<float>(t.parts[ch][i].left * left + t.parts[ch][i].right * right);
+        }
     }
 }
 }

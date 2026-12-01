@@ -44,6 +44,10 @@
               file="Source/DSP/SpectralLoudness.h"/>
         <FILE id="LcSpCp" name="SpectralLoudness.cpp" compile="1" resource="0"
               file="Source/DSP/SpectralLoudness.cpp"/>
+        <FILE id="LcBaHd" name="SpectralBalance.h" compile="0" resource="0" file="Source/DSP/SpectralBalance.h"/>
+        <FILE id="LcBaCp" name="SpectralBalance.cpp" compile="1" resource="0" file="Source/DSP/SpectralBalance.cpp"/>
+        <FILE id="LcBwHd" name="BandwidthExtension.h" compile="0" resource="0" file="Source/DSP/BandwidthExtension.h"/>
+        <FILE id="LcBwCp" name="BandwidthExtension.cpp" compile="1" resource="0" file="Source/DSP/BandwidthExtension.cpp"/>
         <FILE id="LcHisQ" name="HistoryQueue.h" compile="0" resource="0" file="Source/DSP/HistoryQueue.h"/>
         <FILE id="LcTrcH" name="PerformanceTrace.h" compile="0" resource="0"
               file="Source/DSP/PerformanceTrace.h"/>

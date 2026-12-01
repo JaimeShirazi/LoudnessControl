@@ -33,8 +33,8 @@ void AudioEngine::reset() noexcept
     clock = firstHistoryClock = 0;
     transportStopped = false;
     intervalGain = 1.0;
-    recentPeak = 0.0;
-    emergencyGain = 1.0;
+    recentPeak = {};
+    emergencyGain.fill(1.0);
     firstBlock = true;
 }
 
@@ -95,32 +95,32 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
             for (int ch = 0; ch < channels; ++ch)
                 wet[ch] = static_cast<float>((1.0 - mix) * wet[ch] + mix * dry[ch]);
 
-        const float peak = std::max(std::abs(wet[0]), std::abs(wet[1]));
-        recentPeak = std::max(static_cast<double>(peak), recentPeak * emergencyDecay);
         const double guardedCeiling = ceiling * reserve;
-        const double allowed = !bypassed && p.limiterEnabled && recentPeak > guardedCeiling
-                             ? guardedCeiling / recentPeak : 1.0;
-        emergencyGain = std::min(allowed, 1.0 - (1.0 - emergencyGain) * emergencyDecay);
-        if (allowed == 1.0 && 1.0 - emergencyGain < 1.0e-12) emergencyGain = 1.0;
-        const double gain = bypassed ? mix + (1.0 - mix) * emergencyGain : emergencyGain;
-        // Blend the delay-aligned, unprocessed input after all wet processing,
-        // including the emergency limiter guard. Host bypass remains independent.
+        for (int ch = 0; ch < channels; ++ch)
+        {
+            recentPeak[ch] = std::max(static_cast<double>(std::abs(wet[ch])), recentPeak[ch]*emergencyDecay);
+            const double allowed = !bypassed && p.limiterEnabled && recentPeak[ch] > guardedCeiling
+                                 ? guardedCeiling / recentPeak[ch] : 1.0;
+            emergencyGain[ch] = std::min(allowed, 1.0 - (1.0 - emergencyGain[ch])*emergencyDecay);
+            if (allowed == 1.0 && 1.0 - emergencyGain[ch] < 1.0e-12) emergencyGain[ch] = 1.0;
+        }
+        const double shared = std::min(emergencyGain[0], emergencyGain[1]);
         const double dryAmount = dryMix.next();
         for (int ch = 0; ch < channels; ++ch)
         {
+            const double guard = (1.0-limited.independence)*shared + limited.independence*emergencyGain[ch];
+            const double gain = bypassed ? mix + (1.0 - mix)*guard : guard;
             if (dryAmount == 1.0) audio[ch][i] = dry[ch];
             else if (dryAmount == 0.0) audio[ch][i] = static_cast<float>(wet[ch] * gain);
-            else audio[ch][i] = static_cast<float>((1.0 - dryAmount) * wet[ch] * gain + dryAmount * dry[ch]);
-        }
+            else audio[ch][i] = static_cast<float>((1.0 - dryAmount)*wet[ch]*gain + dryAmount*dry[ch]);
 
-        // Compare the limited and unlimited versions of the SAME dry/wet mix.
-        // All three paths are nonnegative gains of one delay-aligned source.
-        const double dryPeak = (mix > 0.0 || dryAmount > 0.0)
-            ? std::max(std::abs(dry[0]), std::abs(dry[1])) : 0.0;
-        const double wetReference = (1.0-mix) * limited.preLimiterPeak + mix * dryPeak;
-        const double reference = (1.0 - dryAmount) * wetReference + dryAmount * dryPeak;
-        const double actual = (1.0 - dryAmount) * peak * gain + dryAmount * dryPeak;
-        if (clock >= firstHistoryClock && actual < intervalGain * reference) intervalGain = actual / reference;
+            // Weight attenuation by the audible wet contribution. Spectral EQ
+            // can change phase; dry/wet cancellation alone is not limiter activity.
+            const double dryRef = std::abs(dry[ch]), before = std::abs(limited.before[ch]);
+            const double reference = (1.0-dryAmount)*((1.0-mix)*before + mix*dryRef) + dryAmount*dryRef;
+            const double actual = (1.0-dryAmount)*((1.0-mix)*std::abs(limited.audio[ch]) + mix*dryRef)*gain + dryAmount*dryRef;
+            if (clock >= firstHistoryClock && actual < intervalGain * reference) intervalGain = actual / reference;
+        }
         if (frameRead != frameWrite && pending[frameRead].due == clock)
         {
             auto frame = pending[frameRead].frame;

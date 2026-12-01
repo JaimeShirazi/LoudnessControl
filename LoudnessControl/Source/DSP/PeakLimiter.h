@@ -13,7 +13,7 @@ public:
     void prepare(double rate, int channels, int tileSamples);
     void reset() noexcept;
     // The two values refer to the same source sample, across the entire limiter delay.
-    struct Output { Stereo audio {}; float preLimiterPeak = 0.0f; };
+    struct Output { Stereo audio {}, before {}; float independence = 0.0f; };
     Output push(const AudioPoint&) noexcept;
     // Bulk scans are cheaper when a whole tile is guaranteed to fit inside this
     // callback. A tile spanning callbacks always keeps the short-slice schedule.
@@ -30,13 +30,14 @@ private:
     static constexpr int paddedPhases = (phases + 7) / 8 * 8;
     using Phases = std::array<double, paddedPhases>;
     struct Shares { double left, right; };
-    struct Point { Stereo audio {}; float preLimiterPeak = 0.0f; };
+    using Pair = std::array<double, 2>;
     struct Tile
     {
-        std::vector<Point> points;
+        std::vector<Output> points;
         std::array<std::vector<Shares>, 2> parts;
         double peak = 0.0, ceiling = std::numeric_limits<double>::infinity();
-        double speed = 0.0, bound = 1.0, gain = 1.0;
+        double speed = 0.0, independence = 0.0, linkedGain = 1.0;
+        Pair channelPeak {}, bound {1.0, 1.0}, gain {1.0, 1.0}, applied {1.0, 1.0};
         double maxStep = 0.0;
     };
     struct Filtered { Phases left {}, right {}; };
@@ -53,7 +54,7 @@ private:
     struct Scan
     {
         std::vector<Slice> slices;
-        double crossingPeak = 0.0, insidePeak = 0.0;
+        Pair crossingPeak {}, insidePeak {};
         double skippedCross = 0.0, skippedInside = 0.0;
     };
     void scanSlice(int first, int last) noexcept;
