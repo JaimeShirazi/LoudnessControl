@@ -140,7 +140,7 @@ public:
         {
             g.setColour(style.accent);
             g.setFont(fonts.make(geometry.fontHeight));
-            g.drawFittedText(getDisplayText(activeSource.has_value()), geometry.valueBounds.toNearestInt(),
+            g.drawFittedText(getDisplayText(dragChangedValue), geometry.valueBounds.toNearestInt(),
                              juce::Justification::centred, 1, 0.6f);
         }
     }
@@ -174,6 +174,7 @@ public:
         if (editor.isVisible()) finishEditing(true, false);
         grabKeyboardFocus();
         activeSource = e.source;
+        dragChangedValue = false;
         lastPosition = e.position;
         pressedValue = isOverValue(e.position);
         dragAmount = valueToProportionOfLength(getDisplayedValue());
@@ -194,14 +195,24 @@ public:
         dragAmount = juce::jlimit(0.0, valueToProportionOfLength(getUserMaximum()), dragAmount
                     + (lastPosition.y - e.position.y) * sensitivity / dragDistance);
         lastPosition = e.position;
+        const auto previousValue = getDisplayedValue();
         setValue(juce::jmin(proportionOfLengthToValue(dragAmount), getUserMaximum()),
                  juce::sendNotificationSync);
+
+        // Latch precision mode only after a drag actually changes the displayed value.
+        if (!dragChangedValue && activeSource && *activeSource == e.source && drag
+            && getDisplayedValue() != previousValue)
+        {
+            dragChangedValue = true;
+            repaint();
+        }
     }
 
     void mouseUp(const juce::MouseEvent& e) override
     {
         if (!activeSource || *activeSource != e.source) return;
         const bool wasDragged = drag.has_value() || e.mouseWasDraggedSinceMouseDown();
+        dragChangedValue = false;
         activeSource.reset();
         drag.reset();
         if (!wasDragged && isEnabled() && getLocalBounds().toFloat().contains(e.position))
@@ -872,6 +883,7 @@ private:
     void cancelInteraction()
     {
         stopTimer();
+        dragChangedValue = false;
         activeSource.reset();
         drag.reset();
         finishEditing(false, false);
@@ -892,5 +904,6 @@ private:
     juce::Point<float> lastPosition;
     double dragAmount = 0.0;
     bool pressedValue = false;
+    bool dragChangedValue = false;
 };
 }
