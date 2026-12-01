@@ -59,6 +59,8 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
     leveller.setDetectorChannels(keys, firstBlock);
     leveller.setParameters(p, firstBlock);
     bypass.set(bypassed ? 1.0 : 0.0, fadeSamples, firstBlock);
+    dryMix.set(std::clamp(static_cast<double>(p.dryMix) * 0.01, 0.0, 1.0),
+               fadeSamples, firstBlock);
     firstBlock = false;
 
     // A host can engage or lower the limiter after older audio is already in
@@ -101,13 +103,23 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
         emergencyGain = std::min(allowed, 1.0 - (1.0 - emergencyGain) * emergencyDecay);
         if (allowed == 1.0 && 1.0 - emergencyGain < 1.0e-12) emergencyGain = 1.0;
         const double gain = bypassed ? mix + (1.0 - mix) * emergencyGain : emergencyGain;
-        for (int ch = 0; ch < channels; ++ch) audio[ch][i] = static_cast<float>(wet[ch] * gain);
+        // Blend the delay-aligned, unprocessed input after all wet processing,
+        // including the emergency limiter guard. Host bypass remains independent.
+        const double dryAmount = dryMix.next();
+        for (int ch = 0; ch < channels; ++ch)
+        {
+            if (dryAmount == 1.0) audio[ch][i] = dry[ch];
+            else if (dryAmount == 0.0) audio[ch][i] = static_cast<float>(wet[ch] * gain);
+            else audio[ch][i] = static_cast<float>((1.0 - dryAmount) * wet[ch] * gain + dryAmount * dry[ch]);
+        }
 
         // Compare the limited and unlimited versions of the SAME dry/wet mix.
         // All three paths are nonnegative gains of one delay-aligned source.
-        const double dryPeak = mix > 0.0 ? std::max(std::abs(dry[0]), std::abs(dry[1])) : 0.0;
-        const double reference = (1.0-mix) * limited.preLimiterPeak + mix * dryPeak;
-        const double actual = peak * gain;
+        const double dryPeak = (mix > 0.0 || dryAmount > 0.0)
+            ? std::max(std::abs(dry[0]), std::abs(dry[1])) : 0.0;
+        const double wetReference = (1.0-mix) * limited.preLimiterPeak + mix * dryPeak;
+        const double reference = (1.0 - dryAmount) * wetReference + dryAmount * dryPeak;
+        const double actual = (1.0 - dryAmount) * peak * gain + dryAmount * dryPeak;
         if (clock >= firstHistoryClock && actual < intervalGain * reference) intervalGain = actual / reference;
         if (frameRead != frameWrite && pending[frameRead].due == clock)
         {

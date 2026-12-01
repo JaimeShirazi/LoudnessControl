@@ -53,7 +53,7 @@ LoudnessControlAudioProcessorEditor::LoudnessControlAudioProcessorEditor (Loudne
     addAndMakeVisible(view);
     setResizable(true, true);
     setResizeLimits(320, 260, 4096, 4096);
-    setSize(1120, 780);
+    setSize(1120, 980);
 }
 
 void LoudnessControlAudioProcessorEditor::resized()

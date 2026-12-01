@@ -42,21 +42,27 @@ public:
           speed(fonts, "Speed", dialStyle(DialId::speed, ValueDial::Shape::radial, colours::neutral)),
           downward(fonts, "Downward", dialStyle(DialId::downward, ValueDial::Shape::radial, colours::downward)),
           upward(fonts, "Upward", dialStyle(DialId::upward, ValueDial::Shape::radial, colours::upward)),
-          silence(fonts, "Silence", dialStyle(DialId::silence, ValueDial::Shape::vertical, colours::silence)),
+          silence(fonts, "Threshold", dialStyle(DialId::silence, ValueDial::Shape::vertical, colours::silence)),
           pregain(fonts, "Pregain", dialStyle(DialId::pregain, ValueDial::Shape::vertical, colours::pregain)),
           limiterTarget(fonts, "Peak", dialStyle(DialId::limiterTarget, ValueDial::Shape::vertical, colours::limiter)),
           limiterSpeed(fonts, "Speed", dialStyle(DialId::limiterSpeed, ValueDial::Shape::vertical, colours::limiter)),
+          silenceCompress(fonts, "Compress", dialStyle(DialId::silenceCompress, ValueDial::Shape::vertical, colours::silence)),
+          stereoIndependence(fonts, "Stereo", dialStyle(DialId::stereoIndependence, ValueDial::Shape::vertical, colours::neutral)),
+          spectralIndependence(fonts, "Spectral", dialStyle(DialId::spectralIndependence, ValueDial::Shape::vertical, colours::neutral)),
+          dryMix(fonts, "Dry Mix", dialStyle(DialId::dryMix, ValueDial::Shape::vertical, colours::neutral)),
           titleBar(fonts, "LOUDNESS Control", std::move(version), titleStyle(), loudness::ui::Fonts::Style::headerBold, loudness::ui::Fonts::Style::headerVersion),
           algorithm(fonts, "Algorithm", verticalStyle()),
           compress(fonts, "Compress", verticalStyle()),
-          utilities(fonts, {}, utilityStyle()),
+          independence(fonts, "Independence", horizontalStyle()),
+          utilities(fonts, "I/O", horizontalStyle()),
+          silenceGroup(fonts, "Silence", silenceStyle()),
           limit(fonts, "Limit", limiterStyle()),
           history(fonts, state, historyQueue), settings(fonts)
     {
         setOpaque(true);
         addAndMakeVisible(root);
-        for (auto* component : std::array<juce::Component*, 6> {
-                 &titleBar, &algorithm, &compress, &utilities, &limit, &history })
+        for (auto* component : std::array<juce::Component*, 8> {
+                 &titleBar, &algorithm, &compress, &independence, &utilities, &silenceGroup, &limit, &history })
             root.addAndMakeVisible(*component);
         addChildComponent(settings); // Above the root, initially hidden.
 
@@ -64,8 +70,12 @@ public:
         algorithm.addControl(speed, layout.largeDialHeight);
         compress.addControl(downward, layout.largeDialHeight);
         compress.addControl(upward, layout.largeDialHeight);
-        utilities.addControl(silence, layout.smallDialHeight);
+        independence.addControl(stereoIndependence, layout.smallDialHeight);
+        independence.addControl(spectralIndependence, layout.smallDialHeight);
         utilities.addControl(pregain, layout.smallDialHeight);
+        utilities.addControl(dryMix, layout.smallDialHeight);
+        silenceGroup.addControl(silence, layout.smallDialHeight);
+        silenceGroup.addControl(silenceCompress, layout.smallDialHeight);
         limit.addControl(limiterTarget, layout.smallDialHeight);
         limit.addControl(limiterSpeed, layout.smallDialHeight);
 
@@ -79,6 +89,7 @@ public:
                 state, spec.id, dial.getSlider());
         }
         attachToggle(state, parameters::ToggleId::silenceEnabled, getSilenceButton());
+        attachToggle(state, parameters::ToggleId::silenceCompressLinked, getSilenceLinkButton());
         attachToggle(state, parameters::ToggleId::limiterEnabled, getLimiterButton());
         attachToggle(state, parameters::ToggleId::limiterSpeedLinked, getLimiterLinkButton());
 
@@ -89,9 +100,11 @@ public:
         // Native attachments notify listeners for host playback and state restore too.
         target.onValueChange = [this] { silence.setUserMaximum(target.getValue()); };
         speed.onValueChange = [this] { refreshLinkedSpeedDisplay(); };
+        upward.onValueChange = [this] { refreshLinkedSilenceDisplay(); };
 
         getSettingsButton().onClick = [this] { showSettings(true); };
         getSilenceButton().onClick = [this] { refreshDependentControls(); };
+        getSilenceLinkButton().onClick = [this] { refreshDependentControls(); };
         getLimiterButton().onClick = [this] { refreshDependentControls(); };
         getLimiterLinkButton().onClick = [this] { refreshDependentControls(); };
        #if LOUDNESS_PROFILE
@@ -132,12 +145,17 @@ public:
             case DialId::pregain:       return pregain;
             case DialId::limiterTarget: return limiterTarget;
             case DialId::limiterSpeed:  return limiterSpeed;
+            case DialId::silenceCompress: return silenceCompress;
+            case DialId::stereoIndependence: return stereoIndependence;
+            case DialId::spectralIndependence: return spectralIndependence;
+            case DialId::dryMix: return dryMix;
         }
         jassertfalse;
         return target;
     }
 
-    juce::Button& getSilenceButton()    { return *utilities.getLeftButton(); }
+    juce::Button& getSilenceButton()    { return *silenceGroup.getLeftButton(); }
+    juce::Button& getSilenceLinkButton(){ return *silenceGroup.getRightButton(); }
     juce::Button& getLimiterButton()    { return *limit.getLeftButton(); }
     juce::Button& getLimiterLinkButton(){ return *limit.getRightButton(); }
     juce::Button& getSettingsButton()   { return *titleBar.getRightButton(settingsButtonIndex); }
@@ -145,6 +163,7 @@ public:
     void refreshDependentControls()
     {
         const bool silenceOn = getSilenceButton().getToggleState();
+        const bool silenceCompressEditable = silenceOn && !getSilenceLinkButton().getToggleState();
         const bool limiterOn = getLimiterButton().getToggleState();
         const bool linked = getLimiterLinkButton().getToggleState();
         const bool speedEditable = limiterOn && !linked;
@@ -154,6 +173,9 @@ public:
         refreshLinkedSpeedDisplay();
         silence.setEnabled(silenceOn);
         silence.setAlpha(silenceOn ? 1.0f : 0.45f);
+        refreshLinkedSilenceDisplay();
+        silenceCompress.setEnabled(silenceCompressEditable);
+        silenceCompress.setAlpha(silenceCompressEditable ? 1.0f : 0.45f);
         limiterTarget.setEnabled(limiterOn);
         limiterTarget.setAlpha(limiterOn ? 1.0f : 0.45f);
         limiterSpeed.setEnabled(speedEditable);
@@ -172,8 +194,10 @@ public:
 
     juce::Point<int> getMinimumLogicalSize() const
     {
-        const int leftHeight = algorithm.getPreferredHeight() + layout.gap + utilities.getPreferredHeight();
-        const int rightHeight = compress.getPreferredHeight() + layout.gap + limit.getPreferredHeight();
+        const int leftHeight = algorithm.getPreferredHeight() + independence.getPreferredHeight()
+                             + utilities.getPreferredHeight() + 2 * layout.gap;
+        const int rightHeight = compress.getPreferredHeight() + silenceGroup.getPreferredHeight()
+                              + limit.getPreferredHeight() + 2 * layout.gap;
         return { 2 * layout.padding + 2 * layout.sideWidth + 2 * layout.gap + layout.centreMinWidth,
                  2 * layout.padding + titleBar.getPreferredHeight() + layout.gap
                                   + juce::jmax(leftHeight, rightHeight) };
@@ -202,8 +226,12 @@ public:
         // Both columns stay top-anchored. Only the history gets excess height.
         algorithm.setBounds(left.removeFromTop(algorithm.getPreferredHeight()));
         left.removeFromTop(layout.gap);
+        independence.setBounds(left.removeFromTop(independence.getPreferredHeight()));
+        left.removeFromTop(layout.gap);
         utilities.setBounds(left.removeFromTop(utilities.getPreferredHeight()));
         compress.setBounds(right.removeFromTop(compress.getPreferredHeight()));
+        right.removeFromTop(layout.gap);
+        silenceGroup.setBounds(right.removeFromTop(silenceGroup.getPreferredHeight()));
         right.removeFromTop(layout.gap);
         limit.setBounds(right.removeFromTop(limit.getPreferredHeight()));
         settings.setBounds(getLocalBounds());
@@ -236,6 +264,12 @@ private:
     {
         limiterSpeed.setDisplayOverride(getLimiterLinkButton().getToggleState()
             ? std::optional<double>{ speed.getValue() } : std::nullopt);
+    }
+
+    void refreshLinkedSilenceDisplay()
+    {
+        silenceCompress.setDisplayOverride(getSilenceLinkButton().getToggleState()
+            ? std::optional<double>{ upward.getValue() } : std::nullopt);
     }
 
     void showSettings(bool visible)
@@ -276,12 +310,19 @@ private:
         };
         return s;
     }
-    static ControlGroup::Style utilityStyle()
+    static ControlGroup::Style horizontalStyle()
     {
         ControlGroup::Style s;
         s.layout = ControlGroup::Layout::horizontal;
+        return s;
+    }
+    static ControlGroup::Style silenceStyle()
+    {
+        auto s = horizontalStyle();
         s.leftButton = ControlGroup::ButtonStyle { "Enable silence threshold", icons::power(),
             ControlGroup::ButtonMode::latching, true, colours::silence };
+        s.rightButton = ControlGroup::ButtonStyle { "Link silence compression to upward compression", icons::link(),
+            ControlGroup::ButtonMode::latching, true, colours::upward };
         return s;
     }
     static ControlGroup::Style limiterStyle()
@@ -301,8 +342,9 @@ private:
     juce::Component root;
     // Groups are declared after their non-owning children, so groups die first.
     ValueDial target, speed, downward, upward, silence, pregain, limiterTarget, limiterSpeed;
+    ValueDial silenceCompress, stereoIndependence, spectralIndependence, dryMix;
     TitleGroup titleBar;
-    ControlGroup algorithm, compress, utilities, limit;
+    ControlGroup algorithm, compress, independence, utilities, silenceGroup, limit;
     HistoryView history;
     SettingsOverlay settings;
     // Destroy attachments before the controls they reference.

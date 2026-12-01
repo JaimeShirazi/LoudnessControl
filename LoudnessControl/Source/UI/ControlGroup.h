@@ -219,8 +219,9 @@ private:
 
     int getTopPadding() const
     {
-        // Match the top and side clearances of the header buttons.
-        return style.leftButton || style.rightButton ? headerHorizontalPadding : topPadding;
+        // Keep the compact horizontal panels aligned even without header buttons.
+        return style.layout == Layout::horizontal || style.leftButton || style.rightButton
+            ? headerHorizontalPadding : topPadding;
     }
 
     int getBottomPadding() const { return bottomPadding; }

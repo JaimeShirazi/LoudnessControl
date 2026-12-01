@@ -58,20 +58,27 @@ LoudnessControlAudioProcessor::~LoudnessControlAudioProcessor()
 juce::AudioProcessorValueTreeState::ParameterLayout LoudnessControlAudioProcessor::createParameterLayout(bool publishSidechain)
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
-    for (const auto& spec : loudness::parameters::dials)
+    // Append the new generation after ALL existing lanes, including toggles.
+    // Keep the original order and version hints for both wrapper layouts.
+    for (const bool newGeneration : { false, true })
     {
-        layout.add(std::make_unique<juce::AudioParameterFloat>(
-            juce::ParameterID { spec.id, 1 }, spec.name,
-            juce::NormalisableRange<float> { spec.minimum, spec.maximum, 0.0f },
-            spec.defaultValue,
-            juce::AudioParameterFloatAttributes().withLabel(spec.units)));
-    }
-    for (const auto& spec : loudness::parameters::toggles)
-    {
-        if (!publishSidechain && &spec == &sidechainSpec) continue;
-        layout.add(std::make_unique<juce::AudioParameterBool>(
-            juce::ParameterID { spec.id, spec.versionHint },
-            spec.name, spec.defaultValue));
+        for (const auto& spec : loudness::parameters::dials)
+        {
+            if ((spec.versionHint >= 3) != newGeneration) continue;
+            layout.add(std::make_unique<juce::AudioParameterFloat>(
+                juce::ParameterID { spec.id, spec.versionHint }, spec.name,
+                juce::NormalisableRange<float> { spec.minimum, spec.maximum, 0.0f },
+                spec.defaultValue,
+                juce::AudioParameterFloatAttributes().withLabel(spec.units)));
+        }
+        for (const auto& spec : loudness::parameters::toggles)
+        {
+            if ((spec.versionHint >= 3) != newGeneration) continue;
+            if (!publishSidechain && &spec == &sidechainSpec) continue;
+            layout.add(std::make_unique<juce::AudioParameterBool>(
+                juce::ParameterID { spec.id, spec.versionHint },
+                spec.name, spec.defaultValue));
+        }
     }
     return layout;
 }
@@ -90,11 +97,16 @@ loudness::parameters::Values LoudnessControlAudioProcessor::getParameterValues()
     const auto target = dial(DialId::target);
     const auto speed = dial(DialId::speed);
     const auto linked = toggle(ToggleId::limiterSpeedLinked);
-    return { target, speed, dial(DialId::downward), dial(DialId::upward),
+    const auto upward = dial(DialId::upward);
+    const auto silenceLinked = toggle(ToggleId::silenceCompressLinked);
+    return { target, speed, dial(DialId::downward), upward,
              effectiveSilence(dial(DialId::silence), target), dial(DialId::pregain),
              dial(DialId::limiterTarget), effectiveLimiterSpeed(dial(DialId::limiterSpeed), speed, linked),
              toggle(ToggleId::silenceEnabled), toggle(ToggleId::limiterEnabled), linked,
-             editorOnlySidechain ? editorOnlySidechain->get() : toggle(ToggleId::sidechain) };
+             editorOnlySidechain ? editorOnlySidechain->get() : toggle(ToggleId::sidechain),
+             effectiveSilenceCompress(dial(DialId::silenceCompress), upward, silenceLinked),
+             dial(DialId::stereoIndependence), dial(DialId::spectralIndependence),
+             dial(DialId::dryMix), silenceLinked };
 }
 
 const juce::String LoudnessControlAudioProcessor::getName() const
@@ -308,6 +320,18 @@ void LoudnessControlAudioProcessor::setStateInformation (const void* data, int s
             }
             else if (!route.isValid())
                 saved.appendChild(sidechainState(false), nullptr);
+            // Older sessions have no nodes for the new lanes. Restore their
+            // declared defaults rather than retaining values from another preset.
+            const auto ensureDefault = [&saved](const auto& spec)
+            {
+                if (spec.versionHint < 3 || saved.getChildWithProperty("id", spec.id).isValid()) return;
+                juce::ValueTree node("PARAM");
+                node.setProperty("id", spec.id, nullptr);
+                node.setProperty("value", static_cast<float>(spec.defaultValue), nullptr);
+                saved.appendChild(node, nullptr);
+            };
+            for (const auto& spec : loudness::parameters::dials) ensureDefault(spec);
+            for (const auto& spec : loudness::parameters::toggles) ensureDefault(spec);
             parameters.replaceState(saved);
         }
 }

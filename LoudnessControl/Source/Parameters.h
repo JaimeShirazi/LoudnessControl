@@ -8,8 +8,9 @@ namespace loudness::parameters
 {
 // Keep IDs, order, version hints and ranges stable once a plugin is released.
 // These are actual parameter units, not normalised host values.
-enum class DialId { target, speed, downward, upward, silence, pregain, limiterTarget, limiterSpeed };
-enum class ToggleId { silenceEnabled, limiterEnabled, limiterSpeedLinked, sidechain };
+enum class DialId { target, speed, downward, upward, silence, pregain, limiterTarget, limiterSpeed,
+                    silenceCompress, stereoIndependence, spectralIndependence, dryMix };
+enum class ToggleId { silenceEnabled, limiterEnabled, limiterSpeedLinked, sidechain, silenceCompressLinked };
 
 struct DialSpec
 {
@@ -17,9 +18,10 @@ struct DialSpec
     const char* name;
     const char* units;
     float minimum, maximum, defaultValue;
+    int versionHint = 1;
 };
 
-inline constexpr std::array<DialSpec, 8> dials {{
+inline constexpr std::array<DialSpec, 12> dials {{
     { "target",        "Target Loudness",  "LUFS", -70.0f,   0.0f, -14.0f },
     { "speed",         "Algorithm Speed",  "%",      0.0f, 100.0f,  50.0f },
     { "downward",      "Downward Compression", "%",  0.0f, 100.0f,  50.0f },
@@ -27,7 +29,11 @@ inline constexpr std::array<DialSpec, 8> dials {{
     { "silence",       "Silence Threshold", "LUFS", -100.0f,  0.0f, -40.0f },
     { "pregain",       "Pregain",          "dB",    -12.0f,  12.0f,   0.0f },
     { "limiterTarget", "Limiter Target",   "dB",    -12.0f,   0.0f,  -1.0f },
-    { "limiterSpeed",  "Limiter Speed",    "%",      0.0f, 100.0f,  50.0f }
+    { "limiterSpeed",  "Limiter Speed",    "%",      0.0f, 100.0f,  50.0f },
+    { "silenceCompress", "Silence Compression", "%", -100.0f, 100.0f, 50.0f, 3 },
+    { "stereoIndependence", "Stereo Independence", "%", 0.0f, 100.0f, 0.0f, 3 },
+    { "spectralIndependence", "Spectral Independence", "%", 0.0f, 100.0f, 0.0f, 3 },
+    { "dryMix", "Dry Mix", "%", 0.0f, 100.0f, 0.0f, 3 }
 }};
 
 struct ToggleSpec
@@ -38,11 +44,12 @@ struct ToggleSpec
     int versionHint = 1;
 };
 
-inline constexpr std::array<ToggleSpec, 4> toggles {{
+inline constexpr std::array<ToggleSpec, 5> toggles {{
     { "silenceEnabled",    "Silence Threshold Enabled", true },
     { "limiterEnabled",    "Limiter Enabled",           true },
     { "limiterSpeedLinked", "Limiter Speed Linked",     true },
-    { "sidechain",         "Sidechain",                 false, 2 }
+    { "sidechain",         "Sidechain",                 false, 2 },
+    { "silenceCompressLinked", "Silence Compression Linked", true, 3 }
 }};
 
 constexpr const DialSpec& spec(DialId id) noexcept { return dials[static_cast<std::size_t>(id)]; }
@@ -58,11 +65,21 @@ constexpr T effectiveLimiterSpeed(T independent, T algorithm, bool linked) noexc
     return linked ? algorithm : independent;
 }
 
+template <typename T>
+constexpr T effectiveSilenceCompress(T independent, T upward, bool linked) noexcept
+{
+    return linked ? upward : independent;
+}
+
 // DSP-facing values in physical units. Dependent values are already resolved.
 struct Values
 {
     float target, speed, downward, upward, silence, pregain, limiterTarget, limiterSpeed;
     bool silenceEnabled, limiterEnabled, limiterSpeedLinked;
     bool sidechain = false;
+    // Percentages, not normalised fractions. Silence compression is signed.
+    float silenceCompress = 50.0f;
+    float stereoIndependence = 0.0f, spectralIndependence = 0.0f, dryMix = 0.0f;
+    bool silenceCompressLinked = true;
 };
 }
