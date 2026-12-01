@@ -111,7 +111,7 @@ public:
             {
                 // Bare negative numbers are percentages; bare nonnegative
                 // numbers are LU. An explicit % always selects raw percentage.
-                if (unit == "%" || (unit.isEmpty() && value < 0.0))
+                if (unit == "%" || unit.isEmpty())
                     return juce::jlimit(-100.0, 100.0, value);
                 if ((!unit.isEmpty() && !unit.equalsIgnoreCase("LU")) || value < 0.0)
                     return std::nullopt;

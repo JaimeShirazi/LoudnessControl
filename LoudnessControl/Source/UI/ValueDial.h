@@ -1011,7 +1011,15 @@ private:
 
     juce::String getDisplayText(bool held = false) const
     {
-        const auto readout = getReadout();
+        auto readout = getReadout();
+
+        if (held)
+        {
+            readout.value = getDisplayedValue();
+            readout.units = style.units;
+            readout.showPositiveSign = false;
+        }
+
         const auto text = formatReadout(readout, held ? 2 : 1, !held);
         return held ? text : text + readout.units;
     }
@@ -1041,7 +1049,7 @@ private:
         {
             const auto readout = getReadout();
             // Include the active unit so the user can edit either domain explicitly.
-            initialEditText = formatReadout(readout, 3, false) + readout.units;
+            initialEditText = juce::String(getDisplayedValue(), 3) + style.units;
             editor.setColour(juce::TextEditor::textColourId, readout.colour);
             editor.setColour(juce::TextEditor::focusedOutlineColourId, readout.colour);
         }
