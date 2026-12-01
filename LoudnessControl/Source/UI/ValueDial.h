@@ -131,7 +131,7 @@ public:
 
     void endInteraction() { cancelInteraction(); }
 
-    bool hasShadow() const { return style.shape == Shape::radial && isVisible(); }
+    bool hasShadow() const { return isVisible(); }
 
     // Called in dial-local coordinates. The group renders each part separately
     // so their alpha masks can be combined without accumulating darkness.
@@ -142,9 +142,14 @@ public:
         {
             const auto geometry = getGeometry();
             if (!geometry.bounds.isEmpty())
-                drawRadialShadow(g, geometry.bounds, geometry.thickness);
+            {
+                if (style.shape == Shape::radial)
+                    drawRadialShadow(g, geometry.bounds, geometry.thickness);
+                else
+                    drawStadiumShadow(g, geometry.bounds, geometry.thickness);
+            }
         }
-        if (part != ShadowPart::dial)
+        if (part != ShadowPart::dial && style.shape == Shape::radial)
             drawTitleShadow(g);
     }
 
@@ -196,6 +201,11 @@ public:
     void resized() override
     {
         juce::Slider::resized();
+        if (style.shape == Shape::vertical)
+        {
+            stadiumMaterial = juce::Image();
+            stadiumActiveStrip = juce::Image();
+        }
         const auto geometry = getGeometry();
         editor.setBounds(geometry.valueBounds.toNearestInt());
         if (geometry.fontHeight > 0.0f)
@@ -350,15 +360,19 @@ private:
         constexpr float radialSideInset = 4.0f;
         constexpr float radialTopInset = 2.0f;
         constexpr float radialBottomInset = 12.0f;
-        constexpr float verticalInset = 6.0f;
+        constexpr float stadiumSideInset = 6.0f;
+        constexpr float stadiumTopInset = 2.0f;
+        constexpr float stadiumBottomInset = 6.0f;
         auto bounds = style.shape == Shape::radial
             ? available.withTrimmedTop(radialTopInset)
                        .withTrimmedBottom(radialBottomInset)
                        .reduced(radialSideInset, 0.0f)
-            : available.reduced(verticalInset);
+            : available.withTrimmedTop(stadiumTopInset)
+                       .withTrimmedBottom(stadiumBottomInset)
+                       .reduced(stadiumSideInset, 0.0f);
         if (bounds.isEmpty()) return {};
         const bool radial = style.shape == Shape::radial;
-        const auto aspect = radial ? 1.0f : 1.2f;
+        const auto aspect = radial ? 1.0f : 1.35f;
         auto height = juce::jmin(bounds.getHeight(), bounds.getWidth() / aspect);
         auto centre = bounds.getCentre();
         if (radial)
@@ -962,37 +976,353 @@ private:
         g.fillPath(endCap);
     }
 
+    // Stadium material dimensions are relative to the existing stroke width.
+    // The old outer silhouette, layout and readout geometry stay unchanged.
+    static constexpr float stadiumLedgeRatio = 1.75f;
+    static constexpr float stadiumTrackPosition = 0.48f; // Across the ledge, from the outside.
+    static constexpr float stadiumChannelRatio = 0.48f;
+    static constexpr float stadiumStripRatio = 0.32f;
+    static constexpr float stadiumEnvironmentScale = 0.50f;
+    static constexpr float stadiumTopLight = 0.60f * stadiumEnvironmentScale;
+    static constexpr float stadiumBottomLight = 0.35f * stadiumEnvironmentScale;
+    static constexpr float stadiumSideLight = 0.07f * stadiumEnvironmentScale;
+    static constexpr float stadiumHorizontalFalloff = 0.35f;
+    static constexpr float stadiumCornerLightPower = 1.2f;
+    static constexpr float stadiumBevelRatio = 0.20f;
+    static constexpr float stadiumGlassShoulderRatio = 0.60f; // Fraction of glass radius.
+    static constexpr float stadiumShadowWidth = radialShadowWidth; // Beyond the face, in stroke widths.
+    static constexpr int maxStadiumMaterialDimension = 512;
+    static constexpr float stadiumMaterialSupersampling = 2.0f;
+
+    struct StadiumMaterialGeometry
+    {
+        juce::Rectangle<float> outer, glass, track;
+        float ledge, channel, strip;
+    };
+
+    static StadiumMaterialGeometry getStadiumMaterialGeometry(const Geometry& geometry)
+    {
+        const auto outer = geometry.bounds.expanded(geometry.thickness * 0.5f);
+        const auto ledge = geometry.thickness * stadiumLedgeRatio;
+        // A constant-distance inset reduces both dimensions by twice the
+        // inset. The straight length (width - height) must stay unchanged:
+        // all nested stadiums share the same two semicircle centres.
+        return { outer, outer.reduced(ledge), outer.reduced(ledge * stadiumTrackPosition),
+                 ledge, ledge * stadiumChannelRatio, ledge * stadiumStripRatio };
+    }
+
+    static float getStadiumHalfStraight(juce::Rectangle<float> bounds)
+    {
+        return juce::jmax(0.0f, (bounds.getWidth() - bounds.getHeight()) * 0.5f);
+    }
+
+    static juce::Path makeStadiumPath(juce::Rectangle<float> bounds)
+    {
+        juce::Path path;
+        if (bounds.isEmpty()) return path;
+        const auto radius = bounds.getHeight() * 0.5f;
+        const auto halfStraight = getStadiumHalfStraight(bounds);
+        const auto left = bounds.getCentreX() - halfStraight;
+        const auto right = bounds.getCentreX() + halfStraight;
+        const auto y = bounds.getCentreY();
+        // Circular quarter-arc Beziers, rather than JUCE's generic rounded
+        // rectangle corners. The maximum radial error is about 0.0273% of r.
+        constexpr float kappa = 0.5522847498307936f;
+        const auto k = radius * kappa;
+        path.startNewSubPath(left, y - radius);
+        path.lineTo(right, y - radius);
+        path.cubicTo(right + k, y - radius, right + radius, y - k, right + radius, y);
+        path.cubicTo(right + radius, y + k, right + k, y + radius, right, y + radius);
+        path.lineTo(left, y + radius);
+        path.cubicTo(left - k, y + radius, left - radius, y + k, left - radius, y);
+        path.cubicTo(left - radius, y - k, left - k, y - radius, left, y - radius);
+        path.closeSubPath();
+        return path;
+    }
+
+    static juce::Path makeStadiumRing(juce::Rectangle<float> centreline, float width)
+    {
+        // Fill the exact two offset contours instead of stroking a flattened
+        // path, which can introduce uneven thickness and joins at the caps.
+        if (centreline.isEmpty() || width <= 0.0f) return {};
+        auto ring = makeStadiumPath(centreline.expanded(width * 0.5f));
+        ring.addPath(makeStadiumPath(centreline.reduced(width * 0.5f)));
+        ring.setUsingNonZeroWinding(false);
+        return ring;
+    }
+
+    static float stadiumSmoothstep(float t)
+    {
+        t = juce::jlimit(0.0f, 1.0f, t);
+        return t * t * (3.0f - 2.0f * t);
+    }
+
+    static void drawStadiumShadow(juce::Graphics& g, juce::Rectangle<float> shapeBounds,
+                                  float thickness)
+    {
+        const auto face = shapeBounds.expanded(thickness * 0.5f);
+        const auto shadowWidth = thickness * stadiumShadowWidth;
+        if (face.isEmpty() || shadowWidth <= 0.0f) return;
+
+        // Render the entire soft shadow, including the area outside this
+        // component. ControlGroup supplies the offset, max blend and opacity.
+        const auto bounds = face.expanded(shadowWidth);
+        const auto scale = juce::jmin(
+            juce::jmax(0.5f, g.getInternalContext().getPhysicalPixelScaleFactor()),
+            static_cast<float>(maxStadiumMaterialDimension) / juce::jmax(bounds.getWidth(), bounds.getHeight()));
+        const auto width = juce::jmax(1, static_cast<int>(std::ceil(bounds.getWidth() * scale)));
+        const auto height = juce::jmax(1, static_cast<int>(std::ceil(bounds.getHeight() * scale)));
+        juce::Image mask(juce::Image::SingleChannel, width, height, true, juce::SoftwareImageType());
+        const auto radius = face.getHeight() * 0.5f;
+        const auto halfStraight = getStadiumHalfStraight(face);
+        const auto pixelWidth = bounds.getWidth() / width;
+        const auto pixelHeight = bounds.getHeight() / height;
+        {
+            juce::Image::BitmapData bitmap(mask, juce::Image::BitmapData::writeOnly);
+            for (int row = 0; row < height; ++row)
+            {
+                const auto y = (static_cast<float>(row) + 0.5f) * pixelHeight;
+                const auto dy = bounds.getY() + y - face.getCentreY();
+                // Match the radial shadow's vertical bias and smoothstep falloff.
+                const auto strength = juce::jmap(y / bounds.getHeight(), 0.4f, 1.0f);
+                auto* dst = bitmap.getLinePointer(row);
+                for (int column = 0; column < width; ++column)
+                {
+                    const auto x = bounds.getX() + (static_cast<float>(column) + 0.5f) * pixelWidth;
+                    const auto dx = juce::jmax(0.0f, std::abs(x - face.getCentreX()) - halfStraight);
+                    const auto distance = std::sqrt(dx * dx + dy * dy) - radius;
+                    const auto falloff = 1.0f - stadiumSmoothstep(distance / shadowWidth);
+                    dst[column] = static_cast<juce::uint8>(juce::jlimit(0, 255,
+                        juce::roundToInt(255.0f * strength * falloff)));
+                }
+            }
+        }
+        g.setColour(juce::Colours::black);
+        g.drawImage(mask, bounds, juce::RectanglePlacement::stretchToFit, true);
+    }
+
+    static juce::Colour getRadialFaceDarkColour()
+    {
+        return colours::plot.interpolatedWith(juce::Colours::black, 0.08f);
+    }
+
+    // Same signed-distance / normal model as HistoryView's rounded frame,
+    // specialised to a stadium (the straight part has no vertical sides).
+    struct StadiumSurfaceSample
+    {
+        float depth, direction;
+        bool upper;
+    };
+
+    static StadiumSurfaceSample sampleStadium(juce::Rectangle<float> bounds, float x, float y)
+    {
+        const auto radius = bounds.getHeight() * 0.5f;
+        const auto localX = x - bounds.getCentreX();
+        const auto localY = y - bounds.getCentreY();
+        const auto dx = juce::jmax(0.0f, std::abs(localX) - getStadiumHalfStraight(bounds));
+        const auto distance = std::sqrt(dx * dx + localY * localY);
+        const auto normalY = distance > 0.0f ? std::abs(localY) / distance : 0.0f;
+        const auto horizontal = juce::jlimit(0.0f, 1.0f, std::abs(localX) / (bounds.getWidth() * 0.5f));
+        return { radius - distance, std::pow(normalY, stadiumCornerLightPower)
+                    * (1.0f - stadiumHorizontalFalloff * horizontal * horizontal), localY < 0.0f };
+    }
+
+    static void drawStadiumGlass(juce::Graphics& g, juce::Rectangle<float> glass)
+    {
+        const auto radius = glass.getHeight() * 0.5f;
+        const auto base = colours::plot;
+        const auto lighting = stadiumEnvironmentScale;
+        // A dark, gently convex body. Keep the centre quiet for the readout.
+        juce::ColourGradient body(base.interpolatedWith(juce::Colours::white, 0.09f * lighting), glass.getTopLeft(),
+            base.interpolatedWith(juce::Colours::white, 0.045f * lighting), glass.getBottomLeft(), false);
+        body.addColour(0.24, base.interpolatedWith(juce::Colours::white, 0.025f * lighting));
+        body.addColour(0.55, base.darker(0.08f));
+        body.addColour(0.80, base.darker(0.025f));
+        const auto silhouette = makeStadiumPath(glass);
+        g.setGradientFill(body);
+        g.fillPath(silhouette);
+
+        juce::Graphics::ScopedSaveState clipState(g);
+        if (!g.reduceClipRegion(silhouette)) return;
+
+        // Broad elliptical radial reflections imitate a curved glass surface,
+        // not a narrow bevel. Stretch the gradient, not the capsule geometry.
+        const auto reflection = [&](float y, float width, float height, float strength)
+        {
+            juce::Graphics::ScopedSaveState state(g);
+            g.addTransform(juce::AffineTransform::scale(width, height)
+                .translated(glass.getCentreX(), y));
+            const auto white = juce::Colours::white;
+            juce::ColourGradient gradient(white.withAlpha(strength), { 0.0f, 0.0f },
+                white.withAlpha(0.0f), { 1.0f, 0.0f }, true);
+            gradient.addColour(0.35, white.withAlpha(strength * 0.78f));
+            gradient.addColour(0.70, white.withAlpha(strength * 0.24f));
+            g.setGradientFill(gradient);
+            g.fillEllipse(-1.0f, -1.0f, 2.0f, 2.0f);
+        };
+        reflection(glass.getY() + radius * 0.12f, glass.getWidth() * 0.56f, radius * 0.75f, 0.20f * lighting);
+        reflection(glass.getBottom() - radius * 0.08f, glass.getWidth() * 0.52f, radius * 0.52f, 0.09f * lighting);
+    }
+
+    void rebuildStadiumMaterial(int width, int height, const StadiumMaterialGeometry& material)
+    {
+        stadiumMaterial = juce::Image(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
+        juce::Image lighting(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
+        const auto pixelWidth = static_cast<float>(getWidth()) / width;
+        const auto pixelHeight = static_cast<float>(getHeight()) / height;
+        const auto bevelWidth = material.ledge * stadiumBevelRatio;
+        const auto shoulderWidth = material.glass.getHeight() * 0.5f * stadiumGlassShoulderRatio;
+
+        const auto sampleLight = [&](float x, float y) -> juce::Point<float>
+        {
+            const auto surface = sampleStadium(material.outer, x, y);
+            if (surface.depth < 0.0f) return {};
+            const auto light = juce::jmap(surface.direction, stadiumSideLight,
+                                         surface.upper ? stadiumTopLight : stadiumBottomLight);
+            float reflected = 0.0f, shaded = 0.0f;
+            if (surface.depth < material.ledge)
+            {
+                // Flat ledge: confine reflections to the narrow outside bevel
+                // and the inside lip, rather than curving the whole annulus.
+                const auto outerBevel = 1.0f - stadiumSmoothstep(surface.depth / bevelWidth);
+                const auto innerDistance = material.ledge - surface.depth;
+                const auto innerBevel = 1.0f - stadiumSmoothstep(innerDistance / bevelWidth);
+                const auto innerLight = juce::jmap(surface.direction, stadiumSideLight,
+                    surface.upper ? stadiumBottomLight : stadiumTopLight);
+                reflected = light * outerBevel + 0.26f * innerLight * innerBevel;
+                // The raised glass casts a short contact shadow onto the ledge.
+                const auto contact = 1.0f - stadiumSmoothstep(innerDistance / (material.ledge * 0.42f));
+                shaded = contact * juce::jmap(surface.direction, 0.19f, surface.upper ? 0.13f : 0.40f);
+            }
+            else
+            {
+                // Glass: a broad curved shoulder with a Fresnel-like edge.
+                // Unlike the flat ledge, its reflection falls off over a radius.
+                const auto depth = surface.depth - material.ledge;
+                if (depth >= shoulderWidth) return {};
+                const auto u = 1.0f - juce::jlimit(0.0f, 1.0f, depth / shoulderWidth);
+                const auto fresnel = std::pow(1.0f - std::sqrt(juce::jmax(0.0f, 1.0f - u * u)), 0.80f);
+                reflected = light * (0.82f * fresnel + 0.18f * stadiumSmoothstep(u));
+                shaded = 0.16f * (1.0f - surface.direction) * stadiumSmoothstep(u);
+            }
+            reflected = juce::jlimit(0.0f, 1.0f, reflected);
+            // Premultiplied white plus black, as in HistoryView's frame mask.
+            return { reflected, reflected + shaded * (1.0f - reflected) };
+        };
+
+        {
+            juce::Image::BitmapData bevel(lighting, juce::Image::BitmapData::writeOnly);
+            for (int row = 0; row < height; ++row)
+            {
+                const auto y = (static_cast<float>(row) + 0.5f) * pixelHeight;
+                auto* bevelRow = bevel.getLinePointer(row);
+                for (int column = 0; column < width; ++column)
+                {
+                    const auto x = (static_cast<float>(column) + 0.5f) * pixelWidth;
+                    // Supersample the narrow bevels and glass boundary. Dither
+                    // once, after averaging, to keep the cached gradients stable.
+                    const auto sx = pixelWidth * 0.25f;
+                    const auto sy = pixelHeight * 0.25f;
+                    const auto a = sampleLight(x - sx, y - sy);
+                    const auto b = sampleLight(x + sx, y - sy);
+                    const auto c = sampleLight(x - sx, y + sy);
+                    const auto d = sampleLight(x + sx, y + sy);
+                    const auto light = (a + b + c + d) * 0.25f;
+                    auto hash = static_cast<std::uint32_t>(column) * 0x8da6b343u
+                              ^ static_cast<std::uint32_t>(row) * 0xd8163841u;
+                    hash ^= hash >> 16;
+                    hash *= 0x7feb352du;
+                    hash ^= hash >> 15;
+                    const auto rounding = static_cast<float>(hash & 0xffffu) / 65536.0f;
+                    const auto quantise = [rounding](float v)
+                    {
+                        return static_cast<juce::uint8>(juce::jlimit(0, 255,
+                            static_cast<int>(v * 255.0f + rounding)));
+                    };
+                    juce::PixelARGB bevelPixel;
+                    const auto white = quantise(light.x);
+                    bevelPixel.setARGB(quantise(light.y), white, white, white);
+                    std::memcpy(bevelRow + column * bevel.pixelStride, &bevelPixel, sizeof(bevelPixel));
+                }
+            }
+        }
+
+        juce::Graphics g(stadiumMaterial);
+        g.addTransform(juce::AffineTransform::scale(1.0f / pixelWidth, 1.0f / pixelHeight));
+        const auto ledgeBase = colours::track.interpolatedWith(colours::panel, 0.42f);
+        const juce::ColourGradient ledge(ledgeBase.interpolatedWith(juce::Colours::white, 0.045f * stadiumEnvironmentScale),
+            material.outer.getTopLeft(), ledgeBase.darker(0.12f), material.outer.getBottomLeft(), false);
+        g.setGradientFill(ledge);
+        g.fillPath(makeStadiumPath(material.outer));
+        drawStadiumGlass(g, material.glass);
+        g.setOpacity(1.0f);
+        g.drawImage(lighting, getLocalBounds().toFloat());
+
+        // Recessed dark channel: the actual light strip is narrower than this
+        // groove, leaving the flat ledge visible on either side at every value.
+        const auto channel = makeStadiumRing(material.track, material.channel);
+        const auto strip = makeStadiumRing(material.track, material.strip);
+        const auto unfilledStrip = getRadialFaceDarkColour();
+        g.setColour(unfilledStrip);
+        g.fillPath(channel);
+        g.setColour(unfilledStrip.interpolatedWith(juce::Colours::white, 0.06f * stadiumEnvironmentScale));
+        g.fillPath(strip);
+
+        // Rasterise the lit strip using exactly the same contours, transform
+        // and resolution as the unlit strip. Only its vertical clip changes
+        // with the parameter; no separately tessellated live stroke to drift.
+        stadiumActiveStrip = juce::Image(juce::Image::ARGB, width, height, true,
+                                        juce::SoftwareImageType());
+        juce::Graphics active(stadiumActiveStrip);
+        active.addTransform(juce::AffineTransform::scale(1.0f / pixelWidth, 1.0f / pixelHeight));
+        active.setColour(style.accent.withAlpha(0.20f));
+        active.fillPath(channel);
+        const auto channelBounds = material.track.expanded(material.channel * 0.5f);
+        const juce::ColourGradient stripGradient(style.accent.interpolatedWith(juce::Colours::white, 0.28f),
+            channelBounds.getTopLeft(), style.accent, channelBounds.getBottomLeft(), false);
+        active.setGradientFill(stripGradient);
+        active.fillPath(strip);
+    }
+
     void drawVertical(juce::Graphics& g, const Geometry& geometry, float amount)
     {
-        const auto shapeBounds = geometry.bounds;
-        const auto thickness = geometry.thickness;
-        const auto radius = shapeBounds.getHeight() * 0.5f;
-        juce::Path stadium;
-        stadium.addRoundedRectangle(shapeBounds, radius);
-        g.setColour(colours::plot);
-        g.fillPath(stadium);
-        g.setColour(colours::track);
-        g.strokePath(stadium, juce::PathStrokeType(thickness));
+        const auto material = getStadiumMaterialGeometry(geometry);
+        if (material.glass.isEmpty() || material.ledge <= 0.0f) return;
+        // A common supersampled grid reduces differences between the analytic
+        // lighting mask and vector contours at fractional editor scales.
+        const auto scale = juce::jmin(
+            juce::jmax(0.5f, g.getInternalContext().getPhysicalPixelScaleFactor())
+                * stadiumMaterialSupersampling,
+            static_cast<float>(maxStadiumMaterialDimension) / juce::jmax(getWidth(), getHeight()));
+        const auto width = juce::jmax(1, static_cast<int>(std::ceil(getWidth() * scale)));
+        const auto height = juce::jmax(1, static_cast<int>(std::ceil(getHeight() * scale)));
+        if (!stadiumMaterial.isValid() || !stadiumActiveStrip.isValid()
+            || stadiumMaterial.getWidth() != width || stadiumMaterial.getHeight() != height)
+            rebuildStadiumMaterial(width, height, material);
+
+        g.setOpacity(1.0f);
+        g.drawImage(stadiumMaterial, getLocalBounds().toFloat());
 
         if (amount > 0.0f)
         {
             juce::Graphics::ScopedSaveState save(g);
-            // Clip the stroke, not the interior. Include both halves of the stroke.
-            const auto outer = shapeBounds.expanded(thickness * 0.5f);
+            // Retain the old vertical fill (both sides rise together). Map
+            // the full range to the new channel, with no dead area at either end.
+            const auto channelBounds = material.track.expanded(material.channel * 0.5f);
             if (amount < 1.0f)
             {
                 juce::Path clip;
-                clip.addRectangle(outer.withTrimmedTop(outer.getHeight() * (1.0f - amount)));
+                clip.addRectangle(channelBounds.withTrimmedTop(channelBounds.getHeight() * (1.0f - amount)));
                 g.reduceClipRegion(clip);
             }
-            g.setColour(style.accent);
-            g.strokePath(stadium, juce::PathStrokeType(thickness));
+
+            g.setOpacity(1.0f);
+            g.drawImage(stadiumActiveStrip, getLocalBounds().toFloat());
         }
         if (hasKeyboardFocus(false))
         {
             g.setColour(colours::text.withAlpha(0.8f));
-            g.drawRoundedRectangle(shapeBounds.reduced(thickness),
-                                   juce::jmax(0.0f, radius - thickness), 1.0f);
+            g.fillPath(makeStadiumRing(material.glass.reduced(1.0f), 1.0f));
         }
     }
 
@@ -1223,6 +1553,7 @@ private:
     juce::String title;
     Style style;
     juce::TextEditor editor;
+    juce::Image stadiumMaterial, stadiumActiveStrip;
     juce::String initialEditText;
     ReadoutFormatter readoutFormatter;
     ReadoutParser readoutParser;

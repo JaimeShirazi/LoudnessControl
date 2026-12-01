@@ -53,7 +53,10 @@ LoudnessControlAudioProcessorEditor::LoudnessControlAudioProcessorEditor (Loudne
     addAndMakeVisible(view);
     setResizable(true, true);
     setResizeLimits(320, 260, 4096, 4096);
-    setSize(1120, 980);
+    const auto minimumSize = view.getMinimumLogicalSize();
+    const auto scale = view.getBaseScale();
+
+    setSize(1200, static_cast<int>(std::ceil(minimumSize.y * scale)));
 }
 
 void LoudnessControlAudioProcessorEditor::resized()

@@ -51,7 +51,7 @@ public:
     {
         int height = getTopPadding() + getBottomPadding() + headerHeight;
         if (items.empty()) return height;
-        height += gap;
+        height += getHeaderGap();
         if (style.layout == Layout::vertical)
         {
             for (const auto& item : items) height += item.height;
@@ -74,9 +74,10 @@ public:
         GroupBase::resized();
         invalidateShadowMask();
         auto body = getLocalBounds();
-        body.removeFromLeft(horizontalPadding);
-        body.removeFromRight(horizontalPadding);
-        body.removeFromTop(getTopPadding() + headerHeight + gap);
+        const auto sidePadding = style.layout == Layout::horizontal ? compactSidePadding : horizontalPadding;
+        body.removeFromLeft(sidePadding);
+        body.removeFromRight(sidePadding);
+        body.removeFromTop(getTopPadding() + headerHeight + getHeaderGap());
         body.removeFromBottom(getBottomPadding());
         if (items.empty()) return;
         if (style.layout == Layout::vertical)
@@ -90,14 +91,14 @@ public:
         else
         {
             const auto count = static_cast<int>(items.size());
-            const auto usableWidth = juce::jmax(0, body.getWidth() - (count - 1) * gap);
+            const auto usableWidth = juce::jmax(0, body.getWidth() - (count - 1) * compactControlGap);
             int x = body.getX();
             for (int i = 0; i < count; ++i)
             {
                 const auto width = (i + 1) * usableWidth / count - i * usableWidth / count;
                 items[static_cast<size_t>(i)].control->setBounds(x, body.getY(), width,
                     juce::jmin(body.getHeight(), items[static_cast<size_t>(i)].height));
-                x += width + gap;
+                x += width + compactControlGap;
             }
         }
     }
@@ -224,6 +225,7 @@ private:
             ? headerHorizontalPadding : topPadding;
     }
 
+    int getHeaderGap() const { return style.layout == Layout::horizontal ? compactHeaderGap : gap; }
     int getBottomPadding() const { return bottomPadding; }
 
     juce::Rectangle<int> getHeaderBounds() const override
@@ -235,6 +237,9 @@ private:
 
     struct Item { juce::Component* control; int height; };
     static constexpr int horizontalPadding = 5;
+    static constexpr int compactSidePadding = 10;
+    static constexpr int compactControlGap = 2;
+    static constexpr int compactHeaderGap = 4;
     static constexpr int topPadding = 4;
     static constexpr int bottomPadding = 14;
     static constexpr float shadowTopStrength = 0.5f;
