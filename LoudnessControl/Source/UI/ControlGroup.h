@@ -1,6 +1,7 @@
 #pragma once
 
 #include "UiCommon.h"
+#include "ValueDial.h"
 #include <memory>
 #include <optional>
 #include <vector>
@@ -8,7 +9,7 @@
 
 namespace loudness::ui
 {
-class ControlGroup : public juce::Component
+class ControlGroup : public juce::Component, private juce::ComponentListener
 {
 public:
     enum class Layout { vertical, horizontal };
@@ -47,14 +48,22 @@ public:
         if (style.rightButton) rightButton = createButton(*style.rightButton);
     }
 
+    ~ControlGroup() override
+    {
+        for (const auto& item : items)
+            item.control->removeComponentListener(this);
+    }
+
     // Non-owning: the caller owns controls and must keep them alive while in the group.
     // In horizontal layout all controls receive equal widths; preferredHeight is per item.
     void addControl(juce::Component& control, int preferredHeight)
     {
         jassert(control.getParentComponent() == nullptr);
         items.push_back({ &control, juce::jmax(0, preferredHeight) });
+        control.addComponentListener(this);
         addAndMakeVisible(control);
         resized();
+        repaint();
     }
 
     int getPreferredHeight() const
@@ -88,6 +97,7 @@ public:
             const auto titleBar = style.decoration == Decoration::titleBar;
             g.setColour(titleBar ? colours::panel.brighter(0.05f) : colours::panel);
             g.fillRoundedRectangle(bounds, 16.0f);
+            paintControlShadows(g, bounds);
             g.setColour(colours::border);
             g.drawRoundedRectangle(bounds, 16.0f, 1.0f);
         }
@@ -163,6 +173,41 @@ public:
     }
 
 private:
+    void paintControlShadows(juce::Graphics& g, juce::Rectangle<float> panelBounds)
+    {
+        if (items.empty() || panelBounds.isEmpty()) return;
+        juce::Graphics::ScopedSaveState panelState(g);
+        juce::Path panel;
+        panel.addRoundedRectangle(panelBounds, 16.0f);
+        if (!g.reduceClipRegion(panel)) return;
+
+        // Paint every shadow onto the panel before any foreground control or
+        // header text. Only the panel clips these shadows, so they can overlap.
+        for (const auto& item : items)
+        {
+            auto* dial = dynamic_cast<ValueDial*>(item.control);
+            if (dial == nullptr || dial->getParentComponent() != this || !dial->isVisible())
+                continue;
+
+            juce::Graphics::ScopedSaveState dialState(g);
+            // Map the dial's local coordinates into group space, including any
+            // child transform. The editor's common root scaling is inherited.
+            const auto origin = getLocalPoint(dial, juce::Point<float>(0.0f, 0.0f));
+            const auto x = getLocalPoint(dial, juce::Point<float>(1.0f, 0.0f));
+            const auto y = getLocalPoint(dial, juce::Point<float>(0.0f, 1.0f));
+            g.addTransform(juce::AffineTransform::fromTargetPoints(
+                origin.x, origin.y, x.x, x.y, y.x, y.y)
+                .translated(shadowOffsetX, shadowOffsetY));
+            dial->paintShadow(g);
+        }
+    }
+
+    // The old shadow may extend beyond the child's dirty rectangle. Invalidate
+    // the whole panel when its controls change position, size or visibility.
+    void componentMovedOrResized(juce::Component&, bool, bool) override { repaint(); }
+    void componentVisibilityChanged(juce::Component&) override { repaint(); }
+    void componentParentHierarchyChanged(juce::Component&) override { repaint(); }
+
     class HeaderButton final : public juce::Button
     {
     public:
@@ -264,6 +309,8 @@ private:
 
     struct Item { juce::Component* control; int height; };
     static constexpr int padding = 8, gap = 8, headerHeight = 40, buttonWidth = 40, textButtonWidth = 88;
+    static constexpr float shadowOffsetX = 0.0f;
+    static constexpr float shadowOffsetY = 3.0f;
     const Fonts& fonts;
     juce::String title, subtitle;
     Style style;

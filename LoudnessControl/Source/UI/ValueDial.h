@@ -106,20 +106,35 @@ public:
 
     void endInteraction() { cancelInteraction(); }
 
+    // Called by the owning ControlGroup in dial-local coordinates, without
+    // the dial's own clip. The shadow always follows the current dial geometry.
+    void paintShadow(juce::Graphics& g) const
+    {
+        if (style.shape != Shape::radial || !isVisible()) return;
+        const auto geometry = getGeometry();
+        if (!geometry.bounds.isEmpty())
+            drawRadialShadow(g, geometry.bounds, geometry.thickness);
+    }
+
     void paint(juce::Graphics& g) override
     {
+        const auto geometry = getGeometry();
+        if (!geometry.bounds.isEmpty())
+        {
+            const auto amount = static_cast<float>(juce::jlimit(0.0, 1.0,
+                                                    valueToProportionOfLength(getDisplayedValue())));
+            if (style.shape == Shape::radial)
+                drawRadial(g, geometry, amount);
+            else
+                drawVertical(g, geometry, amount);
+        }
+
+        // The title shares the upper glow margin, but stays above the lighting.
         g.setColour(colours::text);
         g.setFont(fonts.make(style.shape == Shape::radial ? 21.0f : 15.0f));
         g.drawFittedText(title, getLocalBounds().removeFromTop(labelHeight()),
                          juce::Justification::centred, 1);
-        const auto geometry = getGeometry();
         if (geometry.bounds.isEmpty()) return;
-        const auto amount = static_cast<float>(juce::jlimit(0.0, 1.0,
-                                                valueToProportionOfLength(getDisplayedValue())));
-        if (style.shape == Shape::radial)
-            drawRadial(g, geometry, amount);
-        else
-            drawVertical(g, geometry, amount);
 
         if (!editor.isVisible())
         {
@@ -278,16 +293,34 @@ private:
         const bool radial = style.shape == Shape::radial;
         const auto aspect = radial ? 1.0f : 1.2f;
         auto height = juce::jmin(bounds.getHeight(), bounds.getWidth() / aspect);
+        auto centre = bounds.getCentre();
         if (radial)
         {
-            // Reserve the requested glow width instead of squeezing its gradient
-            // into the leftover margin. Keep one logical pixel of clearance.
-            const auto availableDiameter = juce::jmin(available.getWidth(), available.getHeight()) - 2.0f;
-            const auto glowScale = 1.0f + 2.0f * radialStrokeRatio * (faceOverhang + insetGlowWidth);
-            height = juce::jmin(height, availableDiameter / glowScale);
+            // The face must stay below the title, but the glow may extend
+            // behind it. Only the glow needs to fit within this component;
+            // the owning group paints and clips the shadow independently.
+            const auto full = getLocalBounds().toFloat().reduced(1.0f);
+            const auto faceTop = available.getY() + radialTitleGap;
+            const auto faceRadiusScale = 0.5f + radialStrokeRatio * faceOverhang;
+            const auto lightingRadiusScale = 0.5f + radialStrokeRatio
+                * (faceOverhang + insetGlowWidth);
+
+            height = juce::jmin(juce::jmin(full.getWidth(), full.getHeight())
+                                    / (2.0f * lightingRadiusScale),
+                                (full.getBottom() - faceTop)
+                                    / (faceRadiusScale + lightingRadiusScale));
+            if (height <= 0.0f) return {};
+
+            const auto lightingRadius = height * lightingRadiusScale;
+            const auto minY = juce::jmax(full.getY() + lightingRadius,
+                                        faceTop + height * faceRadiusScale);
+            const auto maxY = full.getBottom() - lightingRadius;
+            // Guard against rounding when the largest possible dial exactly fits.
+            centre.y = juce::jlimit(minY, juce::jmax(minY, maxY), centre.y);
         }
         const auto thickness = height * radialStrokeRatio;
         auto shape = bounds.withSizeKeepingCentre(height * aspect, height).reduced(thickness * 0.5f);
+        if (radial) shape.setCentre(centre);
         const auto fontHeight = height * (radial ? 0.18f : 0.29f);
         auto value = shape.withSizeKeepingCentre(juce::jmax(1.0f, shape.getWidth() - 2.0f * (thickness + 3.0f)),
                                                  juce::jmin(shape.getHeight(), fontHeight * 1.4f));
@@ -297,6 +330,8 @@ private:
     static constexpr float radialStrokeRatio = 0.065f;
     static constexpr float faceOverhang = 0.5f; // Beyond the ring, in stroke widths.
     static constexpr float insetGlowWidth = 1.35f; // Visible falloff, in stroke widths.
+    static constexpr float radialShadowWidth = 4.5f; // Beyond the face, in stroke widths.
+    static constexpr float radialTitleGap = 2.0f; // Minimum gap between title bounds and face.
 
     void drawRadial(juce::Graphics& g, const Geometry& geometry, float amount)
     {
@@ -315,6 +350,60 @@ private:
             g.setColour(colours::text.withAlpha(0.8f));
             g.drawEllipse(disc.reduced(thickness), 1.0f);
         }
+    }
+
+    static void drawRadialShadow(juce::Graphics& g, juce::Rectangle<float> disc,
+                                 float thickness)
+    {
+        constexpr float shadowOpacity = 0.3f;
+        constexpr int shadowGradientSteps = 16;
+
+        const auto face = disc.expanded(thickness * (0.5f + faceOverhang));
+        const auto faceRadius = face.getWidth() * 0.5f;
+        const auto shadowWidth = thickness * radialShadowWidth;
+        if (faceRadius <= 0.0f || shadowWidth <= 0.0f) return;
+
+        const auto centre = face.getCentre();
+        const auto reach = faceRadius + shadowWidth;
+        const auto dark = juce::Colours::black.withAlpha(shadowOpacity);
+        juce::ColourGradient shadow(dark, centre, juce::Colours::transparentBlack,
+                                    centre.translated(reach, 0.0f), true);
+        shadow.addColour(faceRadius / reach, dark);
+        // Reversed smoothstep: a broad, soft shadow with a flat, transparent tail.
+        for (int i = 1; i < shadowGradientSteps; ++i)
+        {
+            const auto t = static_cast<float>(i) / shadowGradientSteps;
+            const auto falloff = (1.0f - t) * (1.0f - t) * (1.0f + 2.0f * t);
+            shadow.addColour((faceRadius + shadowWidth * t) / reach,
+                             juce::Colours::black.withAlpha(shadowOpacity * falloff));
+        }
+
+        // Subtle fade applied to the gradient that weakens the shadow from above.
+        static const auto verticalMask = []
+        {
+            constexpr float topStrength = 0.4f;
+            constexpr float bottomStrength = 1.0f;
+            constexpr int resolution = 256;
+
+            juce::Image mask(juce::Image::ARGB, 1, resolution,
+                true, juce::SoftwareImageType());
+
+            for (int y = 0; y < resolution; ++y)
+            {
+                const auto t = static_cast<float>(y) / (resolution - 1);
+                const auto strength = juce::jmap(t, topStrength, bottomStrength);
+
+                mask.setPixelAt(0, y, juce::Colours::white.withAlpha(strength));
+            }
+
+            return mask;
+        }();
+
+        g.setGradientFill(shadow);
+        g.drawImage(verticalMask,
+            face.expanded(shadowWidth),
+            juce::RectanglePlacement::stretchToFit,
+            true);
     }
 
     void drawRadialInsetGlow(juce::Graphics& g, juce::Rectangle<float> disc,
