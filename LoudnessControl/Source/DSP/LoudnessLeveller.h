@@ -55,7 +55,7 @@ private:
     };
     struct GainMemory
     {
-        double power = 0.0, correctionDb = 0.0;
+        double power = 0.0, correctionDb = 0.0, guardPower = 0.0;
         int quietHops = 0, activeHops = 0;
         bool valid = false;
     };
@@ -78,6 +78,7 @@ private:
     double stabilisedPower(const Evidence&, double local) const noexcept;
     void finishHop() noexcept;
     double onsetGainBound(std::int64_t n, int lane, double timbreDb) noexcept;
+    double guardGainBound(std::int64_t n, int lane, double freshPower, double timbreDb) noexcept;
     void estimate(std::int64_t centre, int lane) noexcept;
     void render(std::int64_t n) noexcept;
 
@@ -97,7 +98,7 @@ private:
     double nextDisplay = 0.0;
     double onsetHops = 1.0;
     std::array<double, 2> boundaryDb {};
-    double cycleAgreement = 1.0;
+    double cycleAgreement = 1.0, guardDecay = 0.0;
     int shortestCycle = 0, longestCycle = 0;
     double commandedCeiling = 1.0;
     std::array<double, 2> lastAppliedGain {}, transitionGain {};

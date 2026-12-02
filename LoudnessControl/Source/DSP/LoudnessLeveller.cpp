@@ -78,6 +78,7 @@ void LoudnessLeveller::prepare(double sampleRate, int channelCount, int hopSampl
     channels = channelCount;
     hop = hopSamples;
     hopSeconds = hop / rate;
+    guardDecay = std::exp(-hopSeconds / 0.028);
     automationSamples = std::max(1, static_cast<int>(std::lround(tuning::automationSeconds * rate)));
     automationHops = std::max(1, static_cast<int>(std::ceil(tuning::automationSeconds / hopSeconds)));
     staleHops = std::max(1, static_cast<int>(std::ceil(tuning::staleSeconds / hopSeconds)));
@@ -421,6 +422,34 @@ double LoudnessLeveller::onsetGainBound(std::int64_t n, int lane, double timbreD
     return std::min(imminent*trust, peakHeadroom) + age*tuning::edgeToleranceLu;
 }
 
+double LoudnessLeveller::guardGainBound(std::int64_t n, int lane, double freshPower, double timbreDb) noexcept
+{
+    const auto& p = at(n).curve;
+    auto& held = memory[lane].guardPower;
+    held = held > floorPower ? held*guardDecay : 0.0;
+    if (p.speed >= 1.0) return std::numeric_limits<double>::infinity();
+
+    // Include the imminent foreground in the gain ramp leading into a level edit.
+    // Cycle-synchronous energy avoids triggering on individual crests of steady bass.
+    double sum = freshPower;
+    int count = 1;
+    for (int d = 1; d <= tuning::previewHops; ++d)
+    {
+        const auto& next = at(n+d);
+        const auto& level = next.levels[lane];
+        if (next.restart || level.excluded || level.power <= floorPower) break;
+        sum += stabilisedPower(level, level.power);
+        ++count;
+    }
+    if (sum <= floorPower) return std::numeric_limits<double>::infinity();
+    held = std::max(held, std::max(freshPower, sum/count));
+    const double aboveTarget = lufs(held, floorPower) + timbreDb - p.target;
+    // Partial Downward deliberately leaves some level above target. Bound only
+    // the overshoot beyond that output, and progressively open the bound at faster speeds.
+    const double headroom = 2.5 + 4.0*p.speed*p.speed / (1.0-p.speed);
+    return headroom - aboveTarget + (1.0-p.down)*std::max(0.0, aboveTarget);
+}
+
 void LoudnessLeveller::estimate(std::int64_t n, int lane) noexcept
 {
     auto& item = at(n);
@@ -430,6 +459,7 @@ void LoudnessLeveller::estimate(std::int64_t n, int lane) noexcept
     const double slow = 1.0 - p.speed;
     if (item.restart)
     {
+        state.guardPower = 0.0;
         state.valid = false;
         state.quietHops = staleHops;
         state.activeHops = 0;
@@ -441,9 +471,10 @@ void LoudnessLeveller::estimate(std::int64_t n, int lane) noexcept
     double liftBound = std::numeric_limits<double>::infinity();
     double desired = state.correctionDb;
     double localGain = state.correctionDb;
+    double fresh = 0.0, timbreDb = 0.0;
     if (hasEvidence)
     {
-        const double fresh = stabilisedPower(level, localPower(n, lane, tuning::pastHops, tuning::previewHops, true));
+        fresh = stabilisedPower(level, localPower(n, lane, tuning::pastHops, tuning::previewHops, true));
         seed = !state.valid || state.quietHops >= staleHops;
         state.activeHops = seed ? 1 : std::min(state.activeHops + 1, acquisitionHops);
         confidence = std::min(1.0, static_cast<double>(state.activeHops) / staleHops);
@@ -460,7 +491,7 @@ void LoudnessLeveller::estimate(std::int64_t n, int lane) noexcept
             spectral.interrupt();
         // The linked path also measures relative binaural timbre. Independent lanes
         // use their own K-weighted level, including their own gate and onset history.
-        const double timbreDb = lane == 0 ? spectral.observe(item.signal, item.detectorChannels) : 0.0;
+        timbreDb = lane == 0 ? spectral.observe(item.signal, item.detectorChannels) : 0.0;
         const double freshDb = lufs(fresh, floorPower) + timbreDb;
         localGain = p.gainFor(freshDb);
         desired = p.gainFor(lufs(state.power, floorPower) + timbreDb);
@@ -495,7 +526,8 @@ void LoudnessLeveller::estimate(std::int64_t n, int lane) noexcept
     const double difference = localGain - state.correctionDb;
     const double excess = std::max(0.0, std::abs(difference) - 0.5*tuning::edgeToleranceLu);
     const double immediate = hasEvidence ? slow*tuning::slowEdgeShare*std::copysign(excess, difference) : 0.0;
-    level.anchorDb = std::min(state.correctionDb + immediate, liftBound);
+    const double guard = guardGainBound(n, lane, fresh, timbreDb);
+    level.anchorDb = std::min({ state.correctionDb + immediate, liftBound, guard });
 }
 
 void LoudnessLeveller::render(std::int64_t n) noexcept

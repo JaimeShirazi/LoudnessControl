@@ -106,7 +106,7 @@ loudness::parameters::Values LoudnessControlAudioProcessor::getParameterValues()
              editorOnlySidechain ? editorOnlySidechain->get() : toggle(ToggleId::sidechain),
              effectiveSilenceCompress(dial(DialId::silenceCompress), upward, silenceLinked),
              dial(DialId::stereoIndependence), dial(DialId::spectralIndependence),
-             dial(DialId::dryMix), silenceLinked };
+             dial(DialId::dryMix), silenceLinked, isDeltaMonitoringEnabled() };
 }
 
 const juce::String LoudnessControlAudioProcessor::getName() const

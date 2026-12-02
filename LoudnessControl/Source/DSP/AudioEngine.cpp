@@ -61,6 +61,7 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
     bypass.set(bypassed ? 1.0 : 0.0, fadeSamples, firstBlock);
     dryMix.set(std::clamp(static_cast<double>(p.dryMix) * 0.01, 0.0, 1.0),
                fadeSamples, firstBlock);
+    deltaMix.set(p.deltaMonitoring && !bypassed ? 1.0 : 0.0, fadeSamples, firstBlock);
     firstBlock = false;
 
     // A host can engage or lower the limiter after older audio is already in
@@ -106,6 +107,7 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
         }
         const double shared = std::min(emergencyGain[0], emergencyGain[1]);
         const double dryAmount = dryMix.next();
+        const double monitor = deltaMix.next();
         for (int ch = 0; ch < channels; ++ch)
         {
             const double guard = (1.0-limited.independence)*shared + limited.independence*emergencyGain[ch];
@@ -120,6 +122,10 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
             const double reference = (1.0-dryAmount)*((1.0-mix)*before + mix*dryRef) + dryAmount*dryRef;
             const double actual = (1.0-dryAmount)*((1.0-mix)*std::abs(limited.audio[ch]) + mix*dryRef)*gain + dryAmount*dryRef;
             if (clock >= firstHistoryClock && actual < intervalGain * reference) intervalGain = actual / reference;
+
+            // The residual includes the whole signal path and final mix. Keep
+            // monitoring downstream of both dynamics detection and programme meters.
+            if (monitor > 0.0) audio[ch][i] = finiteFloat(audio[ch][i] - monitor*dry[ch]);
         }
         if (frameRead != frameWrite && pending[frameRead].due == clock)
         {

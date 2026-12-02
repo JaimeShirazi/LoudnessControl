@@ -81,5 +81,6 @@ struct Values
     float silenceCompress = 50.0f;
     float stereoIndependence = 0.0f, spectralIndependence = 0.0f, dryMix = 0.0f;
     bool silenceCompressLinked = true;
+    bool deltaMonitoring = false;
 };
 }

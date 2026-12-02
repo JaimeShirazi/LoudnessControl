@@ -62,6 +62,8 @@ public:
     // The processor owns automation and state independently of the editor.
     juce::AudioProcessorValueTreeState parameters;
     loudness::parameters::Values getParameterValues() const noexcept;
+    void setDeltaMonitoringEnabled(bool enabled) noexcept { deltaMonitoring.store(enabled, std::memory_order_relaxed); }
+    bool isDeltaMonitoringEnabled() const noexcept { return deltaMonitoring.load(std::memory_order_relaxed); }
     juce::AudioParameterBool* getEditorOnlySidechain() noexcept { return editorOnlySidechain.get(); }
     loudness::dsp::HistoryQueue& getHistoryQueue() noexcept { return historyQueue; }
 
@@ -71,6 +73,7 @@ private:
     bool transportPlaying = false, havePosition = false;
     std::int64_t previousStart = 0;
     int previousLength = 0;
+    std::atomic<bool> deltaMonitoring { false };
     loudness::dsp::AudioEngine engine;
     loudness::dsp::HistoryQueue historyQueue;
     std::unique_ptr<juce::AudioParameterBool> editorOnlySidechain;

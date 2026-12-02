@@ -317,7 +317,8 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, double dry, do
     p.modulation += alpha(dt, 0.65) * (std::abs(p.fastMid - p.slowMid) - p.modulation);
     const double voice = 0.15 + 0.75 * smooth((p.modulation - 1.1) / 3.5);
 
-    const double learning = activity * alpha(dt, 0.20 + 0.65 * (1.0-speed));
+    const double slow = (1.0-speed)*(1.0-speed);
+    const double learning = activity * alpha(dt, 0.16 + 1.64*slow);
     if (p.quietTime > 1.0) p.mass *= std::exp(-dt/0.45);
     p.mass += learning * (1.0 - p.mass);
     double total = 0.0;
@@ -338,12 +339,16 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, double dry, do
         const double wanted = blend(music[j], speech[j], voice);
         const double ratio = wanted / std::max(tiny, share);
         const double db = powerDb(ratio);
-        const double residual = std::copysign(std::max(0.0, std::abs(db) - 0.9), db);
+        const double hz = centreHz[j];
+        // A full-mix reference can mistake an instrument's upper harmonics for excess.
+        // Allow more natural variation on the cut side, especially for music.
+        const double presence = smooth((hz-1000.0)/2200.0) * (1.0-0.65*voice);
+        const double tolerance = db < 0.0 ? 0.9 + 4.5*presence : 0.9;
+        const double residual = std::copysign(std::max(0.0, std::abs(db) - tolerance), db);
         // Allow correction in a weak but credible band. Keep boosts off a measured noise floor.
         const double credibility = residual > 0.0 ? reliable[j] : 1.0;
-        const double hz = centreHz[j];
         const double edge = std::min(smooth((hz-32.0)/48.0), 1.0-smooth((hz-12000.0)/7000.0));
-        error[j] = edge * credibility * std::clamp(residual, -12.0, 16.0);
+        error[j] = edge * credibility * std::clamp(residual, -12.0 + 8.0*presence, 16.0);
         if constexpr (tuning::enableBandwidthExtension)
         {
             // Check each receiving octave on its own. Energy just below a
@@ -358,7 +363,8 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, double dry, do
         }
     }
     const double confidence = smooth(p.mass / 0.24);
-    const double shapeFollow = alpha(dt, activity > 0.1 ? 0.07 + 0.16*(1.0-speed) : 0.065);
+    // Quiet spaces between notes must not accelerate a pending EQ move.
+    const double shapeFollow = gap ? alpha(dt, 0.065) : activity*alpha(dt, 0.08 + 0.44*slow);
     for (int j = 0; j <= splits; ++j)
     {
         const double local = 0.86*error[j] + 0.07*(error[std::max(0, j-1)] + error[std::min(splits, j+1)]);
