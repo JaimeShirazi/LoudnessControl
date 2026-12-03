@@ -1,101 +1,28 @@
+# Generated build trees (all CMake presets use /build/)
+/build/
+/out/
+/cmake-build-*/
 
-# =========================
-# JUCE / Projucer
-# =========================
-Builds/
-JuceLibraryCode/
+# Legacy Projucer output; safe to remove after migration
+/Builds/
+/JuceLibraryCode/
 
-# =========================
-# CMake
-# =========================
-build/
-build-*/
-cmake-build-*/
-out/
-CMakeFiles/
-CMakeCache.txt
-cmake_install.cmake
-compile_commands.json
-CTestTestfile.cmake
-CMakeUserPresets.json
-.ninja_deps
-.ninja_log
-build.ninja
-
-# =========================
-# Compiled Plugins / Apps
-# =========================
-*.vst
-*.vst3
-*.component
-*.aaxplugin
-*.appex
-*.lv2
-*.app
-*.exe
-*.dll
-*.so
-*.dylib
-*.dSYM/
-*.pdb
-
-# =========================
-# Compiler Artifacts
-# =========================
-*.o
-*.obj
-*.pch
-*.ilk
-*.idb
-*.tlog
-*.ipch
-
-# =========================
-# Visual Studio
-# =========================
-.vs/
+# Local CMake / IDE settings
+/CMakeUserPresets.json
+/.vs/
 *.suo
 *.user
 *.userosscache
 *.sln.docstates
-
-# =========================
-# Xcode
-# =========================
-DerivedData/
 xcuserdata/
 *.xcuserstate
-*.xcscmblueprint
-*.xccheckout
+/DerivedData/
+/.idea/
 
-# =========================
-# IDE / Editor
-# =========================
-.idea/
-.vscode/
-*.swp
-*.swo
-*~
-
-# =========================
-# Operating System
-# =========================
+# OS and editor temporary files
 .DS_Store
 Thumbs.db
 Desktop.ini
-
-# =========================
-# Temporary Files
-# =========================
-*.tmp
-*.temp
-*.log
-*.bak
-
-# =========================
-# For CMake
-# =========================
-/LoudnessControl/build/
-/LoudnessControl/out/
-/LoudnessControl/CMakeUserPresets.json
-/LoudnessControl/.vs/
+*.swp
+*.swo
+*~
