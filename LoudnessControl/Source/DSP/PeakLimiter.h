@@ -13,7 +13,7 @@ public:
     void prepare(double rate, int channels, int tileSamples);
     void reset() noexcept;
     // The two values refer to the same source sample, across the entire limiter delay.
-    struct Output { Stereo audio {}, before {}; float independence = 0.0f; };
+    struct Output { Stereo audio {}, before {}; float independence = 0.0f; HistoryTap history {}; };
     Output push(const AudioPoint&) noexcept;
     // Bulk scans are cheaper when a whole tile is guaranteed to fit inside this
     // callback. A tile spanning callbacks always keeps the short-slice schedule.

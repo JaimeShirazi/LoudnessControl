@@ -2,6 +2,7 @@
 
 #include "../Parameters.h"
 #include "ControlGroup.h"
+#include "ControlHelp.h"
 #include "TitleGroup.h"
 #include "HistoryView.h"
 #include "LayoutScale.h"
@@ -53,11 +54,11 @@ public:
           titleBar(fonts, "LOUDNESS Control", std::move(version), titleStyle(), loudness::ui::Fonts::Style::headerBold, loudness::ui::Fonts::Style::headerVersion),
           algorithm(fonts, "Algorithm", verticalStyle()),
           compress(fonts, "Compress", verticalStyle()),
-          independence(fonts, "Independence", horizontalStyle()),
+          independence(fonts, "Independence", independenceStyle()),
           utilities(fonts, "I/O", horizontalStyle()),
           silenceGroup(fonts, "Silence", silenceStyle()),
           limit(fonts, "Limit", limiterStyle()),
-          history(fonts, state, historyQueue), settings(fonts)
+          history(fonts, state, historyQueue), settings(fonts), help(*this, fonts)
     {
         setOpaque(true);
         addAndMakeVisible(root);
@@ -65,6 +66,7 @@ public:
                  &titleBar, &algorithm, &compress, &independence, &utilities, &silenceGroup, &limit, &history })
             root.addAndMakeVisible(*component);
         addChildComponent(settings); // Above the root, initially hidden.
+        addChildComponent(help);
 
         algorithm.addControl(target, layout.largeDialHeight);
         algorithm.addControl(speed, layout.largeDialHeight);
@@ -83,6 +85,7 @@ public:
         {
             const auto& spec = parameters::dials[i];
             auto& dial = getDial(static_cast<DialId>(i));
+            ControlHelp::describe(dial, helpText::dials[i]);
             dial.setRange(spec.minimum, spec.maximum, 0.0);
             // The attachment sets the current value, range and double-click default.
             dialAttachments[i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
@@ -95,7 +98,28 @@ public:
 
         if (state.getParameter(parameters::spec(parameters::ToggleId::sidechain).id) != nullptr)
             attachToggle(state, parameters::ToggleId::sidechain, *titleBar.getRightButton(sidechainButtonIndex));
-        titleBar.getRightButton(sidechainButtonIndex)->setTooltip("Use the host sidechain to control gain on the main track. With no sidechain bus, the main input controls gain.");
+        auto& wand = *independence.getRightButton();
+        if constexpr (dsp::tuning::enableBandwidthExtension)
+        {
+            if (state.getParameter(parameters::spec(parameters::ToggleId::bandwidthExtension).id))
+                attachToggle(state, parameters::ToggleId::bandwidthExtension, wand);
+        }
+        else
+        {
+            wand.setToggleState(false, juce::dontSendNotification);
+            wand.setEnabled(false);
+        }
+        ControlHelp::describe(wand, helpText::generator);
+        ControlHelp::describe(getDeltaButton(), helpText::delta);
+        ControlHelp::describe(getHelpButton(), helpText::help);
+        ControlHelp::describe(*titleBar.getRightButton(sidechainButtonIndex), helpText::sidechain);
+        ControlHelp::describe(getSettingsButton(), helpText::settings);
+        ControlHelp::describe(getSilenceButton(), helpText::silence);
+        ControlHelp::describe(getSilenceLinkButton(), helpText::silenceLink);
+        ControlHelp::describe(getLimiterButton(), helpText::limiter);
+        ControlHelp::describe(getLimiterLinkButton(), helpText::limiterLink);
+        ControlHelp::describe(history, helpText::history);
+        getHelpButton().onClick = [this] { help.enableHelp(getHelpButton().getToggleState(), getHelpButton()); };
 
         // Silence Compress remains a signed percentage internally. Positive
         // values represent a gain in LU relative to the effective threshold.
@@ -156,13 +180,13 @@ public:
 
     void bindEditorOnlySidechain(juce::AudioParameterBool& parameter)
     {
-        auto& button = *titleBar.getRightButton(sidechainButtonIndex);
-        localSidechainAttachment = std::make_unique<juce::ParameterAttachment>(parameter, [&button](float value)
-        {
-            button.setToggleState(value >= 0.5f, juce::dontSendNotification);
-        }, nullptr);
-        button.onClick = [&parameter, &button] { parameter = button.getToggleState(); };
-        localSidechainAttachment->sendInitialUpdate();
+        localSidechainAttachment = bindLocalToggle(parameter, *titleBar.getRightButton(sidechainButtonIndex));
+    }
+
+    void bindEditorOnlyBandwidthExtension(juce::AudioParameterBool& parameter)
+    {
+        if constexpr (dsp::tuning::enableBandwidthExtension)
+            localBandwidthAttachment = bindLocalToggle(parameter, *independence.getRightButton());
     }
 
     ValueDial& getDial(DialId id)
@@ -190,6 +214,8 @@ public:
     juce::Button& getSilenceLinkButton(){ return *silenceGroup.getRightButton(); }
     juce::Button& getLimiterButton()    { return *limit.getLeftButton(); }
     juce::Button& getLimiterLinkButton(){ return *limit.getRightButton(); }
+    juce::Button& getDeltaButton()      { return *titleBar.getRightButton(deltaButtonIndex); }
+    juce::Button& getHelpButton()       { return *titleBar.getRightButton(helpButtonIndex); }
     juce::Button& getSettingsButton()   { return *titleBar.getRightButton(settingsButtonIndex); }
     
     void refreshDependentControls()
@@ -267,6 +293,7 @@ public:
         right.removeFromTop(layout.gap);
         limit.setBounds(right.removeFromTop(limit.getPreferredHeight()));
         settings.setBounds(getLocalBounds());
+        help.updateLayout(effectiveScale);
     }
 
 private:
@@ -323,6 +350,18 @@ private:
             getSettingsButton().grabKeyboardFocus();
     }
 
+    static std::unique_ptr<juce::ParameterAttachment> bindLocalToggle(juce::AudioParameterBool& parameter,
+                                                                       juce::Button& button)
+    {
+        auto attachment = std::make_unique<juce::ParameterAttachment>(parameter, [&button](float value)
+        {
+            button.setToggleState(value >= 0.5f, juce::dontSendNotification);
+        }, nullptr);
+        button.onClick = [&parameter, &button] { parameter = button.getToggleState(); };
+        attachment->sendInitialUpdate();
+        return attachment;
+    }
+
     void attachToggle(juce::AudioProcessorValueTreeState& state, parameters::ToggleId id,
                       juce::Button& button)
     {
@@ -338,12 +377,14 @@ private:
     }
 
     static ControlGroup::Style verticalStyle() { return {}; }
-    static constexpr std::size_t sidechainButtonIndex = 0, settingsButtonIndex = 1;
+    static constexpr std::size_t deltaButtonIndex = 0, helpButtonIndex = 1, sidechainButtonIndex = 2, settingsButtonIndex = 3;
     static TitleGroup::Style titleStyle()
     {
         TitleGroup::Style s;
         s.rightButtons = {
+            { "Delta", {}, TitleGroup::ButtonMode::latching },
             { "Sidechain", {}, TitleGroup::ButtonMode::latching },
+            { "Show tooltips", icons::question(), TitleGroup::ButtonMode::latching },
             { "Settings", icons::gear() }
         };
         return s;
@@ -352,6 +393,13 @@ private:
     {
         ControlGroup::Style s;
         s.layout = ControlGroup::Layout::horizontal;
+        return s;
+    }
+    static ControlGroup::Style independenceStyle()
+    {
+        auto s = horizontalStyle();
+        s.rightButton = ControlGroup::ButtonStyle { "Generate missing bandwidth", icons::wand(),
+            ControlGroup::ButtonMode::latching, true, colours::neutral };
         return s;
     }
     static ControlGroup::Style silenceStyle()
@@ -370,7 +418,7 @@ private:
         s.leftButton = ControlGroup::ButtonStyle { "Enable limiter", icons::power(),
             ControlGroup::ButtonMode::latching, true, colours::limiter };
         s.rightButton = ControlGroup::ButtonStyle { "Link limiter speed", icons::link(),
-            ControlGroup::ButtonMode::latching, true, colours::target };
+            ControlGroup::ButtonMode::latching, true, colours::neutral };
         return s;
     }
 
@@ -385,8 +433,9 @@ private:
     ControlGroup algorithm, compress, independence, utilities, silenceGroup, limit;
     HistoryView history;
     SettingsOverlay settings;
+    ControlHelp help;
     // Destroy attachments before the controls they reference.
-    std::unique_ptr<juce::ParameterAttachment> localSidechainAttachment;
+    std::unique_ptr<juce::ParameterAttachment> localSidechainAttachment, localBandwidthAttachment;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,
                parameters::dials.size()> dialAttachments;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>,

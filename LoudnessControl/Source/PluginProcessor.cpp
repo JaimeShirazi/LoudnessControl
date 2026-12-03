@@ -13,10 +13,12 @@ namespace
 {
 constexpr auto& sidechainSpec = loudness::parameters::spec(loudness::parameters::ToggleId::sidechain);
 
-juce::ValueTree sidechainState(bool enabled)
+constexpr auto& generatorSpec = loudness::parameters::spec(loudness::parameters::ToggleId::bandwidthExtension);
+
+juce::ValueTree toggleState(const loudness::parameters::ToggleSpec& spec, bool enabled)
 {
     juce::ValueTree node("PARAM");
-    node.setProperty("id", sidechainSpec.id, nullptr);
+    node.setProperty("id", spec.id, nullptr);
     node.setProperty("value", enabled ? 1.0f : 0.0f, nullptr);
     return node;
 }
@@ -42,8 +44,15 @@ LoudnessControlAudioProcessor::LoudnessControlAudioProcessor()
     // AUv3 cannot guarantee stable host parameter indices when adding a lane.
     // Keep the original tree exposed to the host and store the latch in state.
     if (wrapperType == wrapperType_AudioUnitv3)
-        editorOnlySidechain = std::make_unique<juce::AudioParameterBool>(
-            juce::ParameterID { sidechainSpec.id, sidechainSpec.versionHint }, sidechainSpec.name, false);
+    {
+        const auto makePrivateToggle = [](const auto& spec)
+        {
+            return std::make_unique<juce::AudioParameterBool>(
+                juce::ParameterID { spec.id, spec.versionHint }, spec.name, spec.defaultValue);
+        };
+        editorOnlySidechain = makePrivateToggle(sidechainSpec);
+        editorOnlyBandwidthExtension = makePrivateToggle(generatorSpec);
+    }
     for (std::size_t i = 0; i < rawDials.size(); ++i)
         rawDials[i] = parameters.getRawParameterValue(loudness::parameters::dials[i].id);
     for (std::size_t i = 0; i < rawToggles.size(); ++i)
@@ -55,7 +64,7 @@ LoudnessControlAudioProcessor::~LoudnessControlAudioProcessor()
 }
 
 //==============================================================================
-juce::AudioProcessorValueTreeState::ParameterLayout LoudnessControlAudioProcessor::createParameterLayout(bool publishSidechain)
+juce::AudioProcessorValueTreeState::ParameterLayout LoudnessControlAudioProcessor::createParameterLayout(bool publishOptionalToggles)
 {
     juce::AudioProcessorValueTreeState::ParameterLayout layout;
     // Append the new generation after ALL existing lanes, including toggles.
@@ -74,7 +83,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout LoudnessControlAudioProcesso
         for (const auto& spec : loudness::parameters::toggles)
         {
             if ((spec.versionHint >= 3) != newGeneration) continue;
-            if (!publishSidechain && &spec == &sidechainSpec) continue;
+            if (!publishOptionalToggles && (&spec == &sidechainSpec || &spec == &generatorSpec)) continue;
             layout.add(std::make_unique<juce::AudioParameterBool>(
                 juce::ParameterID { spec.id, spec.versionHint },
                 spec.name, spec.defaultValue));
@@ -106,7 +115,8 @@ loudness::parameters::Values LoudnessControlAudioProcessor::getParameterValues()
              editorOnlySidechain ? editorOnlySidechain->get() : toggle(ToggleId::sidechain),
              effectiveSilenceCompress(dial(DialId::silenceCompress), upward, silenceLinked),
              dial(DialId::stereoIndependence), dial(DialId::spectralIndependence),
-             dial(DialId::dryMix), silenceLinked, isDeltaMonitoringEnabled() };
+             dial(DialId::dryMix), silenceLinked, isDeltaMonitoringEnabled(),
+             editorOnlyBandwidthExtension ? editorOnlyBandwidthExtension->get() : toggle(ToggleId::bandwidthExtension) };
 }
 
 const juce::String LoudnessControlAudioProcessor::getName() const
@@ -176,6 +186,7 @@ void LoudnessControlAudioProcessor::prepareToPlay (double sampleRate, int sample
 {
     transportPlaying = havePosition = false;
     engine.prepare(sampleRate, samplesPerBlock, getMainBusNumOutputChannels());
+    historyQueue.setPlayback(loudness::dsp::Playback::unknown);
     historyQueue.beginStream();
     setLatencySamples(engine.getLatencySamples());
 }
@@ -183,7 +194,7 @@ void LoudnessControlAudioProcessor::prepareToPlay (double sampleRate, int sample
 void LoudnessControlAudioProcessor::releaseResources()
 {
     engine.releaseResources();
-    historyQueue.beginStream();
+    historyQueue.setPlayback(loudness::dsp::Playback::stopped);
 }
 
 void LoudnessControlAudioProcessor::reset()
@@ -230,7 +241,9 @@ void LoudnessControlAudioProcessor::updateTransport(int blockSamples) noexcept
     if (blockSamples <= 0) return;
     auto* head = getPlayHead();
     const auto position = head != nullptr ? head->getPosition() : juce::Optional<juce::AudioPlayHead::PositionInfo>{};
-    engine.setTransportStopped(position && !position->getIsPlaying() && !isNonRealtime());
+    using loudness::dsp::Playback;
+    historyQueue.setPlayback(isNonRealtime() || (position && position->getIsPlaying()) ? Playback::playing
+                            : position ? Playback::stopped : Playback::unknown);
     if (!position) return;
     const bool playing = position->getIsPlaying();
     const auto start = position->getTimeInSamples();
@@ -301,7 +314,8 @@ juce::AudioProcessorEditor* LoudnessControlAudioProcessor::createEditor()
 void LoudnessControlAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = parameters.copyState();
-    if (editorOnlySidechain) state.appendChild(sidechainState(editorOnlySidechain->get()), nullptr);
+    if (editorOnlySidechain) state.appendChild(toggleState(sidechainSpec, editorOnlySidechain->get()), nullptr);
+    if (editorOnlyBandwidthExtension) state.appendChild(toggleState(generatorSpec, editorOnlyBandwidthExtension->get()), nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary(*xml, destData);
 }
@@ -312,14 +326,8 @@ void LoudnessControlAudioProcessor::setStateInformation (const void* data, int s
         if (xml->hasTagName(parameters.state.getType().toString()))
         {
             auto saved = juce::ValueTree::fromXml(*xml);
-            auto route = saved.getChildWithProperty("id", sidechainSpec.id);
-            if (editorOnlySidechain)
-            {
-                *editorOnlySidechain = route.isValid() && static_cast<float>(route.getProperty("value", 0.0f)) >= 0.5f;
-                if (route.isValid()) saved.removeChild(route, nullptr);
-            }
-            else if (!route.isValid())
-                saved.appendChild(sidechainState(false), nullptr);
+            if (!saved.getChildWithProperty("id", sidechainSpec.id).isValid())
+                saved.appendChild(toggleState(sidechainSpec, sidechainSpec.defaultValue), nullptr);
             // Older sessions have no nodes for the new lanes. Restore their
             // declared defaults rather than retaining values from another preset.
             const auto ensureDefault = [&saved](const auto& spec)
@@ -332,6 +340,15 @@ void LoudnessControlAudioProcessor::setStateInformation (const void* data, int s
             };
             for (const auto& spec : loudness::parameters::dials) ensureDefault(spec);
             for (const auto& spec : loudness::parameters::toggles) ensureDefault(spec);
+            const auto restorePrivateToggle = [&saved](const auto& spec, auto* parameter)
+            {
+                if (parameter == nullptr) return;
+                auto child = saved.getChildWithProperty("id", spec.id);
+                *parameter = static_cast<float>(child.getProperty("value", float(spec.defaultValue))) >= 0.5f;
+                saved.removeChild(child, nullptr);
+            };
+            restorePrivateToggle(sidechainSpec, editorOnlySidechain.get());
+            restorePrivateToggle(generatorSpec, editorOnlyBandwidthExtension.get());
             parameters.replaceState(saved);
         }
 }

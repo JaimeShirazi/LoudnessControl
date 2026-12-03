@@ -254,7 +254,6 @@ private:
         HeaderButton(const ButtonStyle& s, const Fonts& f) : juce::Button(s.name), style(s), fonts(f)
         {
             setTitle(s.name);
-            setTooltip(s.name);
             setWantsKeyboardFocus(true);
             setTriggeredOnMouseDown(false); // A mouse click or touch tap activates on release.
             setClickingTogglesState(s.mode == ButtonMode::latching);

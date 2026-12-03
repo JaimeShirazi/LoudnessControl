@@ -3,7 +3,7 @@
 #include "SpectralLoudness.h"
 #include "SpectralBalance.h"
 #include "DspTuning.h"
-#include "HistoryQueue.h"
+#include "PerformanceTrace.h"
 #include "../Parameters.h"
 #include <cstdint>
 #include <vector>
@@ -17,18 +17,13 @@ public:
     void reset() noexcept;
     void setParameters(const parameters::Values&, bool initialise) noexcept;
     void setDetectorChannels(int externalChannels, bool initialise) noexcept;
-    AudioPoint push(const Stereo&, HistorySample& marker, const Stereo& key = {}) noexcept;
+    AudioPoint push(const Stereo&, const Stereo& key = {}) noexcept;
     void playbackStarted() noexcept { at(index).restart = true; balance.reset(); }
+    const KWeighting::Coefficients& weighting() const noexcept { return coefficients; }
     int latency() const noexcept { return (tuning::previewHops + 3) * hop; }
 
 private:
     using Coefficients = BiquadCoefficients;
-    struct Meter
-    {
-        std::array<std::array<double, 2>, 2> shelf {}, highPass {};
-        double weighted(double x, int channel, const std::array<Coefficients, 2>&) noexcept;
-        double power(const Stereo&, int channels, const std::array<Coefficients, 2>&) noexcept;
-    };
     struct CycleAverage
     {
         std::vector<double> delay;
@@ -45,17 +40,17 @@ private:
         double target, speed, down, up, threshold, silence, independence;
         bool gate;
         double gainFor(double level) const noexcept;
-        double quietGain(double level) const noexcept;
+        double quietGain(double level, double& blend) const noexcept;
     };
     struct Evidence
     {
         double power = 0.0, levelDb = 0.0, peak = 0.0, cyclePower = 0.0, cycleTrust = 0.0;
-        double anchorDb = 0.0;
+        double anchorDb = 0.0, silenceMix = 0.0;
         bool excluded = false;
     };
     struct GainMemory
     {
-        double power = 0.0, correctionDb = 0.0, guardPower = 0.0;
+        double power = 0.0, correctionDb = 0.0, guardPower = 0.0, silenceMix = 0.0;
         int quietHops = 0, activeHops = 0;
         bool valid = false;
     };
@@ -64,11 +59,11 @@ private:
         std::vector<AudioPoint> signal;  // selected detector, plus limiter automation
         std::vector<Stereo> programme;   // the spectrally processed main bus, in source order
         Curve curve {};
-        double input = 0.0, blendTrimDb = 0.0;
+        double blendTrimDb = 0.0;
         std::array<Evidence, 3> levels {}; // summed detector, left, right
-        std::array<double, 2> channelPower {}, programmePower {};
+        std::array<double, 2> channelPower {};
         int detectorChannels = 0;
-        bool programmePresent = false, restart = false, reroute = false;
+        bool restart = false, reroute = false;
     };
 
     // The causal history can grow independently of lookahead and host latency.
@@ -84,18 +79,14 @@ private:
 
     SpectralLoudness spectral;
     SpectralBalance balance;
-    HistorySample readyFrame {};
     std::array<Coefficients, 2> coefficients {};
     std::array<CycleAverage, 2> cycles {};
-    Meter inputMeter, adjustedMeter, correctedMeter, keyMeter;
+    KWeighting adjustedMeter, keyMeter;
     std::array<Hop, slots> timeline;
     std::vector<AudioPoint> ready;
-    std::array<std::array<double, 3>, tuning::meterHops> meterHistory {};
-    std::array<bool, tuning::meterHops> meterHasProgramme {};
     Ramp pregain, ceiling, limiterSpeed, limiterIndependence, target, speed, downward, upward, threshold, silence, independence;
     double rate = 0.0, hopSeconds = 0.0, edgeRatio = 1.0, floorPower = 0.0;
     std::array<GainMemory, 3> memory {};
-    double nextDisplay = 0.0;
     double onsetHops = 1.0;
     std::array<double, 2> boundaryDb {};
     double cycleAgreement = 1.0, guardDecay = 0.0;
@@ -105,7 +96,7 @@ private:
     int keyChannels = 0, transitionLeft = 0;
     int channels = 0, hop = 0, pos = 0, automationSamples = 1, automationHops = 1;
     int staleHops = 1, acquisitionHops = 1;
-    bool gate = true, limiterOn = true, lastExcluded = false;
+    bool gate = true, limiterOn = true;
     std::int64_t index = 0;
 };
 }

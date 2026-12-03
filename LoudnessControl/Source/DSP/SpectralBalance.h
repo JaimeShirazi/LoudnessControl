@@ -73,11 +73,11 @@ private:
     std::array<BiquadCoefficients, 2> kWeight {};
     Bands centreHz {}, warp {}, speech {}, music {}, powerScale {};
     BandwidthExtension extension;
-    Ramp enable;
+    Ramp enable, generatorMix;
     int channels = 0, splits = 0, interval = 1, fadeSamples = 1, position = 0;
     int pitchTap = 0, pitchWindow = 0, shortestLag = 0, longestLag = 0;
     int minAge = 0, minLength = 1;
     double dt = 0.02, amount = 0.0, independence = 0.0, speed = 0.5, gatePower = 0.0;
-    bool running = false;
+    bool running = false, generatorWanted = true, generatorWasActive = false;
 };
 }

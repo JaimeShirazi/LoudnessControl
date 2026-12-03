@@ -15,23 +15,6 @@ double lufs(double power, double floorPower) noexcept
 double response(double dt, double tau) noexcept { return -std::expm1(-dt / tau); }
 }
 
-double LoudnessLeveller::Meter::weighted(double x, int ch, const std::array<Coefficients, 2>& c) noexcept
-{
-    return filterSample(filterSample(x, c[0], shelf[ch]), c[1], highPass[ch]);
-}
-
-double LoudnessLeveller::Meter::power(const Stereo& x, int count,
-                                      const std::array<Coefficients, 2>& c) noexcept
-{
-    double sum = 0.0;
-    for (int ch = 0; ch < count; ++ch)
-    {
-        const double y = weighted(x[ch], ch, c);
-        sum += y * y;
-    }
-    return sum;
-}
-
 void LoudnessLeveller::CycleAverage::reset() noexcept
 {
     lastSample = sum = power = mismatch = reference = 0.0;
@@ -117,28 +100,24 @@ void LoudnessLeveller::prepare(double sampleRate, int channelCount, int hopSampl
 void LoudnessLeveller::reset() noexcept
 {
     for (auto& c : cycles) c.reset();
-    inputMeter = {}; adjustedMeter = {}; correctedMeter = {}; keyMeter = {};
+    adjustedMeter = {}; keyMeter = {};
     keyChannels = transitionLeft = 0;
     lastAppliedGain.fill(1.0);
     transitionGain = lastAppliedGain;
-    meterHistory = {};
-    meterHasProgramme = {};
     spectral.reset();
     balance.reset();
-    readyFrame.time = -1.0;
     for (auto& item : timeline)
     {
-        item.input = item.blendTrimDb = 0.0;
+        item.blendTrimDb = 0.0;
         item.levels = {};
-        item.channelPower = item.programmePower = {};
+        item.channelPower = {};
         item.detectorChannels = 0;
-        item.programmePresent = item.restart = item.reroute = false;
+        item.restart = item.reroute = false;
     }
     std::fill(ready.begin(), ready.end(), AudioPoint {});
-    pos = 0; index = 0; nextDisplay = 0.0;
+    pos = 0; index = 0;
     boundaryDb = {};
     memory = {};
-    lastExcluded = false;
 }
 
 void LoudnessLeveller::setParameters(const parameters::Values& p, bool initialise) noexcept
@@ -174,13 +153,13 @@ void LoudnessLeveller::setDetectorChannels(int count, bool initialise) noexcept
     }
 }
 
-AudioPoint LoudnessLeveller::push(const Stereo& dry, HistorySample& marker, const Stereo& key) noexcept
+AudioPoint LoudnessLeveller::push(const Stereo& dry, const Stereo& key) noexcept
 {
     auto& current = at(index);
     const AudioPoint result = ready[pos];
-    if (pos == 0) marker = readyFrame;
     auto& s = current.signal[pos];
     const double trim = pregain.next();
+    s.history.pregainActive = trim != 1.0;
     s.audio = {};
     for (int ch = 0; ch < channels; ++ch) s.audio[ch] = finiteFloat(dry[ch] * trim);
     const double bound = std::min(commandedCeiling, ceiling.next());
@@ -188,14 +167,9 @@ AudioPoint LoudnessLeveller::push(const Stereo& dry, HistorySample& marker, cons
     s.limiterSpeed = static_cast<float>(limiterSpeed.next());
     s.stereoIndependence = static_cast<float>(limiterIndependence.next());
 
-    current.input += inputMeter.power(dry, channels, coefficients);
-    current.programmePresent |= dry[0] != 0.0f || dry[1] != 0.0f;
     std::array<double, 2> filtered {};
     for (int ch = 0; ch < channels; ++ch)
-    {
         filtered[ch] = adjustedMeter.weighted(s.audio[ch], ch, coefficients);
-        current.programmePower[ch] += filtered[ch] * filtered[ch];
-    }
     if (balance.isActive()) balance.process(s.audio, filtered);
     current.programme[pos] = s.audio;
     if (keyChannels != 0)
@@ -231,9 +205,8 @@ AudioPoint LoudnessLeveller::push(const Stereo& dry, HistorySample& marker, cons
         pos = 0;
         ++index;
         auto& next = at(index);
-        next.input = next.blendTrimDb = 0.0;
-        next.programmePresent = false;
-        next.channelPower = next.programmePower = {};
+        next.blendTrimDb = 0.0;
+        next.channelPower = {};
         next.detectorChannels = 0;
         next.levels = {};
         next.restart = next.reroute = false;
@@ -292,7 +265,6 @@ void LoudnessLeveller::finishHop() noexcept
     profile::Stage stage { &profile::Callback::hopUs };
    #endif
     auto& current = at(index);
-    current.input /= hop;
     auto& linked = current.levels[0];
     linked.cycleTrust = 1.0;
     for (int ch = 0; ch < current.detectorChannels; ++ch)
@@ -371,9 +343,9 @@ double LoudnessLeveller::Curve::gainFor(double level) const noexcept
                           : up * (target - (gate ? std::max(level, threshold) : level));
 }
 
-double LoudnessLeveller::Curve::quietGain(double level) const noexcept
+double LoudnessLeveller::Curve::quietGain(double level, double& blend) const noexcept
 {
-    if (silence < 0.0 && level <= tuning::quietFloorLufs) return 0.0;
+    if (silence < 0.0 && level <= tuning::quietFloorLufs) { blend = 1.0; return 0.0; }
     const double span = target - threshold;
     const double atThreshold = up * span;
     const double blanket = silence >= 0.0 ? silence * span
@@ -385,7 +357,8 @@ double LoudnessLeveller::Curve::quietGain(double level) const noexcept
     // transition. A negative setting may never lift material below the floor.
     const double available = silence < 0.0 ? std::min(width, threshold - tuning::quietFloorLufs) : width;
     const double x = available > 0.0 ? std::clamp((threshold - level) / available, 0.0, 1.0) : 1.0;
-    return atThreshold + x * x * (3.0 - 2.0 * x) * (blanket - atThreshold);
+    blend = x*x*(3.0 - 2.0*x);
+    return atThreshold + blend * (blanket - atThreshold);
 }
 
 double LoudnessLeveller::onsetGainBound(std::int64_t n, int lane, double timbreDb) noexcept
@@ -459,7 +432,7 @@ void LoudnessLeveller::estimate(std::int64_t n, int lane) noexcept
     const double slow = 1.0 - p.speed;
     if (item.restart)
     {
-        state.guardPower = 0.0;
+        state.guardPower = state.silenceMix = 0.0;
         state.valid = false;
         state.quietHops = staleHops;
         state.activeHops = 0;
@@ -471,7 +444,7 @@ void LoudnessLeveller::estimate(std::int64_t n, int lane) noexcept
     double liftBound = std::numeric_limits<double>::infinity();
     double desired = state.correctionDb;
     double localGain = state.correctionDb;
-    double fresh = 0.0, timbreDb = 0.0;
+    double fresh = 0.0, timbreDb = 0.0, quietBlend = 0.0;
     if (hasEvidence)
     {
         fresh = stabilisedPower(level, localPower(n, lane, tuning::pastHops, tuning::previewHops, true));
@@ -508,7 +481,7 @@ void LoudnessLeveller::estimate(std::int64_t n, int lane) noexcept
         state.quietHops = std::min(state.quietHops + 1, staleHops);
         if (level.peak == 0.0 && state.quietHops >= staleHops) state.valid = false;
         if (level.excluded)
-            desired = p.quietGain(lufs(stabilisedPower(level, localPower(n, lane, 1, 1, false)), floorPower));
+            desired = p.quietGain(lufs(stabilisedPower(level, localPower(n, lane, 1, 1, false)), floorPower), quietBlend);
         else if (!state.valid) desired = 0.0;
     }
 
@@ -518,7 +491,10 @@ void LoudnessLeveller::estimate(std::int64_t n, int lane) noexcept
     const double tau = level.excluded ? (0.010 + 0.075 * slow)
                                       * (1.0 + std::min(1.0, std::abs(desired - state.correctionDb) / 48.0))
                                       : fastest * std::pow(slowest / fastest, slow * confidence);
-    state.correctionDb = seed ? desired : state.correctionDb + response(hopSeconds, tau) * (desired - state.correctionDb);
+    const double follow = seed ? 1.0 : response(hopSeconds, tau);
+    state.silenceMix += follow * (quietBlend - state.silenceMix);
+    level.silenceMix = p.gate ? state.silenceMix : 0.0;
+    state.correctionDb = seed ? desired : state.correctionDb + follow * (desired - state.correctionDb);
     if (p.gate && !level.excluded) liftBound = std::min(liftBound, p.up * (p.target - p.threshold));
     state.correctionDb = std::min(state.correctionDb, liftBound);
     // Keep the slow contour on small variations. Correct a fraction of large
@@ -566,7 +542,10 @@ void LoudnessLeveller::render(std::int64_t n) noexcept
         lastRatio[ch] = fromDb((end - middle) / (hop - half));
         boundaryDb[ch] = end;
     }
-    double outPower = 0.0;
+    const double left = item.levels[1].power, right = item.levels[2].power;
+    const double leftShare = left+right > floorPower ? left/(left+right) : 0.5;
+    const double separate = leftShare*item.levels[1].silenceMix + (1.0-leftShare)*item.levels[2].silenceMix;
+    const float silenceMix = static_cast<float>(item.levels[0].silenceMix + item.curve.independence*(separate-item.levels[0].silenceMix));
     for (int i = 0; i < hop; ++i)
     {
         if (i == half) { gain = middleGain; firstRatio = lastRatio; }
@@ -580,27 +559,10 @@ void LoudnessLeveller::render(std::int64_t n) noexcept
             gain[ch] *= firstRatio[ch];
         }
         if (channels == 1) s.audio[1] = 0.0f;
-        outPower += correctedMeter.power(s.audio, channels, coefficients);
+        s.history.beforeCompression = item.programme[i];
+        s.history.silenceMix = silenceMix;
         ready[i] = s;
     }
 
-    const auto meterSlot = static_cast<std::size_t>(n % tuning::meterHops);
-    meterHasProgramme[meterSlot] = item.programmePresent;
-    meterHistory[meterSlot] = { item.input,
-        (item.programmePower[0] + item.programmePower[1]) / hop, outPower / hop };
-    const double sample = static_cast<double>(n) * hop;
-    readyFrame.time = -1.0;
-    const bool excluded = item.curve.independence == 1.0 ? item.levels[1].excluded && item.levels[2].excluded
-                                                        : item.levels[0].excluded;
-    if (sample < nextDisplay && excluded == lastExcluded) return;
-    if (sample >= nextDisplay) nextDisplay += rate / tuning::historyHz;
-    lastExcluded = excluded;
-    std::array<double, 3> power {};
-    for (const auto& entry : meterHistory)
-        for (int k = 0; k < 3; ++k) power[k] += entry[k];
-    const auto count = static_cast<double>(std::min<std::int64_t>(n + 1, tuning::meterHops));
-    const auto level = [&](int k) { return static_cast<float>(lufs(power[k] / count, floorPower)); };
-    readyFrame = { sample / rate, level(0), level(1), level(2), excluded, 0.0f,
-                   std::find(meterHasProgramme.begin(), meterHasProgramme.end(), true) != meterHasProgramme.end() };
 }
 }

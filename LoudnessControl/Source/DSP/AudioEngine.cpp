@@ -14,8 +14,7 @@ void AudioEngine::prepare(double rate, int /*maximumBlockSize*/, int channelCoun
     const int hop = 2 * std::max(1, static_cast<int>(std::lround(rate * tuning::controlHopSeconds * 0.5)));
     leveller.prepare(rate, channels, hop);
     limiter.prepare(rate, channels, std::max(tuning::peakTaps, tile));
-    // At most one source marker per hop. Include both ring endpoints.
-    pending.resize(static_cast<std::size_t>((limiter.latency() + hop-1) / hop + 2));
+    outputMeter.prepare(rate, hop, channels, leveller.weighting());
     dryDelay.resize(static_cast<std::size_t>(leveller.latency() + limiter.latency()));
     emergencyDecay = std::exp(-1.0 / (rate * tuning::emergencyReleaseSeconds));
     reserve = fromDb(-tuning::peakReserveDb);
@@ -29,10 +28,9 @@ void AudioEngine::reset() noexcept
     limiter.reset();
     std::fill(dryDelay.begin(), dryDelay.end(), Stereo {});
     delayPos = 0;
-    frameRead = frameWrite = 0;
-    clock = firstHistoryClock = 0;
-    transportStopped = false;
-    intervalGain = 1.0;
+    clock = 0;
+    firstHistoryClock = static_cast<unsigned>(getLatencySamples());
+    outputMeter.reset();
     recentPeak = {};
     emergencyGain.fill(1.0);
     firstBlock = true;
@@ -43,7 +41,6 @@ void AudioEngine::releaseResources() noexcept
     leveller = {};
     limiter = {};
     std::vector<Stereo>().swap(dryDelay);
-    std::vector<TimedFrame>().swap(pending);
     delayPos = channels = 0;
     firstBlock = true;
 }
@@ -55,6 +52,8 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
     if (dryDelay.empty() || channelCount != channels || samples <= 0) return;
     const int keys = p.sidechain && sidechain != nullptr && (sidechainChannels == 1 || sidechainChannels == 2)
                    ? sidechainChannels : 0;
+    const auto playback = history.playback();
+    const auto latency = static_cast<unsigned>(getLatencySamples());
     limiter.beginBlock(samples);
     leveller.setDetectorChannels(keys, firstBlock);
     leveller.setParameters(p, firstBlock);
@@ -78,17 +77,10 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
         dryDelay[delayPos] = input;
         if (++delayPos == getLatencySamples()) delayPos = 0;
 
-        HistorySample marker {};
-        marker.time = -1.0;
         Stereo key {};
         for (int ch = 0; ch < keys; ++ch)
             key[ch] = std::isfinite(sidechain[ch][i]) ? sidechain[ch][i] : 0.0f;
-        const auto limited = limiter.push(leveller.push(input, marker, key));
-        if (marker.time >= 0.0)
-        {
-            pending[frameWrite] = { clock + static_cast<unsigned>(limiter.latency()), marker };
-            if (++frameWrite == pending.size()) frameWrite = 0;
-        }
+        const auto limited = limiter.push(leveller.push(input, key));
         auto wet = limited.audio;
         const double mix = bypass.next();
         if (mix == 1.0) wet = dry;
@@ -108,6 +100,8 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
         const double shared = std::min(emergencyGain[0], emergencyGain[1]);
         const double dryAmount = dryMix.next();
         const double monitor = deltaMix.next();
+        Stereo audible {};
+        double limiterGain = 1.0;
         for (int ch = 0; ch < channels; ++ch)
         {
             const double guard = (1.0-limited.independence)*shared + limited.independence*emergencyGain[ch];
@@ -121,23 +115,16 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
             const double dryRef = std::abs(dry[ch]), before = std::abs(limited.before[ch]);
             const double reference = (1.0-dryAmount)*((1.0-mix)*before + mix*dryRef) + dryAmount*dryRef;
             const double actual = (1.0-dryAmount)*((1.0-mix)*std::abs(limited.audio[ch]) + mix*dryRef)*gain + dryAmount*dryRef;
-            if (clock >= firstHistoryClock && actual < intervalGain * reference) intervalGain = actual / reference;
+            if (actual < limiterGain * reference) limiterGain = actual / reference;
 
             // The residual includes the whole signal path and final mix. Keep
-            // monitoring downstream of both dynamics detection and programme meters.
+            // the subtraction downstream of both dynamics detectors.
             if (monitor > 0.0) audio[ch][i] = finiteFloat(audio[ch][i] - monitor*dry[ch]);
+            audible[ch] = audio[ch][i];
         }
-        if (frameRead != frameWrite && pending[frameRead].due == clock)
-        {
-            auto frame = pending[frameRead].frame;
-            if (intervalGain < 1.0 - 2.0*std::numeric_limits<float>::epsilon())
-                frame.limiterReductionDb = static_cast<float>(-20.0 * std::log10(std::max(intervalGain, 1.0e-38)));
-            // Some hosts keep rendering silent blocks after Stop. Preserve the
-            // last visible history while still displaying live monitored input.
-            const bool idle = transportStopped && !frame.programmePresent && frame.limiterReductionDb == 0.0f;
-            if (idle || (clock >= firstHistoryClock && history.publish(frame))) intervalGain = 1.0;
-            if (++frameRead == pending.size()) frameRead = 0;
-        }
+        if (clock >= firstHistoryClock && playback != Playback::stopped)
+            outputMeter.push(dry, limited.history.beforeCompression, limited.before, audible,
+                             (1.0-dryAmount)*(1.0-mix), limited.history, limiterGain, clock-latency, history, playback);
         ++clock;
     }
 }

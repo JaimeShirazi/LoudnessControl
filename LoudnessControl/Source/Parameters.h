@@ -10,7 +10,7 @@ namespace loudness::parameters
 // These are actual parameter units, not normalised host values.
 enum class DialId { target, speed, downward, upward, silence, pregain, limiterTarget, limiterSpeed,
                     silenceCompress, stereoIndependence, spectralIndependence, dryMix };
-enum class ToggleId { silenceEnabled, limiterEnabled, limiterSpeedLinked, sidechain, silenceCompressLinked };
+enum class ToggleId { silenceEnabled, limiterEnabled, limiterSpeedLinked, sidechain, silenceCompressLinked, bandwidthExtension };
 
 struct DialSpec
 {
@@ -44,12 +44,13 @@ struct ToggleSpec
     int versionHint = 1;
 };
 
-inline constexpr std::array<ToggleSpec, 5> toggles {{
+inline constexpr std::array<ToggleSpec, 6> toggles {{
     { "silenceEnabled",    "Silence Threshold Enabled", true },
     { "limiterEnabled",    "Limiter Enabled",           true },
     { "limiterSpeedLinked", "Limiter Speed Linked",     true },
     { "sidechain",         "Sidechain",                 false, 2 },
-    { "silenceCompressLinked", "Silence Compression Linked", true, 3 }
+    { "silenceCompressLinked", "Silence Compression Linked", true, 3 },
+    { "bandwidthExtension", "Generate Missing Bandwidth", true, 4 }
 }};
 
 constexpr const DialSpec& spec(DialId id) noexcept { return dials[static_cast<std::size_t>(id)]; }
@@ -82,5 +83,6 @@ struct Values
     float stereoIndependence = 0.0f, spectralIndependence = 0.0f, dryMix = 0.0f;
     bool silenceCompressLinked = true;
     bool deltaMonitoring = false;
+    bool bandwidthExtension = true;
 };
 }

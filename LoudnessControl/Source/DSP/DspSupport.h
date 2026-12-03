@@ -19,12 +19,42 @@ inline double filterSample(double input, const BiquadCoefficients& c, std::array
 
 using Stereo = std::array<float, 2>;
 
+struct KWeighting
+{
+    using Coefficients = std::array<BiquadCoefficients, 2>;
+    std::array<std::array<double, 2>, 2> shelf {}, highPass {};
+
+    double weighted(double x, int ch, const Coefficients& c) noexcept
+    {
+        return filterSample(filterSample(x, c[0], shelf[ch]), c[1], highPass[ch]);
+    }
+
+    double power(const Stereo& x, int channels, const Coefficients& c) noexcept
+    {
+        double sum = 0.0;
+        for (int ch = 0; ch < channels; ++ch)
+        {
+            const double y = weighted(x[ch], ch, c);
+            sum += y*y;
+        }
+        return sum;
+    }
+};
+
+struct HistoryTap
+{
+    Stereo beforeCompression {};
+    float silenceMix = 0.0f;
+    bool pregainActive = false;
+};
+
 struct AudioPoint
 {
     Stereo audio {};
     float ceiling = 0.0f;       // linear amplitude; zero disables limiting
     float limiterSpeed = 0.0f;  // 0..1
     float stereoIndependence = 0.0f;
+    HistoryTap history {};
 };
 
 inline double fromDb(double db) noexcept { return std::pow(10.0, db / 20.0); }

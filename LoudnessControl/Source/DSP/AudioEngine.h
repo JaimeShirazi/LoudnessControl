@@ -2,6 +2,7 @@
 
 #include "LoudnessLeveller.h"
 #include "PeakLimiter.h"
+#include "OutputHistoryMeter.h"
 
 namespace loudness::dsp
 {
@@ -16,9 +17,8 @@ public:
     void discardHistoryBeforeNow() noexcept
     {
         firstHistoryClock = clock + static_cast<unsigned>(getLatencySamples());
-        intervalGain = 1.0;
+        outputMeter.reset();
     }
-    void setTransportStopped(bool stopped) noexcept { transportStopped = stopped; }
     void releaseResources() noexcept;
 
     // JUCE's AudioBuffer and the planar entry point share the same sample clock.
@@ -37,11 +37,8 @@ public:
     int getLatencySamples() const noexcept { return static_cast<int>(dryDelay.size()); }
 
 private:
-    struct TimedFrame { std::uint64_t due; HistorySample frame; };
-    std::vector<TimedFrame> pending;
-    std::size_t frameRead = 0, frameWrite = 0;
+    OutputHistoryMeter outputMeter;
     std::uint64_t clock = 0, firstHistoryClock = 0;
-    double intervalGain = 1.0;
     LoudnessLeveller leveller;
     PeakLimiter limiter;
     std::vector<Stereo> dryDelay;
@@ -49,6 +46,6 @@ private:
     int delayPos = 0, channels = 0, fadeSamples = 1;
     std::array<double, 2> recentPeak {}, emergencyGain {1.0, 1.0};
     double emergencyDecay = 0.0, reserve = 1.0;
-    bool firstBlock = true, transportStopped = false;
+    bool firstBlock = true;
 };
 }

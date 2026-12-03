@@ -1,6 +1,6 @@
 #pragma once
 
-#include "UiCommon.h"
+#include "ControlHelp.h"
 #include <functional>
 
 namespace loudness::ui
@@ -16,6 +16,11 @@ public:
         : dialog(fonts)
     {
         addAndMakeVisible(dialog);
+        ControlHelp::describe(dialog.scale, helpText::scale);
+        ControlHelp::describe(dialog.dismiss, helpText::done);
+       #if LOUDNESS_PROFILE
+        ControlHelp::describe(dialog.copyTimings, helpText::timings);
+       #endif
         dialog.scale.onValueChange = [this]
         {
             dialog.repaint();

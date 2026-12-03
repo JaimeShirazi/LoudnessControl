@@ -120,6 +120,7 @@ PeakLimiter::Output PeakLimiter::push(const AudioPoint& input) noexcept
     const double mix = clipEnabled.next() * x * x * (3.0 - 2.0*x);
     const double peak = std::max(std::abs(input.audio[0]), std::abs(input.audio[1]));
     s.before = input.audio;
+    s.history = input.history;
     s.independence = input.stereoIndependence;
     const double linkedClip = mix > 0.0 ? safeGain(peak, lastCeiling) : 1.0;
     const double u = static_cast<double>(pos) / size;
@@ -413,6 +414,7 @@ void PeakLimiter::render(std::int64_t n) noexcept
     {
         const auto& s = t.points[i];
         ready[i].before = s.before;
+        ready[i].history = s.history;
         ready[i].independence = s.independence;
         for (int ch = 0; ch < channels; ++ch)
         {

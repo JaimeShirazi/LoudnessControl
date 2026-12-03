@@ -50,6 +50,11 @@ LoudnessControlAudioProcessorEditor::LoudnessControlAudioProcessorEditor (Loudne
 {
     if (auto* localSidechain = p.getEditorOnlySidechain())
         view.bindEditorOnlySidechain(*localSidechain);
+    if (auto* generator = p.getEditorOnlyBandwidthExtension())
+        view.bindEditorOnlyBandwidthExtension(*generator);
+    auto& delta = view.getDeltaButton();
+    delta.setToggleState(p.isDeltaMonitoringEnabled(), juce::dontSendNotification);
+    delta.onClick = [this, &p] { p.setDeltaMonitoringEnabled(view.getDeltaButton().getToggleState()); };
     addAndMakeVisible(view);
     setResizable(true, true);
     setResizeLimits(320, 260, 4096, 4096);

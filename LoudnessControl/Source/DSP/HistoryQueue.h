@@ -7,25 +7,18 @@
 
 namespace loudness::dsp
 {
-// A single aligned measurement frame. Levels are finite LUFS values; map
-// silence/non-finite meter results to a finite display floor before publishing.
-// output is after loudness correction, BEFORE the optional peak limiter.
-// time is in seconds on the current audio processing stream's timeline.
+// All three K-weighted taps share one trailing window on the output clock.
+// Output includes limiting, dry mix, host bypass and Delta audition.
 struct HistorySample
 {
-    double time;
-    float input, adjusted, output;
-    // Actual DSP exclusion state, held until the next measurement frame.
-    // False when the silence detector is disabled.
-    bool excludedFromWindow = false;
-    // Positive dB of peak limiter attenuation since the preceding frame,
-    // including this timestamp. Zero for unaffected audio, silence or dry bypass.
-    float limiterReductionDb = 0.0f;
-    // True if the displayed programme meter window contains actual input.
-    // Filter ring-out in digital silence should not set the plot's scale.
-    bool programmePresent = true;
-    bool followsDrop = false;   // missing measurements before this one
+    double time = 0.0;
+    float beforeCompression = 0.0f, afterCompression = 0.0f, output = 0.0f;
+    float limiterReductionDb = 0.0f; // Maximum attenuation since the previous frame.
+    float silenceMix = 0.0f, pregainMix = 0.0f;
+    bool programmePresent = false, followsDrop = false;
 };
+
+enum class Playback : std::uint32_t { unknown, playing, stopped };
 
 // Single producer (audio processing/lifecycle), single consumer (editor timer).
 // No allocations or locks in the producer. A full queue drops new frames.
@@ -56,6 +49,9 @@ public:
     {
         return stream.load(std::memory_order_acquire);
     }
+
+    void setPlayback(Playback value) noexcept { transport.store(value, std::memory_order_release); }
+    Playback playback() const noexcept { return transport.load(std::memory_order_acquire); }
 
     // A false return means the visualization dropped a frame, not an audio error.
     bool publish(HistorySample sample) noexcept
@@ -99,6 +95,7 @@ private:
     static constexpr std::uint32_t storageSize = capacity + 1;
     static_assert(std::atomic<std::uint32_t>::is_always_lock_free,
                   "History transport requires lock-free 32-bit atomics");
+    std::atomic<Playback> transport { Playback::unknown };
     bool droppedSincePublish = false;  // producer only
     std::array<Frame, storageSize> frames {};
     std::atomic<std::uint32_t> readIndex { 0 }, writeIndex { 0 }, stream { 0 };

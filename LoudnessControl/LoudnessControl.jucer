@@ -48,11 +48,13 @@
         <FILE id="LcBaCp" name="SpectralBalance.cpp" compile="1" resource="0" file="Source/DSP/SpectralBalance.cpp"/>
         <FILE id="LcBwHd" name="BandwidthExtension.h" compile="0" resource="0" file="Source/DSP/BandwidthExtension.h"/>
         <FILE id="LcBwCp" name="BandwidthExtension.cpp" compile="1" resource="0" file="Source/DSP/BandwidthExtension.cpp"/>
+        <FILE id="LcOutM" name="OutputHistoryMeter.h" compile="0" resource="0" file="Source/DSP/OutputHistoryMeter.h"/>
         <FILE id="LcHisQ" name="HistoryQueue.h" compile="0" resource="0" file="Source/DSP/HistoryQueue.h"/>
         <FILE id="LcTrcH" name="PerformanceTrace.h" compile="0" resource="0"
               file="Source/DSP/PerformanceTrace.h"/>
       </GROUP>
       <GROUP id="{5092F9D4-5861-FF0F-78AF-28E6343FF639}" name="UI">
+        <FILE id="LcHelp" name="ControlHelp.h" compile="0" resource="0" file="Source/UI/ControlHelp.h"/>
         <FILE id="DgVE7w" name="ControlGroup.h" compile="0" resource="0" file="Source/UI/ControlGroup.h"/>
         <FILE id="jDxaXV" name="GroupBase.h" compile="0" resource="0" file="Source/UI/GroupBase.h"/>
         <FILE id="n87Hqb" name="HistoryData.h" compile="0" resource="0" file="Source/UI/HistoryData.h"/>

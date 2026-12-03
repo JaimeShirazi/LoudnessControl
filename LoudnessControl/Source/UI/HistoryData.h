@@ -4,10 +4,11 @@
 #include "../DSP/DspTuning.h"
 #include <algorithm>
 #include <cmath>
+#include <deque>
 
 namespace loudness::ui::history
 {
-// Geometry helpers only; no loudness or gain calculation belongs in the UI.
+// Display geometry and presentation timing. Signal measurements arrive from the DSP.
 using Sample = dsp::HistorySample;
 
 inline Sample interpolate(const Sample& a, const Sample& b, double t) noexcept
@@ -17,8 +18,9 @@ inline Sample interpolate(const Sample& a, const Sample& b, double t) noexcept
         return static_cast<float>(x + (static_cast<double>(y) - x) * t);
     };
     return { a.time + (b.time - a.time) * t,
-             mix(a.input, b.input), mix(a.adjusted, b.adjusted), mix(a.output, b.output),
-             a.excludedFromWindow, b.limiterReductionDb, a.programmePresent || b.programmePresent };
+             mix(a.beforeCompression, b.beforeCompression), mix(a.afterCompression, b.afterCompression),
+             mix(a.output, b.output), b.limiterReductionDb, mix(a.silenceMix, b.silenceMix),
+             mix(a.pregainMix, b.pregainMix), a.programmePresent || b.programmePresent };
 }
 
 // Split a linearly interpolated segment exactly where correction changes sign.
@@ -27,12 +29,12 @@ inline Sample interpolate(const Sample& a, const Sample& b, double t) noexcept
 template <typename Callback>
 void splitAtCorrectionCrossing(const Sample& a, const Sample& b, Callback&& callback)
 {
-    const double da = static_cast<double>(a.output) - a.adjusted;
-    const double db = static_cast<double>(b.output) - b.adjusted;
+    const double da = static_cast<double>(a.afterCompression) - a.beforeCompression;
+    const double db = static_cast<double>(b.afterCompression) - b.beforeCompression;
     if ((da < 0.0 && db > 0.0) || (da > 0.0 && db < 0.0))
     {
         auto crossing = interpolate(a, b, da / (da - db));
-        crossing.output = crossing.adjusted;
+        crossing.afterCompression = crossing.beforeCompression;
         callback(a, crossing);
         callback(crossing, b);
     }
@@ -40,7 +42,15 @@ void splitAtCorrectionCrossing(const Sample& a, const Sample& b, Callback&& call
         callback(a, b);
 }
 
-inline constexpr double windowSeconds = 10.0;
+struct EdgeOffsets { float upward, downward; };
+
+inline EdgeOffsets edgeOffsets(const Sample& point, float limiter) noexcept
+{
+    const float gain = point.afterCompression-point.beforeCompression;
+    return { std::max(0.0f, gain), limiter + std::max(0.0f, -gain) };
+}
+
+inline constexpr double windowSeconds = 7.5;
 inline constexpr double maximumGap = 0.25;
 
 // The right edge follows audio time with a small display-only reservoir.
@@ -86,7 +96,7 @@ struct LevelRange
     void include(const Sample& s) noexcept
     {
         if (!s.programmePresent) return;
-        for (float v : { s.input, s.adjusted, s.output })
+        for (float v : { s.beforeCompression, s.afterCompression, s.output })
             if (v > static_cast<float>(dsp::tuning::estimatorFloorLufs) + 0.01f)
             {
                 hasProgramme = true;
@@ -141,7 +151,7 @@ struct Scale
 };
 
 // Both render passes use exactly the visible portion of each contiguous segment.
-// Reduction belongs to (a.time, b.time], and exclusion is held from a.time.
+// Limiter reduction belongs to (a.time, b.time].
 template <typename Samples, typename Callback>
 void visibleSegments(const Samples& samples, double right, Callback&& visit)
 {
@@ -157,19 +167,96 @@ void visibleSegments(const Samples& samples, double right, Callback&& visit)
     }
 }
 
-// Intersect the input trace with equally spaced screen columns. A shared vertex
-// is owned by the interval to its right, so dots never double up at a join.
-template <typename Callback>
-void dotColumns(float origin, float x0, float x1, float y0, float y1, Callback&& draw)
+
+enum class Display { graph, waitingForPlayback, waitingForSignal };
+inline constexpr int refreshRate = static_cast<int>(dsp::tuning::historyHz);
+
+// Message-thread state, independent of the wall-clock timer and drawing surface.
+class Timeline
 {
-    if (x1 <= x0) return;
-    constexpr float pitch = 5.0f;
-    const int first = static_cast<int>(std::ceil((x0 - origin) / pitch));
-    for (int k = first; ; ++k)
+public:
+    struct Update { bool repaint = false; std::uint32_t drained = 0; double interval = 0.0; };
+    Update advance(double wall, float newTarget, dsp::HistoryQueue& queue, bool visible = true)
     {
-        const float x = origin + static_cast<float>(k) * pitch;
-        if (x >= x1) break;
-        draw(x, y0 + (y1 - y0) * ((x - x0) / (x1 - x0)));
+        Update result;
+        result.interval = lastTick > 0.0 ? std::max(0.0, wall-lastTick) : 0.0;
+        lastTick = wall;
+        const auto oldDisplay = display;
+        const bool guideChanged = target != newTarget;
+        target = newTarget;
+        const auto playback = queue.playback();
+        bool received = false;
+        double batchStart = -1.0;
+        dsp::HistoryQueue::Frame frame {};
+        while (result.drained < dsp::HistoryQueue::capacity && queue.tryPop(frame))
+        {
+            ++result.drained;
+            if (frame.stream != queue.currentStream() || playback == dsp::Playback::stopped) continue;
+            const auto& s = frame.sample;
+            if (!std::isfinite(s.time) || !std::isfinite(s.beforeCompression) || !std::isfinite(s.afterCompression)
+                || !std::isfinite(s.output) || !std::isfinite(s.limiterReductionDb)
+                || !std::isfinite(s.silenceMix) || !std::isfinite(s.pregainMix)) continue;
+            if (frame.stream != stream)
+            {
+                if (!s.programmePresent) continue;
+                samples.clear();
+                clock = {};
+                stream = frame.stream;
+                batchStart = -1.0;
+            }
+            if ((samples.empty() && !s.programmePresent) || (!samples.empty() && s.time <= samples.back().time)) continue;
+            if (batchStart < 0.0) batchStart = s.time;
+            samples.push_back(s);
+            received = true;
+        }
+        if (received)
+        {
+            const auto newest = samples.back().time;
+            const auto oldest = newest - windowSeconds - 2.0*maximumGap;
+            while (samples.size() > 1 && samples[1].time <= oldest) samples.pop_front();
+            lastArrival = wall;
+            timeout = std::clamp(3.0*(newest-batchStart+1.0/refreshRate), 0.35, 3.0);
+        }
+        const bool current = !samples.empty() && stream == queue.currentStream();
+        const bool fresh = current && wall-lastArrival <= timeout;
+        display = playback == dsp::Playback::stopped ? Display::waitingForPlayback
+                : fresh ? Display::graph
+                : playback == dsp::Playback::playing && current ? Display::waitingForPlayback
+                : Display::waitingForSignal;
+        result.repaint = guideChanged || display != oldDisplay;
+        if (display != Display::graph) return result;
+
+        const auto previousTime = clock.time;
+        if (oldDisplay != Display::graph) clock.lastWall = wall;
+        clock.advance(wall, samples.back().time);
+        if (!visible || (!received && clock.time == previousTime && !guideChanged)) return result;
+        LevelRange range(target);
+        visibleSegments(samples, clock.time, [&](const auto& a, const auto& b, float reduction)
+        {
+            const auto include = [&](const auto& point)
+            {
+                range.include(point);
+                const auto edges = edgeOffsets(point, reduction);
+                range.reduction = std::max({ range.reduction, edges.upward, edges.downward });
+            };
+            include(a);
+            include(b);
+        });
+        // Restart the smoother from its frozen bounds without accumulating idle time.
+        const double dt = oldDisplay == Display::graph ? std::min(result.interval, 0.10) : 0.0;
+        scale.advance(range, dt);
+        result.repaint = true;
+        return result;
     }
-}
+
+    float target = -14.0f;
+    Display display = Display::waitingForSignal;
+    std::deque<Sample> samples;
+    PresentationClock clock;
+    Scale scale;
+
+private:
+    double lastTick = 0.0, lastArrival = -1.0, timeout = 0.35;
+    std::uint32_t stream = 0;
+};
 }

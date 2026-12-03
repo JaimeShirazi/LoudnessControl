@@ -178,6 +178,7 @@ void SpectralBalance::reset() noexcept
         }
     }
     if constexpr (tuning::enableBandwidthExtension) extension.reset();
+    generatorWasActive = false;
     enable.set(0.0, 1, true);
     running = false;
     minAge = position = 0;
@@ -188,6 +189,11 @@ void SpectralBalance::setParameters(const parameters::Values& p) noexcept
     amount = std::clamp(p.spectralIndependence * 0.01, 0.0, 1.0);
     independence = std::clamp(p.stereoIndependence * 0.01, 0.0, 1.0);
     speed = std::clamp(p.speed * 0.01, 0.0, 1.0);
+    if constexpr (tuning::enableBandwidthExtension)
+    {
+        generatorWanted = p.bandwidthExtension;
+        generatorMix.set(generatorWanted ? 1.0 : 0.0, fadeSamples, !running);
+    }
     if (amount > 0.0) running = true;
     if (!running) return;
     // With the gate disabled, use a conservative target-relative floor for learning EQ.
@@ -204,7 +210,7 @@ void SpectralBalance::collect(Analysis& a, double x) noexcept
         if (!a.tree[j].push(x, low, high)) return;
         a.power[j] += high*high;
         if constexpr (tuning::enableBandwidthExtension)
-            if (j == pitchTap) a.pitch.push(low);
+            if (generatorWanted && j == pitchTap) a.pitch.push(low);
         x = low;
     }
     a.power[splits] += x*x;
@@ -214,6 +220,23 @@ void SpectralBalance::process(Stereo& programme, std::array<double, 2>& weighted
 {
     const double wet = enable.next();
     if (amount == 0.0 && wet == 0.0) { reset(); return; }
+    const double generated = tuning::enableBandwidthExtension ? generatorMix.next() : 0.0;
+    if constexpr (tuning::enableBandwidthExtension)
+    {
+        if (generatorWasActive && generated == 0.0)
+        {
+            extension.reset();
+            for (auto& a : analysis) a.pitch = {};
+            // A later enable must learn sends from the current material.
+            for (auto& profile : profiles) { profile.lowSend = 0.0; profile.trebleSend = {}; }
+            for (auto& eq : equalisers)
+            {
+                eq.lowSend.set(0.0, 1, true);
+                for (auto& send : eq.trebleSend) send.set(0.0, 1, true);
+            }
+        }
+        generatorWasActive = generated > 0.0;
+    }
     for (int ch = 0; ch < channels; ++ch)
     {
         auto& a = analysis[ch];
@@ -233,7 +256,8 @@ void SpectralBalance::process(Stereo& programme, std::array<double, 2>& weighted
         }
         x *= eq.base.next();
         if constexpr (tuning::enableBandwidthExtension)
-            x += extension.generate(input, ch, eq.lowSend.next(), { eq.trebleSend[0].next(), eq.trebleSend[1].next() });
+            if (generated > 0.0)
+                x += generated*extension.generate(input, ch, eq.lowSend.next(), { eq.trebleSend[0].next(), eq.trebleSend[1].next() });
         const double delta = wet * (x - input);
         const double shapedK = dryK + filterSample(filterSample(delta, kWeight[0], eq.deltaK[0]), kWeight[1], eq.deltaK[1]);
         a.dry += dryK * dryK; a.wet += shapedK * shapedK;
@@ -254,7 +278,7 @@ void SpectralBalance::update() noexcept
         auto& a = analysis[ch];
         double periodic = 0.0;
         if constexpr (tuning::enableBandwidthExtension)
-            if (a.dry / interval > gatePower * 0.1) periodic = a.pitch.periodicity(pitchWindow, shortestLag, longestLag);
+            if (generatorWanted && a.dry / interval > gatePower * 0.1) periodic = a.pitch.periodicity(pitchWindow, shortestLag, longestLag);
         for (int j = 0; j <= splits; ++j)
         {
             a.power[j] *= powerScale[j];
@@ -351,6 +375,7 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, double dry, do
         error[j] = edge * credibility * std::clamp(residual, -12.0 + 8.0*presence, 16.0);
         if constexpr (tuning::enableBandwidthExtension)
         {
+            if (!generatorWanted) continue;
             // Check each receiving octave on its own. Energy just below a
             // cutoff must not conceal the empty octave immediately above it.
             const double deficit = smooth((db - std::max(0.0, error[j]) - 3.0) / 12.0);
@@ -372,7 +397,7 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, double dry, do
     }
     if constexpr (tuning::enableBandwidthExtension)
     {
-        const double send = activity * confidence * amount * amount;
+        const double send = generatorWanted ? activity * confidence * amount * amount : 0.0;
         const double low = 0.60 * send * periodic * smooth(bassDonor / 0.18) * bassDeficit;
         const auto followSend = [this](double& current, double destination)
         {

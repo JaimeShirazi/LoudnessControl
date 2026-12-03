@@ -86,6 +86,37 @@ namespace icons
         return outline(p);
     }
 
+    inline juce::Path question()
+    {
+        juce::Path hook;
+        hook.startNewSubPath(6.5f, 7.5f);
+        hook.cubicTo(7.0f, 0.0f, 19.0f, 0.5f, 18.0f, 8.0f);
+        hook.cubicTo(17.7f, 11.8f, 11.8f, 11.7f, 11.8f, 16.0f);
+        auto p = outline(hook, 2.6f);
+        p.addEllipse(10.2f, 19.0f, 3.2f, 3.2f);
+        return p;
+    }
+
+    inline juce::Path wand()
+    {
+        juce::Path rod;
+        rod.startNewSubPath(3.0f, 21.0f);
+        rod.lineTo(15.0f, 9.0f);
+        auto p = outline(rod, 3.0f);
+        const auto sparkle = [&p](float x, float y, float r)
+        {
+            p.startNewSubPath(x, y-r);
+            p.lineTo(x+0.27f*r, y-0.27f*r); p.lineTo(x+r, y);
+            p.lineTo(x+0.27f*r, y+0.27f*r); p.lineTo(x, y+r);
+            p.lineTo(x-0.27f*r, y+0.27f*r); p.lineTo(x-r, y);
+            p.lineTo(x-0.27f*r, y-0.27f*r); p.closeSubPath();
+        };
+        sparkle(17.0f, 5.0f, 4.0f);
+        sparkle(8.0f, 5.3f, 2.5f);
+        sparkle(20.0f, 13.5f, 2.5f);
+        return p;
+    }
+
     inline juce::Path gear()
     {
         juce::Path p;
