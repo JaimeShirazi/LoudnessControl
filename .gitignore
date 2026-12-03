@@ -95,7 +95,7 @@ Desktop.ini
 # =========================
 # For CMake
 # =========================
-/build/
-/out/
-/CMakeUserPresets.json
-/.vs/
+/LoudnessControl/build/
+/LoudnessControl/out/
+/LoudnessControl/CMakeUserPresets.json
+/LoudnessControl/.vs/
