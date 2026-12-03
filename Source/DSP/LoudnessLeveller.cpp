@@ -87,7 +87,8 @@ void LoudnessLeveller::prepare(double sampleRate, int channelCount, int hopSampl
     const double damp = h / 0.5003270373238773, norm = 1.0 + damp + h*h;
     coefficients[1] = { 1.0, -2.0, 1.0, 2.0 * (h*h - 1.0) / norm, (1.0 - damp + h*h) / norm };
     spectral.prepare(rate, channels, hop, coefficients);
-    balance.prepare(rate, channels, coefficients);
+    balance.prepare(rate, channels, hop, coefficients);
+    programmeK.resize(static_cast<std::size_t>(hop));
     for (auto& item : timeline)
     {
         item.signal.resize(static_cast<std::size_t>(hop));
@@ -104,6 +105,7 @@ void LoudnessLeveller::reset() noexcept
     keyChannels = transitionLeft = 0;
     spectral.reset();
     balance.reset();
+    balanceDirty = true;
     for (auto& item : timeline)
     {
         item.blendTrimDb = item.regularTrimDb = 0.0;
@@ -113,7 +115,7 @@ void LoudnessLeveller::reset() noexcept
         item.restart = item.reroute = false;
     }
     std::fill(ready.begin(), ready.end(), AudioPoint {});
-    pos = 0; index = 0;
+    pendingStart = pos = 0; index = 0;
     fullPath = regularPath = {};
     fullPath.lastApplied.fill(1.0);
     fullPath.transition = fullPath.lastApplied;
@@ -137,7 +139,8 @@ void LoudnessLeveller::setParameters(const parameters::Values& p, bool initialis
     const double stereo = std::clamp(p.stereoIndependence * 0.01, 0.0, 1.0);
     independence.set(stereo, automationHops, initialise);
     limiterIndependence.set(stereo, automationSamples, initialise);
-    balance.setParameters(p);
+    balanceParameters = p;
+    balanceDirty = true;
     gate = p.silenceEnabled;
     limiterOn = p.limiterEnabled;
 }
@@ -145,6 +148,7 @@ void LoudnessLeveller::setParameters(const parameters::Values& p, bool initialis
 void LoudnessLeveller::setDetectorChannels(int count, bool initialise) noexcept
 {
     if (count == keyChannels) return;
+    finishPending();
     keyChannels = count;
     keyMeter = {};
     for (auto& cycle : cycles) cycle.reset();
@@ -169,30 +173,19 @@ AudioPoint LoudnessLeveller::push(const Stereo& dry, const Stereo& key) noexcept
     s.limiterSpeed = static_cast<float>(limiterSpeed.next());
     s.stereoIndependence = static_cast<float>(limiterIndependence.next());
 
-    std::array<double, 2> filtered {};
+    if (pos == pendingStart && balanceDirty)
+    {
+        balance.setParameters(balanceParameters);
+        balanceDirty = false;
+    }
     for (int ch = 0; ch < channels; ++ch)
-        filtered[ch] = adjustedMeter.weighted(s.audio[ch], ch, coefficients);
-    if (balance.isActive()) balance.process(s.audio, filtered);
+        programmeK[pos][ch] = adjustedMeter.weighted(s.audio[ch], ch, coefficients);
     current.programme[pos] = s.audio;
     if (keyChannels != 0)
     {
         s.audio = {};
         for (int ch = 0; ch < keyChannels; ++ch)
-        {
             s.audio[ch] = finiteFloat(key[ch] * trim);
-            filtered[ch] = keyMeter.weighted(s.audio[ch], ch, coefficients);
-        }
-    }
-    const int detectorChannels = keyChannels != 0 ? keyChannels : channels;
-    current.detectorChannels = std::max(current.detectorChannels, detectorChannels);
-    for (int ch = 0; ch < detectorChannels; ++ch)
-    {
-        const double y = filtered[ch];
-        const double square = y * y;
-        current.channelPower[ch] += square;
-        auto& channel = current.levels[ch + 1];
-        channel.peak = std::max(channel.peak, std::abs(static_cast<double>(s.audio[ch])));
-        cycles[ch].observe(y, square, shortestCycle, longestCycle, cycleAgreement);
     }
     if (pos == hop / 2)
     {
@@ -203,8 +196,9 @@ AudioPoint LoudnessLeveller::push(const Stereo& dry, const Stereo& key) noexcept
 
     if (++pos == hop)
     {
+        finishPending();
         finishHop();
-        pos = 0;
+        pendingStart = pos = 0;
         ++index;
         auto& next = at(index);
         next.blendTrimDb = next.regularTrimDb = 0.0;
@@ -214,6 +208,33 @@ AudioPoint LoudnessLeveller::push(const Stereo& dry, const Stereo& key) noexcept
         next.restart = next.reroute = false;
     }
     return result;
+}
+
+void LoudnessLeveller::finishPending() noexcept
+{
+    if (pendingStart == pos) return;
+    auto& current = at(index);
+    // The acquisition hop is already buffered before the leveller can classify
+    // it. Use these same samples for spectral preview and loudness matching.
+    if (balance.isActive())
+        balance.process(current.programme.data()+pendingStart, programmeK.data()+pendingStart, pos-pendingStart);
+    const int detectorChannels = keyChannels != 0 ? keyChannels : channels;
+    current.detectorChannels = std::max(current.detectorChannels, detectorChannels);
+    for (int i = pendingStart; i < pos; ++i)
+    {
+        auto& s = current.signal[i];
+        if (keyChannels == 0) s.audio = current.programme[i];
+        for (int ch = 0; ch < detectorChannels; ++ch)
+        {
+            const double y = keyChannels == 0 ? programmeK[i][ch] : keyMeter.weighted(s.audio[ch], ch, coefficients);
+            const double square = y*y;
+            current.channelPower[ch] += square;
+            auto& channel = current.levels[ch+1];
+            channel.peak = std::max(channel.peak, std::abs(static_cast<double>(s.audio[ch])));
+            cycles[ch].observe(y, square, shortestCycle, longestCycle, cycleAgreement);
+        }
+    }
+    pendingStart = pos;
 }
 
 double LoudnessLeveller::localPower(std::int64_t centre, int lane, int past, int preview, bool useGate) noexcept

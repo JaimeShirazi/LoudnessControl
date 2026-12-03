@@ -18,7 +18,7 @@ public:
     void setParameters(const parameters::Values&, bool initialise) noexcept;
     void setDetectorChannels(int externalChannels, bool initialise) noexcept;
     AudioPoint push(const Stereo&, const Stereo& key = {}) noexcept;
-    void playbackStarted() noexcept { at(index).restart = true; balance.reset(); }
+    void playbackStarted() noexcept { finishPending(); at(index).restart = true; balance.reset(); balanceDirty = true; }
     const KWeighting::Coefficients& weighting() const noexcept { return coefficients; }
     int latency() const noexcept { return (tuning::previewHops + 3) * hop; }
 
@@ -71,6 +71,7 @@ private:
     Hop& at(std::int64_t n) noexcept { return timeline[static_cast<std::size_t>(n % slots)]; }
     double localPower(std::int64_t centre, int lane, int past, int preview, bool useGate) noexcept;
     double stabilisedPower(const Evidence&, double local) const noexcept;
+    void finishPending() noexcept;
     void finishHop() noexcept;
     double onsetGainBound(std::int64_t n, int lane, double timbreDb) noexcept;
     double guardGainBound(std::int64_t n, int lane, double freshPower, double timbreDb) noexcept;
@@ -79,6 +80,10 @@ private:
 
     SpectralLoudness spectral;
     SpectralBalance balance;
+    parameters::Values balanceParameters {};
+    bool balanceDirty = true;
+    std::vector<SpectralBalance::Weighted> programmeK;
+    int pendingStart = 0;
     std::array<Coefficients, 2> coefficients {};
     std::array<CycleAverage, 2> cycles {};
     KWeighting adjustedMeter, keyMeter;
