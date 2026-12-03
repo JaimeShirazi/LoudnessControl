@@ -27,6 +27,13 @@ public:
         startTimerHz(idleRate);
     }
 
+    void setGainLaneHeight(int logicalHeight)
+    {
+        if (logicalHeight == laneHeight) return;
+        laneHeight = logicalHeight;
+        repaint();
+    }
+
     ~HistoryView() override { stopTimer(); }
 
     void paint(juce::Graphics& g) override
@@ -67,20 +74,46 @@ public:
     void resized() override { frameLighting = juce::Image(); }
 
 private:
-    void paintPlot(juce::Graphics& g, juce::Rectangle<float> plot)
+    struct Regions { juce::Rectangle<float> cut, programme, lift; };
+    Regions regions(juce::Rectangle<float> screen) const
     {
+        const auto [height, gap] = history::LaneLayout::fit(screen.getHeight(), static_cast<float>(laneHeight));
+        auto cut = screen.removeFromTop(height);
+        auto lift = screen.removeFromBottom(height);
+        return { cut, screen.reduced(0.0f, gap), lift };
+    }
+
+    static float gainY(juce::Rectangle<float> lane, const history::GainScale& scale, bool cut, float gain)
+    {
+        const float inset = std::min(9.0f, lane.getHeight()*0.08f);
+        const float depth = inset + (lane.getHeight()-2.0f*inset)*std::clamp(gain/scale.maximum, 0.0f, 1.0f);
+        return cut ? lane.getY()+depth : lane.getBottom()-depth;
+    }
+
+    void paintPlot(juce::Graphics& g, juce::Rectangle<float> screen)
+    {
+        const auto zones = regions(screen);
+        const auto plot = zones.programme;
         if (plot.getWidth() <= 0.0f || plot.getHeight() < 2.0f) return;
+        for (int i = 1; i < 8; ++i)
+        {
+            const float x = screen.getX() + screen.getWidth()*i/8.0f;
+            drawGridLine(g, screen, x, false, 0.45f);
+        }
+        const auto gainGrid = [&](juce::Rectangle<float> lane, const history::GainScale& scale, bool cut)
+        {
+            const int step = scale.tickStep(lane.getHeight());
+            for (int db = 0; db <= scale.maximum; db += step)
+                drawGridLine(g, lane, gainY(lane, scale, cut, static_cast<float>(db)), true, 0.6f);
+        };
+        gainGrid(zones.cut, timeline.cutScale, true);
+        gainGrid(zones.lift, timeline.liftScale, false);
         const float pixelsPerLu = plot.getHeight() / (timeline.scale.high - timeline.scale.low);
         const auto yForLUFS = [&](float value) { return plot.getY() + (timeline.scale.high - value) * pixelsPerLu; };
         tick = timeline.scale.tickStep(plot.getHeight(), tick);
         for (int level = tick * static_cast<int>(std::ceil(timeline.scale.low / tick)); level <= timeline.scale.high; level += tick)
             drawGridLine(g, plot, yForLUFS(static_cast<float>(level)), true, 0.60f);
 
-        for (int i = 1; i < 8; ++i)
-        {
-            const auto x = plot.getX() + plot.getWidth() * i / 8.0f;
-            drawGridLine(g, plot, x, false, 0.45f);
-        }
         const auto targetY = yForLUFS(timeline.target);
         const auto xForTime = [&plot, this](double time)
         {
@@ -88,11 +121,12 @@ private:
         };
 
         g.setColour(colours::target);
-        g.drawLine(plot.getX(), targetY, plot.getRight(), targetY, 1.5f);
+        if (targetY >= plot.getY() && targetY <= plot.getBottom())
+            g.drawLine(plot.getX(), targetY, plot.getRight(), targetY, 1.5f);
 
         upwardArea.path.clear();
         downwardArea.path.clear();
-        for (auto* trace : { &audibleLine, &upwardLine, &downwardLine, &limiterLine }) trace->clear();
+        for (auto* trace : { &audibleLine, &upwardLine, &downwardLine, &limiterLine, &quietCutLine, &quietLiftLine }) trace->clear();
         const float top = plot.getY() + 1.0f, bottom = plot.getBottom() - 1.0f;
         juce::ColourGradient ink(rawColour(), plot.getX(), 0.0f, rawColour(), plot.getRight(), 0.0f, false);
         juce::Colour lastColour = rawColour();
@@ -127,45 +161,51 @@ private:
             audibleLine.add({ left, juce::jlimit(top, bottom, yForLUFS(a.output)) },
                             { right, juce::jlimit(top, bottom, yForLUFS(b.output)) });
 
-            const float limiterY = top + reduction*pixelsPerLu;
-            if (reduction > 0.0f)
+            history::gainSegments(a, b, [&](const auto& first, const auto& last)
             {
-                const float previousY = limiterLine.started && limiterLine.end.x == left ? limiterLine.end.y : top;
-                limiterLine.add({ left, previousY }, { left, limiterY });
-                limiterLine.add({ left, limiterY }, { right, limiterY });
-            }
-            else if (limiterLine.started && limiterLine.end.x == left && limiterLine.end.y != top)
-                limiterLine.add(limiterLine.end, { left, top });
+                const auto e0 = history::edgeOffsets(first, reduction), e1 = history::edgeOffsets(last, reduction);
+                const float x0 = xForTime(first.time), x1 = xForTime(last.time);
+                const auto edge = [&](Trace& line, bool cut, float offset0, float offset1, bool active)
+                {
+                    if (!active) return;
+                    const auto lane = cut ? zones.cut : zones.lift;
+                    const auto& scale = cut ? timeline.cutScale : timeline.liftScale;
+                    const juce::Point<float> start { x0, gainY(lane, scale, cut, offset0) };
+                    if (line.started && line.end.x == x0 && line.end != start) line.add(line.end, start);
+                    line.add(start, { x1, gainY(lane, scale, cut, offset1) });
+                };
+                edge(limiterLine, true, reduction, reduction, reduction > 0.0f);
+                edge(downwardLine, true, e0.downward, e1.downward, e0.downward > reduction || e1.downward > reduction);
+                edge(upwardLine, false, e0.upward, e1.upward, e0.upward > 0.0f || e1.upward > 0.0f);
+                edge(quietCutLine, true, e0.cutTotal(), e1.cutTotal(), e0.silenceCut > 0.0f || e1.silenceCut > 0.0f);
+                edge(quietLiftLine, false, e0.liftTotal(), e1.liftTotal(), e0.silenceLift > 0.0f || e1.silenceLift > 0.0f);
+            });
 
             history::splitAtCorrectionCrossing(a, b, [&](const auto& first, const auto& last)
             {
                 const float x0 = xForTime(first.time), x1 = xForTime(last.time);
                 const float p0 = yForLUFS(first.beforeCompression), p1 = yForLUFS(last.beforeCompression);
                 const float o0 = yForLUFS(first.afterCompression), o1 = yForLUFS(last.afterCompression);
-                const auto edge0 = history::edgeOffsets(first, reduction), edge1 = history::edgeOffsets(last, reduction);
-                if (edge0.upward > 0.0f || edge1.upward > 0.0f)
-                {
+                if (first.afterCompression > first.beforeCompression || last.afterCompression > last.beforeCompression)
                     upwardArea.add(x0, x1, o0, o1, p0, p1);
-                    upwardLine.add({ x0, bottom-edge0.upward*pixelsPerLu }, { x1, bottom-edge1.upward*pixelsPerLu });
-                }
-                else if (edge0.downward > reduction || edge1.downward > reduction)
-                {
+                else if (first.afterCompression < first.beforeCompression || last.afterCompression < last.beforeCompression)
                     downwardArea.add(x0, x1, p0, p1, o0, o1);
-                    const juce::Point<float> start { x0, top+edge0.downward*pixelsPerLu };
-                    if (downwardLine.started && downwardLine.end.x == x0 && downwardLine.end != start)
-                        downwardLine.add(downwardLine.end, start);
-                    downwardLine.add(start, { x1, top+edge1.downward*pixelsPerLu });
-                }
             });
         });
 
         upwardArea.finish();
         downwardArea.finish();
-        fill(g, upwardArea.path, colours::upward);
-        fill(g, downwardArea.path, colours::downward);
+        {
+            juce::Graphics::ScopedSaveState save(g);
+            clipTo(g, plot);
+            fill(g, upwardArea.path, colours::upward);
+            fill(g, downwardArea.path, colours::downward);
+        }
         stroke(g, upwardLine.path, colours::upward);
         stroke(g, downwardLine.path, colours::downward);
         stroke(g, limiterLine.path, colours::limiter);
+        stroke(g, quietCutLine.path, colours::silence);
+        stroke(g, quietLiftLine.path, colours::silence);
         if (audibleLine.started)
         {
             if (varied)
@@ -179,9 +219,36 @@ private:
         }
     }
 
-    void paintPlotLabels(juce::Graphics& g, juce::Rectangle<float> screen)
+    static void clipTo(juce::Graphics& g, juce::Rectangle<float> box)
     {
-        // These insets only position text; the data and grid use the entire screen.
+        juce::Path clip;
+        clip.addRectangle(box);
+        g.reduceClipRegion(clip);
+    }
+
+    void paintPlotLabels(juce::Graphics& g, juce::Rectangle<float> interior)
+    {
+        const auto zones = regions(interior);
+        const auto labels = [&](juce::Rectangle<float> lane, const history::GainScale& scale, bool cut)
+        {
+            juce::Graphics::ScopedSaveState save(g);
+            clipTo(g, lane);
+            const auto area = lane.reduced(labelPadding, 0.0f);
+            auto axis = area.withTrimmedLeft(std::max(0.0f, area.getWidth()-54.0f));
+            const int step = scale.tickStep(lane.getHeight());
+            for (int db = 0; db <= scale.maximum; db += step)
+            {
+                const float y = gainY(lane, scale, cut, static_cast<float>(db));
+                drawShadowedAxisLabel(g, fonts.make(15.0f), juce::String(cut ? "-" : "+") + juce::String(db),
+                                      axis.withHeight(16.0f).withY(y-8.0f),
+                                      (cut ? colours::downward : colours::upward).interpolatedWith(colours::text, 0.38f));
+            }
+        };
+        labels(zones.cut, timeline.cutScale, true);
+        labels(zones.lift, timeline.liftScale, false);
+        const auto screen = zones.programme;
+        juce::Graphics::ScopedSaveState save(g);
+        clipTo(g, screen);
         auto labelArea = screen.reduced(labelPadding);
         if (labelArea.isEmpty()) return;
         const auto axis = labelArea.removeFromRight(juce::jmin(40.0f, labelArea.getWidth()));
@@ -574,8 +641,8 @@ private:
     const std::atomic<float>* target;
     history::Timeline timeline;
     bool fastTimer = false;
-    int tick = 0;
+    int tick = 0, laneHeight = 0;
     Band downwardArea, upwardArea;
-    Trace audibleLine, downwardLine, upwardLine, limiterLine;
+    Trace audibleLine, downwardLine, upwardLine, limiterLine, quietCutLine, quietLiftLine;
 };
 }

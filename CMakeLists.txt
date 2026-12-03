@@ -99,6 +99,7 @@ set(LOUDNESS_SOURCES
     Source/UI/SettingsOverlay.h
     Source/UI/TitleGroup.h
     Source/UI/UiCommon.h
+    Source/UI/RadialArc.h
     Source/UI/ValueDial.h
     Source/Parameters.h
     Source/PluginProcessor.cpp

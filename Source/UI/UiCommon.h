@@ -117,6 +117,19 @@ namespace icons
         return p;
     }
 
+    inline juce::Path splitDirections(bool separated)
+    {
+        juce::Path p;
+        const float up = separated ? 7.5f : 12.0f;
+        const float down = separated ? 16.5f : 12.0f;
+        p.startNewSubPath(up, separated ? 16.0f : 21.0f);
+        p.lineTo(up, 3.0f);
+        p.startNewSubPath(up-4.0f, 7.0f); p.lineTo(up, 3.0f); p.lineTo(up+4.0f, 7.0f);
+        if (separated) { p.startNewSubPath(down, 8.0f); p.lineTo(down, 21.0f); }
+        p.startNewSubPath(down-4.0f, 17.0f); p.lineTo(down, 21.0f); p.lineTo(down+4.0f, 17.0f);
+        return outline(p, 1.8f);
+    }
+
     inline juce::Path gear()
     {
         juce::Path p;

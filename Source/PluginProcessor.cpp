@@ -15,6 +15,18 @@ constexpr auto& sidechainSpec = loudness::parameters::spec(loudness::parameters:
 
 constexpr auto& generatorSpec = loudness::parameters::spec(loudness::parameters::ToggleId::bandwidthExtension);
 
+std::unique_ptr<juce::RangedAudioParameter> makeSpeedParameter(const loudness::parameters::SpeedSpec& spec)
+{
+    const juce::ParameterID id { spec.id, 5 };
+    if (!spec.isPercent) return std::make_unique<juce::AudioParameterBool>(id, spec.name, false);
+    // Unassigned lanes inherit the current shared speed, also during headless automation.
+    const auto attributes = juce::AudioParameterFloatAttributes().withLabel("%")
+        .withStringFromValueFunction([](float v, int) { return v < 0.0f ? juce::String("Shared") : juce::String(v, 2); })
+        .withValueFromStringFunction([](const juce::String& text) { return text.trim().equalsIgnoreCase("Shared") ? -1.0f : text.getFloatValue(); });
+    return std::make_unique<juce::AudioParameterFloat>(id, spec.name,
+        juce::NormalisableRange<float> { -1.0f, 100.0f }, -1.0f, attributes);
+}
+
 juce::ValueTree toggleState(const loudness::parameters::ToggleSpec& spec, bool enabled)
 {
     juce::ValueTree node("PARAM");
@@ -53,6 +65,13 @@ LoudnessControlAudioProcessor::LoudnessControlAudioProcessor()
         editorOnlySidechain = makePrivateToggle(sidechainSpec);
         editorOnlyBandwidthExtension = makePrivateToggle(generatorSpec);
     }
+    for (std::size_t i = 0; i < speedParameters.size(); ++i)
+    {
+        const auto& spec = loudness::parameters::speedControls[i];
+        if (wrapperType == wrapperType_AudioUnitv3) privateSpeed[i] = makeSpeedParameter(spec);
+        speedParameters[i] = privateSpeed[i] ? privateSpeed[i].get() : parameters.getParameter(spec.id);
+        jassert(speedParameters[i] != nullptr);
+    }
     for (std::size_t i = 0; i < rawDials.size(); ++i)
         rawDials[i] = parameters.getRawParameterValue(loudness::parameters::dials[i].id);
     for (std::size_t i = 0; i < rawToggles.size(); ++i)
@@ -89,6 +108,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout LoudnessControlAudioProcesso
                 spec.name, spec.defaultValue));
         }
     }
+    if (publishOptionalToggles)
+        for (const auto& spec : loudness::parameters::speedControls) layout.add(makeSpeedParameter(spec));
     return layout;
 }
 
@@ -105,18 +126,28 @@ loudness::parameters::Values LoudnessControlAudioProcessor::getParameterValues()
     };
     const auto target = dial(DialId::target);
     const auto speed = dial(DialId::speed);
+    const auto lane = [this](SpeedId id)
+    {
+        auto& p = *speedParameters[static_cast<std::size_t>(id)];
+        return p.convertFrom0to1(p.getValue());
+    };
+    const bool split = lane(SpeedId::split) >= 0.5f;
+    const float cut = directionalSpeed(lane(SpeedId::cut), speed);
+    const float lift = directionalSpeed(lane(SpeedId::lift), speed);
+    const float linkSource = split ? (lane(SpeedId::linkUp) >= 0.5f ? lift : cut) : speed;
     const auto linked = toggle(ToggleId::limiterSpeedLinked);
     const auto upward = dial(DialId::upward);
     const auto silenceLinked = toggle(ToggleId::silenceCompressLinked);
     return { target, speed, dial(DialId::downward), upward,
              effectiveSilence(dial(DialId::silence), target), dial(DialId::pregain),
-             dial(DialId::limiterTarget), effectiveLimiterSpeed(dial(DialId::limiterSpeed), speed, linked),
+             dial(DialId::limiterTarget), effectiveLimiterSpeed(dial(DialId::limiterSpeed), linkSource, linked),
              toggle(ToggleId::silenceEnabled), toggle(ToggleId::limiterEnabled), linked,
              editorOnlySidechain ? editorOnlySidechain->get() : toggle(ToggleId::sidechain),
              effectiveSilenceCompress(dial(DialId::silenceCompress), upward, silenceLinked),
              dial(DialId::stereoIndependence), dial(DialId::spectralIndependence),
              dial(DialId::dryMix), silenceLinked, isDeltaMonitoringEnabled(),
-             editorOnlyBandwidthExtension ? editorOnlyBandwidthExtension->get() : toggle(ToggleId::bandwidthExtension) };
+             editorOnlyBandwidthExtension ? editorOnlyBandwidthExtension->get() : toggle(ToggleId::bandwidthExtension),
+             split, cut, lift };
 }
 
 const juce::String LoudnessControlAudioProcessor::getName() const
@@ -316,6 +347,14 @@ void LoudnessControlAudioProcessor::getStateInformation (juce::MemoryBlock& dest
     auto state = parameters.copyState();
     if (editorOnlySidechain) state.appendChild(toggleState(sidechainSpec, editorOnlySidechain->get()), nullptr);
     if (editorOnlyBandwidthExtension) state.appendChild(toggleState(generatorSpec, editorOnlyBandwidthExtension->get()), nullptr);
+    for (std::size_t i = 0; i < privateSpeed.size(); ++i)
+        if (auto* p = privateSpeed[i].get())
+        {
+            juce::ValueTree node("PARAM");
+            node.setProperty("id", loudness::parameters::speedControls[i].id, nullptr);
+            node.setProperty("value", p->convertFrom0to1(p->getValue()), nullptr);
+            state.appendChild(node, nullptr);
+        }
     if (auto xml = state.createXml())
         copyXmlToBinary(*xml, destData);
 }
@@ -349,6 +388,24 @@ void LoudnessControlAudioProcessor::setStateInformation (const void* data, int s
             };
             restorePrivateToggle(sidechainSpec, editorOnlySidechain.get());
             restorePrivateToggle(generatorSpec, editorOnlyBandwidthExtension.get());
+            for (std::size_t i = 0; i < speedParameters.size(); ++i)
+            {
+                auto& p = *speedParameters[i];
+                const auto id = loudness::parameters::speedControls[i].id;
+                auto child = saved.getChildWithProperty("id", id);
+                if (!child.isValid())
+                {
+                    child = juce::ValueTree("PARAM");
+                    child.setProperty("id", id, nullptr);
+                    child.setProperty("value", p.convertFrom0to1(p.getDefaultValue()), nullptr);
+                    saved.appendChild(child, nullptr);
+                }
+                if (privateSpeed[i])
+                {
+                    p.setValueNotifyingHost(p.convertTo0to1(static_cast<float>(child.getProperty("value"))));
+                    saved.removeChild(child, nullptr);
+                }
+            }
             parameters.replaceState(saved);
         }
 }

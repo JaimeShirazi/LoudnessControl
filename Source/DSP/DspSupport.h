@@ -43,7 +43,7 @@ struct KWeighting
 
 struct HistoryTap
 {
-    Stereo beforeCompression {};
+    Stereo beforeCompression {}, afterRegularCompression {};
     float silenceMix = 0.0f;
     bool pregainActive = false;
 };

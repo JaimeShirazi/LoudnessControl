@@ -1,6 +1,8 @@
 #pragma once
 
-#include "UiCommon.h"
+#include "GroupBase.h"
+#include "RadialArc.h"
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -35,6 +37,50 @@ public:
 
     using ReadoutFormatter = std::function<Readout(double)>;
     using ReadoutParser = std::function<std::optional<double>(double, const juce::String&)>;
+
+    // The two child sliders retain their own focus, gestures, editors and parameter bindings.
+    void enableSplitOption(juce::String upperName, juce::Colour upperAccent,
+                           juce::String lowerName, juce::Colour lowerAccent)
+    {
+        jassert(style.shape == Shape::radial && splitButton == nullptr);
+        const auto makeHalf = [&](juce::String name, juce::Colour colour, bool top)
+        {
+            auto material = style;
+            material.accent = colour;
+            auto half = std::make_unique<ValueDial>(fonts, std::move(name), material);
+            half->splitOwner = this;
+            half->upperHalf = top;
+            addChildComponent(*half);
+            return half;
+        };
+        upper = makeHalf(std::move(upperName), upperAccent, true);
+        lower = makeHalf(std::move(lowerName), lowerAccent, false);
+        splitButton = std::make_unique<GroupBase::HeaderButton>(GroupBase::ButtonStyle {
+            "Split " + title, icons::splitDirections(false), GroupBase::ButtonMode::latching, false, colours::neutral }, fonts);
+        splitButton->setActiveIcon(icons::splitDirections(true));
+        addAndMakeVisible(*splitButton);
+        resized();
+    }
+
+    ValueDial& half(bool top) { return *(top ? upper : lower); }
+    GroupBase::HeaderButton& getSplitButton() { return *splitButton; }
+
+    void setSplit(bool active)
+    {
+        if (!splitButton) return;
+        splitButton->setToggleState(active, juce::dontSendNotification);
+        if (split == active) return;
+        cancelInteraction();
+        upper->endInteraction();
+        lower->endInteraction();
+        split = active;
+        setWantsKeyboardFocus(!active);
+        upper->setVisible(active);
+        lower->setVisible(active);
+        setInterceptsMouseClicks(!active, true);
+        resized();
+        repaint();
+    }
 
     void setReadoutMapping(ReadoutFormatter formatter, ReadoutParser parser,
                            const juce::String& allowedCharacters)
@@ -156,6 +202,23 @@ public:
     void paint(juce::Graphics& g) override
     {
         const auto geometry = getGeometry();
+        if (splitOwner != nullptr)
+        {
+            if (hasKeyboardFocus(true) || activeSource)
+            {
+                const auto face = geometry.bounds.reduced(geometry.thickness);
+                const auto range = RadialArc::half(upperHalf, geometry.bounds.getWidth()*0.5f, geometry.thickness);
+                const auto [start, end] = range.interval(1.0f);
+                juce::Path selected;
+                selected.addCentredArc(face.getCentreX(), face.getCentreY(), face.getWidth()*0.5f,
+                                       face.getHeight()*0.5f, 0.0f, start, end, true);
+                selected.closeSubPath();
+                g.setColour(colours::text.withAlpha(0.8f));
+                g.strokePath(selected, juce::PathStrokeType(1.0f));
+            }
+            if (!editor.isVisible()) drawRadialValueText(g, geometry);
+            return;
+        }
         if (!geometry.bounds.isEmpty())
         {
             const auto amount = static_cast<float>(juce::jlimit(0.0, 1.0,
@@ -173,7 +236,13 @@ public:
                          juce::Justification::centred, 1);
         if (geometry.bounds.isEmpty()) return;
 
-        if (!editor.isVisible())
+        if (splitButton)
+        {
+            juce::Graphics::ScopedSaveState save(g);
+            g.setOrigin(splitButton->getX(), splitButton->getY());
+            splitButton->paintExteriorLighting(g);
+        }
+        if (!editor.isVisible() && !split)
         {
             if (style.shape == Shape::radial)
                 drawRadialValueText(g, geometry);
@@ -207,6 +276,18 @@ public:
             stadiumActiveStrip = juce::Image();
         }
         const auto geometry = getGeometry();
+        if (splitButton)
+        {
+            constexpr int size = 38;
+            splitButton->setBounds(getWidth()-size-2, (labelHeight()-size)/2, size, size);
+            const int middle = juce::jlimit(labelHeight(), std::max(labelHeight(), getHeight()),
+                                            juce::roundToInt(geometry.bounds.getCentreY()));
+            upper->setBounds(0, labelHeight(), getWidth(), middle-labelHeight());
+            lower->setBounds(0, middle, getWidth(), std::max(0, getHeight()-middle));
+            // A fractional change in face geometry need not change the integer child bounds.
+            upper->resized();
+            lower->resized();
+        }
         editor.setBounds(geometry.valueBounds.toNearestInt());
         if (geometry.fontHeight > 0.0f)
             editor.setFont(fonts.make(geometry.fontHeight));
@@ -356,6 +437,16 @@ private:
 
     Geometry getGeometry() const
     {
+        if (splitOwner != nullptr)
+        {
+            auto result = splitOwner->getGeometry();
+            result.bounds = result.bounds.translated(-static_cast<float>(getX()), -static_cast<float>(getY()));
+            result.fontHeight *= 0.87f;
+            result.valueBounds = result.valueBounds.withHeight(result.fontHeight*1.4f);
+            result.valueBounds.setCentre(result.bounds.getCentre().translated(0.0f,
+                result.bounds.getHeight()*(upperHalf ? -0.20f : 0.20f)));
+            return result;
+        }
         const auto available = getLocalBounds().withTrimmedTop(labelHeight()).toFloat();
         constexpr float radialSideInset = 4.0f;
         constexpr float radialTopInset = 2.0f;
@@ -418,13 +509,34 @@ private:
     {
         const auto disc = geometry.bounds;
         const auto thickness = geometry.thickness;
-        drawRadialInsetGlow(g, disc, thickness, amount);
+        if (split)
+        {
+            const auto high = RadialArc::half(true, disc.getWidth()*0.5f, thickness);
+            const auto low = RadialArc::half(false, disc.getWidth()*0.5f, thickness);
+            const auto progress = [](ValueDial& d) { return static_cast<float>(d.valueToProportionOfLength(d.getDisplayedValue())); };
+            const float a = progress(*upper), b = progress(*lower);
+            drawRadialInsetGlow(g, disc, thickness, high, a, low, b);
+            drawRadialFace(g, disc, thickness);
+            const auto drawHalf = [&](ValueDial& dial, RadialArc arc, float value)
+            {
+                const auto [start, end] = arc.interval(1.0f);
+                juce::Path track;
+                track.addCentredArc(disc.getCentreX(), disc.getCentreY(), disc.getWidth()*0.5f,
+                                    disc.getHeight()*0.5f, 0.0f, start, end, true);
+                g.setColour(colours::track);
+                g.strokePath(track, juce::PathStrokeType(thickness, juce::PathStrokeType::curved,
+                                                         juce::PathStrokeType::rounded));
+                dial.drawRadialProgress(g, disc, thickness, value, arc);
+            };
+            drawHalf(*upper, high, a);
+            drawHalf(*lower, low, b);
+            return;
+        }
+        drawRadialInsetGlow(g, disc, thickness, {}, amount, {}, 0.0f);
         drawRadialFace(g, disc, thickness);
         g.setColour(colours::track);
         g.drawEllipse(disc, thickness);
-
-        if (amount > 0.0f)
-            drawRadialProgress(g, disc, thickness, amount);
+        if (amount > 0.0f) drawRadialProgress(g, disc, thickness, amount, {});
 
         if (hasKeyboardFocus(false))
         {
@@ -550,7 +662,7 @@ private:
     }
 
     void drawRadialInsetGlow(juce::Graphics& g, juce::Rectangle<float> disc,
-                             float thickness, float amount)
+                             float thickness, RadialArc first, float amount, RadialArc second, float otherAmount)
     {
         constexpr auto pi = juce::MathConstants<float>::pi;
         constexpr auto tau = juce::MathConstants<float>::twoPi;
@@ -578,43 +690,33 @@ private:
         const auto innerSquared = innerRadius * innerRadius;
         const auto outerSquared = reach * reach;
 
-        const auto accent = style.accent
-            .withSaturation(style.accent == colours::neutral
-                ? style.accent.getSaturation() : insetAccentSaturation)
-            .withBrightness(1.0f);
-        const auto red = accent.getFloatRed();
-        const auto green = accent.getFloatGreen();
-        const auto blue = accent.getFloatBlue();
-        amount = juce::jlimit(0.0f, 1.0f, amount);
-        const auto halfSweep = pi * amount;
-        const auto arcCentre = pi + halfSweep;
-        const auto axisX = std::sin(arcCentre);
-        const auto axisY = -std::cos(arcCentre);
-        const auto spread = juce::jlimit(0.001f, pi * 0.5f,
-                                         glowWidth * insetAngularSpread * 0.5f / lipRadius);
-
-        // Same continuous circular blur as before, evaluated per sample rather
-        // than quantised into angular sectors. The endpoints wrap seamlessly.
-        const auto kernelCDF = [spread](float x)
+        if (glowCache.isValid() && glowCache.getWidth() == size && glowKey == std::array<float, 4>{
+                amount, otherAmount, split ? 1.0f : 0.0f, thickness })
         {
-            const auto u = juce::jlimit(-1.0f, 1.0f, x / spread);
-            if (u < 0.0f) return 0.5f * (u + 1.0f) * (u + 1.0f);
-            return 1.0f - 0.5f * (1.0f - u) * (1.0f - u);
-        };
-        const auto coverage = [&](float x, float y)
+            g.setOpacity(1.0f);
+            g.drawImage(glowCache, glowBounds);
+            return;
+        }
+        glowKey = { amount, otherAmount, split ? 1.0f : 0.0f, thickness };
+        const auto glowColour = [&](juce::Colour c)
         {
-            if (amount <= 0.0f) return 0.0f;
-            if (amount >= 1.0f) return 1.0f;
-            const auto distance = std::abs(std::atan2(x * axisY - y * axisX,
-                                                       x * axisX + y * axisY));
-            float weight = 0.0f;
-            for (int turn = -1; turn <= 1; ++turn)
-            {
-                const auto offset = turn * tau - distance;
-                weight += kernelCDF(halfSweep + offset) - kernelCDF(-halfSweep + offset);
-            }
-            return juce::jlimit(0.0f, 1.0f, weight);
+            return c.withSaturation(c == colours::neutral ? c.getSaturation() : insetAccentSaturation).withBrightness(1.0f);
         };
+        const auto one = glowColour(split ? upper->style.accent : style.accent);
+        const auto two = glowColour(split ? lower->style.accent : style.accent);
+        const float cap = std::asin(juce::jlimit(0.0f, 1.0f, thickness/disc.getWidth()));
+        const float spread = split ? std::max(0.001f, cap*0.9f)
+            : juce::jlimit(0.001f, pi*0.5f, glowWidth*insetAngularSpread*0.5f/lipRadius);
+        // One angular table and one annulus for both colours, including both lateral gaps.
+        constexpr int angles = 1024;
+        std::array<std::array<float, 2>, angles+1> coverage;
+        for (int i=0; i<angles; ++i)
+        {
+            const float angle = i*tau/angles-pi;
+            coverage[i] = { first.coverage(angle, amount, split ? cap : 0.0f, spread),
+                            second.coverage(angle, otherAmount, cap, spread) };
+        }
+        coverage[angles] = coverage[0];
 
         // A small local floating-point table avoids expensive exp/pow calls per
         // pixel. Linear interpolation here does not quantise the opacity.
@@ -647,7 +749,13 @@ private:
                     if (squared < innerSquared || squared >= outerSquared) continue;
                     const auto radial = radialWeight(std::sqrt(squared));
                     const auto white = radial * insetNeutralOpacity;
-                    const auto coloured = radial * insetAccentOpacity * coverage(dx, dy);
+                    const float phase = std::clamp((std::atan2(dx,-dy)+pi)*(angles/tau), 0.0f, static_cast<float>(angles));
+                    const int index = std::min(angles-1, static_cast<int>(phase));
+                    const float f = phase-index;
+                    const float gain = radial*insetAccentOpacity;
+                    const float c1 = gain*juce::jmap(f, coverage[index][0], coverage[index+1][0]);
+                    const float c2 = gain*juce::jmap(f, coverage[index][1], coverage[index+1][1]);
+                    const auto coloured = c1+c2;
                     // Composite both contributions in floating point BEFORE
                     // converting to 8-bit premultiplied ARGB, just once.
                     const auto neutral = white * (1.0f - coloured);
@@ -672,15 +780,16 @@ private:
                     };
                     juce::PixelARGB pixel;
                     // Already premultiplied: do NOT call pixel.premultiply().
-                    pixel.setARGB(quantise(alpha), quantise(neutral + red * coloured),
-                                  quantise(neutral + green * coloured), quantise(neutral + blue * coloured));
+                    pixel.setARGB(quantise(alpha), quantise(neutral + one.getFloatRed()*c1 + two.getFloatRed()*c2),
+                                  quantise(neutral + one.getFloatGreen()*c1 + two.getFloatGreen()*c2), quantise(neutral + one.getFloatBlue()*c1 + two.getFloatBlue()*c2));
                     std::memcpy(row + x * bitmap.pixelStride, &pixel, sizeof(pixel));
                 }
             }
         }
 
         g.setOpacity(1.0f);
-        g.drawImage(glow, glowBounds);
+        glowCache = glow;
+        g.drawImage(glowCache, glowBounds);
     }
 
     void drawRadialFace(juce::Graphics& g, juce::Rectangle<float> disc,
@@ -830,7 +939,7 @@ private:
     }
 
     void drawRadialProgress(juce::Graphics& g, juce::Rectangle<float> disc,
-                            float thickness, float amount)
+                            float thickness, float amount, RadialArc range)
     {
         constexpr auto pi = juce::MathConstants<float>::pi;
         constexpr auto tau = juce::MathConstants<float>::twoPi;
@@ -881,8 +990,8 @@ private:
             capGradient.addColour(u, colour);
         }
 
-        const auto endAngle = pi + tau * amount;
-        if (amount >= 1.0f || endAngle >= pi + tau)
+        const auto [startAngle, endAngle] = range.interval(amount);
+        if (range.sweep == tau && amount >= 1.0f)
         {
             g.setGradientFill(coreGradient);
             g.drawEllipse(disc, thickness);
@@ -902,9 +1011,9 @@ private:
             g.setGradientFill(capGradient);
         };
 
-        if ((endAngle - pi) * radius < 0.01f)
+        if ((endAngle - startAngle) * radius < 0.01f)
         {
-            const auto origin = pointOnRing(pi);
+            const auto origin = pointOnRing(startAngle);
             g.setGradientFill(coreGradient);
             g.fillEllipse(origin.x - halfWidth, origin.y - halfWidth, thickness, thickness);
             setCapGradient(origin);
@@ -913,7 +1022,7 @@ private:
         }
 
         juce::Path arc;
-        arc.addCentredArc(centre.x, centre.y, radius, radius, 0.0f, pi, endAngle, true);
+        arc.addCentredArc(centre.x, centre.y, radius, radius, 0.0f, startAngle, endAngle, true);
 
         // Underpaint the entire rounded stroke with the same vertical gradient.
         // The body and caps need only supply their local Fresnel opacity.
@@ -932,9 +1041,9 @@ private:
             return cap;
         };
 
-        const auto startCap = makeCap(pi, true);
+        const auto startCap = makeCap(startAngle, true);
         const auto endCap = makeCap(endAngle, false);
-        const auto gapAngle = pi + tau - endAngle;
+        const auto gapAngle = startAngle + tau - endAngle;
         const auto capReach = std::asin(halfWidth / radius);
         const bool capsMayOverlap = gapAngle < 2.0f * capReach;
 
@@ -963,12 +1072,12 @@ private:
             if (gapAngle < capReach)
             {
                 juce::Path gap;
-                gap.addPieSegment(disc.expanded(halfWidth + 1.0f), endAngle, pi + tau, 0.0f);
+                gap.addPieSegment(disc.expanded(halfWidth + 1.0f), endAngle, startAngle + tau, 0.0f);
                 g.reduceClipRegion(gap);
             }
             if (capsMayOverlap)
                 g.reduceClipRegion(outsideEndCap);
-            setCapGradient(pointOnRing(pi));
+            setCapGradient(pointOnRing(startAngle));
             g.fillPath(startCap);
         }
 
@@ -1553,6 +1662,12 @@ private:
     juce::String title;
     Style style;
     juce::TextEditor editor;
+    std::unique_ptr<GroupBase::HeaderButton> splitButton;
+    std::unique_ptr<ValueDial> upper, lower;
+    ValueDial* splitOwner = nullptr;
+    bool split = false, upperHalf = false;
+    juce::Image glowCache;
+    std::array<float, 4> glowKey {};
     juce::Image stadiumMaterial, stadiumActiveStrip;
     juce::String initialEditText;
     ReadoutFormatter readoutFormatter;

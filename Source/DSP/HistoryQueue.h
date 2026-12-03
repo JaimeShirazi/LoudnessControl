@@ -7,8 +7,8 @@
 
 namespace loudness::dsp
 {
-// All three K-weighted taps share one trailing window on the output clock.
-// Output includes limiting, dry mix, host bypass and Delta audition.
+// All four K-weighted taps share one trailing window on the output clock.
+// Output includes limiting, dry mix, host bypass. Delta audition is downstream.
 struct HistorySample
 {
     double time = 0.0;
@@ -16,6 +16,7 @@ struct HistorySample
     float limiterReductionDb = 0.0f; // Maximum attenuation since the previous frame.
     float silenceMix = 0.0f, pregainMix = 0.0f;
     bool programmePresent = false, followsDrop = false;
+    float afterRegularCompression = 0.0f; // Same mix and window, excluding silence processing.
 };
 
 enum class Playback : std::uint32_t { unknown, playing, stopped };

@@ -188,7 +188,7 @@ void SpectralBalance::setParameters(const parameters::Values& p) noexcept
 {
     amount = std::clamp(p.spectralIndependence * 0.01, 0.0, 1.0);
     independence = std::clamp(p.stereoIndependence * 0.01, 0.0, 1.0);
-    speed = std::clamp(p.speed * 0.01, 0.0, 1.0);
+    speed = std::clamp(p.spectralSpeed() * 0.01, 0.0, 1.0);
     if constexpr (tuning::enableBandwidthExtension)
     {
         generatorWanted = p.bandwidthExtension;

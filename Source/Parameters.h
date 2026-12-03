@@ -56,6 +56,17 @@ inline constexpr std::array<ToggleSpec, 6> toggles {{
 constexpr const DialSpec& spec(DialId id) noexcept { return dials[static_cast<std::size_t>(id)]; }
 constexpr const ToggleSpec& spec(ToggleId id) noexcept { return toggles[static_cast<std::size_t>(id)]; }
 
+// New lanes are appended as a generation so older host parameter indices stay stable.
+enum class SpeedId : std::size_t { split, cut, lift, linkUp };
+struct SpeedSpec { const char* id; const char* name; bool isPercent; };
+inline constexpr std::array<SpeedSpec, 4> speedControls {{
+    { "splitSpeed", "Split Algorithm Speed", false },
+    { "downwardSpeed", "Downward Compression Speed", true },
+    { "upwardSpeed", "Upward Compression Speed", true },
+    { "limiterLinkUp", "Link Limiter to Upward Speed", false }
+}};
+constexpr float directionalSpeed(float value, float shared) noexcept { return value < 0.0f ? shared : value; }
+
 // Resolve dependent values without modifying either automation lane.
 template <typename T>
 constexpr T effectiveSilence(T silence, T target) noexcept { return std::min(silence, target); }
@@ -84,5 +95,11 @@ struct Values
     bool silenceCompressLinked = true;
     bool deltaMonitoring = false;
     bool bandwidthExtension = true;
+    bool splitSpeed = false;
+    float downwardSpeed = 50.0f, upwardSpeed = 50.0f;
+
+    float cutSpeed() const noexcept { return splitSpeed ? downwardSpeed : speed; }
+    float liftSpeed() const noexcept { return splitSpeed ? upwardSpeed : speed; }
+    float spectralSpeed() const noexcept { return splitSpeed ? 0.5f*(downwardSpeed + upwardSpeed) : speed; }
 };
 }

@@ -67,7 +67,7 @@ public:
     }
 
     juce::Button* getLeftButton() const { return getHeaderLeftButton(); }
-    juce::Button* getRightButton() const { return getHeaderRightButton(0); }
+    HeaderButton* getRightButton() const { return getHeaderRightButton(0); }
 
     void resized() override
     {

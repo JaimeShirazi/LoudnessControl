@@ -30,8 +30,11 @@ namespace helpText
     inline constexpr auto silence = "Enables the silence threshold and its separate compression setting.";
     inline constexpr auto silenceLink = "Links Silence Compress to Upward Compression. Unlink to set the quiet-region gain independently.";
     inline constexpr auto limiter = "Enables peak limiting on the processed signal.";
-    inline constexpr auto limiterLink = "Links limiter speed to the main Speed dial.";
-    inline constexpr auto history = "Shows the loudness you hear. Green and red show compression. Orange shows limiting. Yellow marks the transition into silence processing.";
+    inline constexpr auto limiterLink = "Links limiter speed to Speed. In split mode, tap to cycle through downward (red), upward (green) and independent.";
+    inline constexpr auto splitSpeed = "Split Speed into separate downward and upward compression speeds. Tap again for shared speed. Spectral EQ uses the average of the two speeds while split.";
+    inline constexpr auto cutSpeed = "Sets how quickly downward compression follows loud passages.";
+    inline constexpr auto liftSpeed = "Sets how quickly upward compression follows quiet passages.";
+    inline constexpr auto history = "Shows the processed programme, including during Delta audition. Red and green show compression, orange shows limiting and yellow shows the silence contribution.";
     inline constexpr auto scale = "Changes the size of the plug-in controls.";
     inline constexpr auto done = "Closes settings and returns to the main panel.";
     inline constexpr auto timings = "Copies audio and interface timing measurements to the clipboard.";

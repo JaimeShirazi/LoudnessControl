@@ -15,6 +15,7 @@ namespace loudness::ui
 class GroupBase : public juce::Component, private juce::ComponentListener
 {
 public:
+    class HeaderButton;
     enum class ButtonMode { instant, latching };
 
     struct ButtonStyle
@@ -97,7 +98,7 @@ protected:
     }
 
     juce::Button* getHeaderLeftButton() const { return leftButton.get(); }
-    juce::Button* getHeaderRightButton(std::size_t index) const
+    HeaderButton* getHeaderRightButton(std::size_t index) const
     {
         return index < rightButtons.size() ? rightButtons[index].control.get() : nullptr;
     }
@@ -248,6 +249,7 @@ private:
         }
     }
 
+public:
     class HeaderButton final : public juce::Button
     {
     public:
@@ -260,6 +262,15 @@ private:
             if (s.mode == ButtonMode::latching)
                 setToggleState(s.initiallyOn, juce::dontSendNotification);
         }
+
+        void setAccent(juce::Colour colour)
+        {
+            if (style.accent == colour) return;
+            style.accent = colour;
+            if (auto* parent = getParentComponent()) parent->repaint(getBounds().expanded(9));
+            repaint();
+        }
+        void setActiveIcon(juce::Path path) { activeIcon = std::move(path); repaint(); }
 
         void mouseEnter(const juce::MouseEvent& e) override
         {
@@ -349,8 +360,9 @@ private:
             }
             g.setColour(active ? style.accent : colours::text.withAlpha(
                 style.mode == ButtonMode::latching ? (style.icon.isEmpty() ? 0.80f : 0.55f) : 1.0f));
-            if (!style.icon.isEmpty())
-                g.fillPath(style.icon, style.icon.getTransformToScaleToFit(area.reduced(8.0f), true));
+            const auto& icon = active && !activeIcon.isEmpty() ? activeIcon : style.icon;
+            if (!icon.isEmpty())
+                g.fillPath(icon, icon.getTransformToScaleToFit(area.reduced(8.0f), true));
             else
             {
                 g.setFont(fonts.make(16.0f));
@@ -502,11 +514,13 @@ private:
         juce::Image exteriorMask, bevelMask;
         juce::Rectangle<float> lightingBounds;
         ButtonStyle style;
+        juce::Path activeIcon;
         const Fonts& fonts;
         std::optional<juce::MouseInputSource> pressSource;
         bool lastExteriorActive = false;
     };
 
+private:
     void paintHeaderButtonLighting(juce::Graphics& g, juce::Rectangle<float> panelBounds)
     {
         juce::Graphics::ScopedSaveState panelState(g);

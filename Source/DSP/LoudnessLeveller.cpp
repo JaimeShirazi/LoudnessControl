@@ -102,13 +102,11 @@ void LoudnessLeveller::reset() noexcept
     for (auto& c : cycles) c.reset();
     adjustedMeter = {}; keyMeter = {};
     keyChannels = transitionLeft = 0;
-    lastAppliedGain.fill(1.0);
-    transitionGain = lastAppliedGain;
     spectral.reset();
     balance.reset();
     for (auto& item : timeline)
     {
-        item.blendTrimDb = 0.0;
+        item.blendTrimDb = item.regularTrimDb = 0.0;
         item.levels = {};
         item.channelPower = {};
         item.detectorChannels = 0;
@@ -116,7 +114,10 @@ void LoudnessLeveller::reset() noexcept
     }
     std::fill(ready.begin(), ready.end(), AudioPoint {});
     pos = 0; index = 0;
-    boundaryDb = {};
+    fullPath = regularPath = {};
+    fullPath.lastApplied.fill(1.0);
+    fullPath.transition = fullPath.lastApplied;
+    regularPath = fullPath;
     memory = {};
 }
 
@@ -127,7 +128,8 @@ void LoudnessLeveller::setParameters(const parameters::Values& p, bool initialis
     ceiling.set(commandedCeiling, automationSamples, initialise);
     limiterSpeed.set(p.limiterSpeed * 0.01, automationSamples, initialise);
     target.set(p.target, automationHops, initialise);
-    speed.set(p.speed * 0.01, automationHops, initialise);
+    cutSpeed.set(p.cutSpeed() * 0.01, automationHops, initialise);
+    liftSpeed.set(p.liftSpeed() * 0.01, automationHops, initialise);
     downward.set(p.downward * 0.01, automationHops, initialise);
     upward.set(p.upward * 0.01, automationHops, initialise);
     threshold.set(p.silence, automationHops, initialise);
@@ -195,7 +197,7 @@ AudioPoint LoudnessLeveller::push(const Stereo& dry, const Stereo& key) noexcept
     if (pos == hop / 2)
     {
         const double aim = target.next();
-        current.curve = { aim, speed.next(), downward.next(), upward.next(),
+        current.curve = { aim, cutSpeed.next(), liftSpeed.next(), downward.next(), upward.next(),
                           std::min(aim, threshold.next()), silence.next(), independence.next(), gate };
     }
 
@@ -205,7 +207,7 @@ AudioPoint LoudnessLeveller::push(const Stereo& dry, const Stereo& key) noexcept
         pos = 0;
         ++index;
         auto& next = at(index);
-        next.blendTrimDb = 0.0;
+        next.blendTrimDb = next.regularTrimDb = 0.0;
         next.channelPower = {};
         next.detectorChannels = 0;
         next.levels = {};
@@ -315,17 +317,24 @@ void LoudnessLeveller::finishHop() noexcept
             // The geometric gain blend gives the intended dB image width.
             // Restore the interpolated power budget, so the centre of the dial
             // doesn't introduce a level dip on an asymmetric stereo source.
-            const double linkedDb = centreHop.levels[0].anchorDb;
-            double blendedPower = 0.0, endpointPower = 0.0;
-            for (int ch = 0; ch < 2; ++ch)
+            const auto trim = [&](double Evidence::*anchor)
             {
-                const auto& level = centreHop.levels[ch+1];
-                const double power = level.power;
-                blendedPower += power * fromDb(2.0*(linkedDb + mix*(level.anchorDb-linkedDb)));
-                endpointPower += power * ((1.0-mix)*fromDb(2.0*linkedDb) + mix*fromDb(2.0*level.anchorDb));
-            }
-            if (blendedPower > floorPower && endpointPower > floorPower)
-                centreHop.blendTrimDb = std::clamp(10.0*std::log10(endpointPower/blendedPower), -3.0, 3.0);
+                const double linkedDb = centreHop.levels[0].*anchor;
+                double blendedPower = 0.0, endpointPower = 0.0;
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    const auto& level = centreHop.levels[ch+1];
+                    const double gain = level.*anchor, power = level.power;
+                    blendedPower += power * fromDb(2.0*(linkedDb + mix*(gain-linkedDb)));
+                    endpointPower += power * ((1.0-mix)*fromDb(2.0*linkedDb) + mix*fromDb(2.0*gain));
+                }
+                return blendedPower > floorPower && endpointPower > floorPower
+                    ? std::clamp(10.0*std::log10(endpointPower/blendedPower), -3.0, 3.0) : 0.0;
+            };
+            centreHop.blendTrimDb = trim(&Evidence::anchorDb);
+            const bool same = std::all_of(centreHop.levels.begin(), centreHop.levels.end(),
+                [](const Evidence& e) { return e.regularDb == e.anchorDb; });
+            centreHop.regularTrimDb = same ? centreHop.blendTrimDb : trim(&Evidence::regularDb);
         }
     }
     else
@@ -333,6 +342,7 @@ void LoudnessLeveller::finishHop() noexcept
         memory[1] = memory[2] = {};
         centreHop.curve.independence = 0.0;
         centreHop.levels[1].anchorDb = centreHop.levels[2].anchorDb = centreHop.levels[0].anchorDb;
+        centreHop.levels[1].regularDb = centreHop.levels[2].regularDb = centreHop.levels[0].regularDb;
     }
     if (centre > 0) render(centre - 1);
 }
@@ -351,7 +361,7 @@ double LoudnessLeveller::Curve::quietGain(double level, double& blend) const noe
     const double blanket = silence >= 0.0 ? silence * span
         : -silence * std::min(0.0, tuning::quietFloorLufs - level);
     const double quietAtThreshold = silence >= 0.0 ? blanket : -silence * (tuning::quietFloorLufs - threshold);
-    const double width = std::clamp(2.0 + 3.0 * (1.0 - speed)
+    const double width = std::clamp(2.0 + 3.0 * (1.0 - (silence < 0.0 ? cutSpeed : liftSpeed))
                                     + 0.12 * std::abs(quietAtThreshold - atThreshold), 2.0, 14.0);
     // At the bottom of the threshold range the temporal slew carries the
     // transition. A negative setting may never lift material below the floor.
@@ -400,7 +410,7 @@ double LoudnessLeveller::guardGainBound(std::int64_t n, int lane, double freshPo
     const auto& p = at(n).curve;
     auto& held = memory[lane].guardPower;
     held = held > floorPower ? held*guardDecay : 0.0;
-    if (p.speed >= 1.0) return std::numeric_limits<double>::infinity();
+    if (p.cutSpeed >= 1.0) return std::numeric_limits<double>::infinity();
 
     // Include the imminent foreground in the gain ramp leading into a level edit.
     // Cycle-synchronous energy avoids triggering on individual crests of steady bass.
@@ -419,7 +429,7 @@ double LoudnessLeveller::guardGainBound(std::int64_t n, int lane, double freshPo
     const double aboveTarget = lufs(held, floorPower) + timbreDb - p.target;
     // Partial Downward deliberately leaves some level above target. Bound only
     // the overshoot beyond that output, and progressively open the bound at faster speeds.
-    const double headroom = 2.5 + 4.0*p.speed*p.speed / (1.0-p.speed);
+    const double headroom = 2.5 + 4.0*p.cutSpeed*p.cutSpeed / (1.0-p.cutSpeed);
     return headroom - aboveTarget + (1.0-p.down)*std::max(0.0, aboveTarget);
 }
 
@@ -429,10 +439,10 @@ void LoudnessLeveller::estimate(std::int64_t n, int lane) noexcept
     const auto& p = item.curve;
     auto& level = item.levels[lane];
     auto& state = memory[lane];
-    const double slow = 1.0 - p.speed;
+    double slow = 1.0 - p.cutSpeed;
     if (item.restart)
     {
-        state.guardPower = state.silenceMix = 0.0;
+        state.guardPower = state.silenceMix = state.silenceDb = 0.0;
         state.valid = false;
         state.quietHops = staleHops;
         state.activeHops = 0;
@@ -442,12 +452,14 @@ void LoudnessLeveller::estimate(std::int64_t n, int lane) noexcept
     bool seed = false;
     double confidence = 1.0;
     double liftBound = std::numeric_limits<double>::infinity();
-    double desired = state.correctionDb;
+    double desired = state.correctionDb, quietContribution = state.silenceDb;
     double localGain = state.correctionDb;
     double fresh = 0.0, timbreDb = 0.0, quietBlend = 0.0;
     if (hasEvidence)
     {
         fresh = stabilisedPower(level, localPower(n, lane, tuning::pastHops, tuning::previewHops, true));
+        slow = 1.0 - (lufs(fresh, floorPower) >= p.target ? p.cutSpeed : p.liftSpeed);
+        quietContribution = 0.0;
         seed = !state.valid || state.quietHops >= staleHops;
         state.activeHops = seed ? 1 : std::min(state.activeHops + 1, acquisitionHops);
         confidence = std::min(1.0, static_cast<double>(state.activeHops) / staleHops);
@@ -481,10 +493,16 @@ void LoudnessLeveller::estimate(std::int64_t n, int lane) noexcept
         state.quietHops = std::min(state.quietHops + 1, staleHops);
         if (level.peak == 0.0 && state.quietHops >= staleHops) state.valid = false;
         if (level.excluded)
+        {
             desired = p.quietGain(lufs(stabilisedPower(level, localPower(n, lane, 1, 1, false)), floorPower), quietBlend);
-        else if (!state.valid) desired = 0.0;
+            // The knee crossfades the normal threshold boost and the signed silence gain.
+            quietContribution = desired - (1.0-quietBlend)*p.up*(p.target-p.threshold);
+        }
+        else if (!state.valid) desired = quietContribution = 0.0;
     }
 
+    const double direction = desired != 0.0 ? desired : state.correctionDb;
+    slow = 1.0 - (direction < 0.0 ? p.cutSpeed : p.liftSpeed);
     const bool cutting = desired < state.correctionDb;
     const double fastest = cutting ? tuning::fastCutSeconds : tuning::fastLiftSeconds;
     const double slowest = cutting ? tuning::slowCutSeconds : tuning::slowLiftSeconds;
@@ -496,7 +514,10 @@ void LoudnessLeveller::estimate(std::int64_t n, int lane) noexcept
     level.silenceMix = p.gate ? state.silenceMix : 0.0;
     state.correctionDb = seed ? desired : state.correctionDb + follow * (desired - state.correctionDb);
     if (p.gate && !level.excluded) liftBound = std::min(liftBound, p.up * (p.target - p.threshold));
+    state.silenceDb += follow * (quietContribution - state.silenceDb);
+    const double regular = std::min(state.correctionDb - state.silenceDb, liftBound);
     state.correctionDb = std::min(state.correctionDb, liftBound);
+    state.silenceDb = state.correctionDb - regular;
     // Keep the slow contour on small variations. Correct a fraction of large
     // residual errors locally so a slow release cannot magnify a level edit.
     const double difference = localGain - state.correctionDb;
@@ -504,59 +525,70 @@ void LoudnessLeveller::estimate(std::int64_t n, int lane) noexcept
     const double immediate = hasEvidence ? slow*tuning::slowEdgeShare*std::copysign(excess, difference) : 0.0;
     const double guard = guardGainBound(n, lane, fresh, timbreDb);
     level.anchorDb = std::min({ state.correctionDb + immediate, liftBound, guard });
+    level.regularDb = std::min({ regular + immediate, liftBound, guard });
 }
 
 void LoudnessLeveller::render(std::int64_t n) noexcept
 {
     const auto& item = at(n);
     const auto& next = at(n + 1);
-    const auto boundary = [&](int lane)
-    {
-        const auto& a = item.levels[lane];
-        const auto& b = next.levels[lane];
-        if (next.reroute) return a.anchorDb;
-        const double sum = a.power + b.power;
-        double fraction = sum > floorPower ? b.power / sum : 0.5;
-        if (a.excluded != b.excluded) fraction = a.excluded ? 1.0 : 0.0;
-        return a.anchorDb + fraction * (b.anchorDb - a.anchorDb);
-    };
-    if (item.reroute)
-    {
-        transitionGain = lastAppliedGain;
-        transitionLeft = automationSamples;
-    }
     const int half = hop / 2;
-    std::array<double, 2> gain {}, firstRatio {}, middleGain {}, lastRatio {};
-    const double linkedEnd = boundary(0);
-    for (int ch = 0; ch < channels; ++ch)
+    struct Envelope { std::array<double, 2> gain {}, ratio {}, middleGain {}, lastRatio {}; };
+    const auto makeEnvelope = [&](GainPath& path, double Evidence::*anchor, double Hop::*trim)
     {
-        const double mix = item.curve.independence;
-        const double middle = (1.0-mix)*item.levels[0].anchorDb + mix*item.levels[ch + 1].anchorDb + item.blendTrimDb;
-        const double endMix = next.reroute ? mix : 0.5 * (mix + next.curve.independence);
-        const double end = endMix > 0.0 ? (1.0-endMix)*linkedEnd + endMix*boundary(ch+1)
-                                       + (next.reroute ? item.blendTrimDb : 0.5*(item.blendTrimDb + next.blendTrimDb)) : linkedEnd;
-        if (n == 0) boundaryDb[ch] = middle;
-        gain[ch] = fromDb(boundaryDb[ch]);
-        firstRatio[ch] = fromDb((middle - boundaryDb[ch]) / half);
-        middleGain[ch] = fromDb(middle);
-        lastRatio[ch] = fromDb((end - middle) / (hop - half));
-        boundaryDb[ch] = end;
-    }
+        const auto boundary = [&](int lane)
+        {
+            const auto& a = item.levels[lane];
+            const auto& b = next.levels[lane];
+            if (next.reroute) return a.*anchor;
+            const double sum = a.power + b.power;
+            double fraction = sum > floorPower ? b.power / sum : 0.5;
+            if (a.excluded != b.excluded) fraction = a.excluded ? 1.0 : 0.0;
+            return a.*anchor + fraction * (b.*anchor - a.*anchor);
+        };
+        Envelope env;
+        const double linkedEnd = boundary(0);
+        if (item.reroute) path.transition = path.lastApplied;
+        for (int ch = 0; ch < channels; ++ch)
+        {
+            const double mix = item.curve.independence;
+            const double middle = (1.0-mix)*(item.levels[0].*anchor) + mix*(item.levels[ch+1].*anchor) + (item.*trim);
+            const double endMix = next.reroute ? mix : 0.5 * (mix + next.curve.independence);
+            const double end = endMix > 0.0 ? (1.0-endMix)*linkedEnd + endMix*boundary(ch+1)
+                + (next.reroute ? item.*trim : 0.5*(item.*trim + next.*trim)) : linkedEnd;
+            if (n == 0) path.boundaryDb[ch] = middle;
+            env.gain[ch] = fromDb(path.boundaryDb[ch]);
+            env.ratio[ch] = fromDb((middle-path.boundaryDb[ch])/half);
+            env.middleGain[ch] = fromDb(middle);
+            env.lastRatio[ch] = fromDb((end-middle)/(hop-half));
+            path.boundaryDb[ch] = end;
+        }
+        return env;
+    };
+    auto full = makeEnvelope(fullPath, &Evidence::anchorDb, &Hop::blendTrimDb);
+    auto regular = makeEnvelope(regularPath, &Evidence::regularDb, &Hop::regularTrimDb);
+    if (item.reroute) transitionLeft = automationSamples;
     const double left = item.levels[1].power, right = item.levels[2].power;
     const double leftShare = left+right > floorPower ? left/(left+right) : 0.5;
     const double separate = leftShare*item.levels[1].silenceMix + (1.0-leftShare)*item.levels[2].silenceMix;
     const float silenceMix = static_cast<float>(item.levels[0].silenceMix + item.curve.independence*(separate-item.levels[0].silenceMix));
     for (int i = 0; i < hop; ++i)
     {
-        if (i == half) { gain = middleGain; firstRatio = lastRatio; }
+        if (i == half)
+            for (auto* e : { &full, &regular }) { e->gain = e->middleGain; e->ratio = e->lastRatio; }
         auto s = item.signal[i];
         const double weight = transitionLeft > 0 ? static_cast<double>(transitionLeft--) / automationSamples : 0.0;
         for (int ch = 0; ch < channels; ++ch)
         {
-            const double applied = gain[ch] + weight * (transitionGain[ch] - gain[ch]);
-            lastAppliedGain[ch] = applied;
-            s.audio[ch] = finiteFloat(item.programme[i][ch] * applied);
-            gain[ch] *= firstRatio[ch];
+            const auto apply = [&](Envelope& env, GainPath& path)
+            {
+                const double applied = env.gain[ch] + weight * (path.transition[ch] - env.gain[ch]);
+                path.lastApplied[ch] = applied;
+                env.gain[ch] *= env.ratio[ch];
+                return finiteFloat(item.programme[i][ch] * applied);
+            };
+            s.audio[ch] = apply(full, fullPath);
+            s.history.afterRegularCompression[ch] = apply(regular, regularPath);
         }
         if (channels == 1) s.audio[1] = 0.0f;
         s.history.beforeCompression = item.programme[i];

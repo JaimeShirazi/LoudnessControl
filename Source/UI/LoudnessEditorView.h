@@ -60,6 +60,10 @@ public:
           limit(fonts, "Limit", limiterStyle()),
           history(fonts, state, historyQueue), settings(fonts), help(*this, fonts)
     {
+        speed.enableSplitOption("Downward speed", colours::downward, "Upward speed", colours::upward);
+        ControlHelp::describe(speed.getSplitButton(), helpText::splitSpeed);
+        ControlHelp::describe(speed.half(true), helpText::cutSpeed);
+        ControlHelp::describe(speed.half(false), helpText::liftSpeed);
         setOpaque(true);
         addAndMakeVisible(root);
         for (auto* component : std::array<juce::Component*, 8> {
@@ -94,7 +98,6 @@ public:
         attachToggle(state, parameters::ToggleId::silenceEnabled, getSilenceButton());
         attachToggle(state, parameters::ToggleId::silenceCompressLinked, getSilenceLinkButton());
         attachToggle(state, parameters::ToggleId::limiterEnabled, getLimiterButton());
-        attachToggle(state, parameters::ToggleId::limiterSpeedLinked, getLimiterLinkButton());
 
         if (state.getParameter(parameters::spec(parameters::ToggleId::sidechain).id) != nullptr)
             attachToggle(state, parameters::ToggleId::sidechain, *titleBar.getRightButton(sidechainButtonIndex));
@@ -155,14 +158,18 @@ public:
             silenceCompress.repaint();
         };
         silence.onValueChange = [this] { silenceCompress.repaint(); };
-        speed.onValueChange = [this] { refreshLinkedSpeedDisplay(); };
+        speed.onValueChange = [this]
+        {
+            if (cutBinding) cutBinding->refresh();
+            if (liftBinding) liftBinding->refresh();
+            refreshLinkedSpeedDisplay();
+        };
         upward.onValueChange = [this] { refreshLinkedSilenceDisplay(); };
 
         getSettingsButton().onClick = [this] { showSettings(true); };
         getSilenceButton().onClick = [this] { refreshDependentControls(); };
         getSilenceLinkButton().onClick = [this] { refreshDependentControls(); };
         getLimiterButton().onClick = [this] { refreshDependentControls(); };
-        getLimiterLinkButton().onClick = [this] { refreshDependentControls(); };
        #if LOUDNESS_PROFILE
         settings.setTimingExport([&historyQueue] { copyTimings(historyQueue.timings); });
        #endif
@@ -174,8 +181,51 @@ public:
     ~LoudnessEditorView() override
     {
         // End any open gesture while the parameter attachments still exist.
+        speed.half(true).endInteraction();
+        speed.half(false).endInteraction();
         for (std::size_t i = 0; i < parameters::dials.size(); ++i)
             getDial(static_cast<DialId>(i)).endInteraction();
+    }
+
+    void bindSpeedControls(const std::array<juce::RangedAudioParameter*, parameters::speedControls.size()>& controls,
+                           juce::RangedAudioParameter& link)
+    {
+        const auto param = [&](parameters::SpeedId id) -> juce::RangedAudioParameter&
+        { return *controls[static_cast<std::size_t>(id)]; };
+        cutBinding = std::make_unique<SpeedBinding>(param(parameters::SpeedId::cut), speed.half(true), speed, [this] { refreshLinkedSpeedDisplay(); });
+        liftBinding = std::make_unique<SpeedBinding>(param(parameters::SpeedId::lift), speed.half(false), speed, [this] { refreshLinkedSpeedDisplay(); });
+        const auto observe = [&](juce::RangedAudioParameter& p, bool& flag)
+        {
+            auto result = std::make_unique<SpeedParameter>(p, [this, &flag](float v)
+            {
+                flag = v >= 0.5f;
+                refreshSpeedMode();
+            });
+            result->initialise();
+            return result;
+        };
+        splitAttachment = observe(param(parameters::SpeedId::split), speedSplit);
+        linkAttachment = observe(link, speedLinked);
+        linkUpAttachment = observe(param(parameters::SpeedId::linkUp), linkUp);
+        speed.getSplitButton().onClick = [this]
+        {
+            if (!speedSplit) { cutBinding->captureShared(); liftBinding->captureShared(); }
+            splitAttachment->set(speedSplit ? 0.0f : 1.0f);
+        };
+        auto& button = getLimiterLinkButton();
+        button.setClickingTogglesState(false);
+        button.onClick = [this]
+        {
+            if (!speedSplit) linkAttachment->set(speedLinked ? 0.0f : 1.0f);
+            else if (!speedLinked)
+            {
+                linkUpAttachment->set(0.0f);
+                linkAttachment->set(1.0f);
+            }
+            else if (!linkUp) linkUpAttachment->set(1.0f);
+            else linkAttachment->set(0.0f);
+        };
+        refreshSpeedMode();
     }
 
     void bindEditorOnlySidechain(juce::AudioParameterBool& parameter)
@@ -213,7 +263,7 @@ public:
     juce::Button& getSilenceButton()    { return *silenceGroup.getLeftButton(); }
     juce::Button& getSilenceLinkButton(){ return *silenceGroup.getRightButton(); }
     juce::Button& getLimiterButton()    { return *limit.getLeftButton(); }
-    juce::Button& getLimiterLinkButton(){ return *limit.getRightButton(); }
+    GroupBase::HeaderButton& getLimiterLinkButton(){ return *limit.getRightButton(); }
     juce::Button& getDeltaButton()      { return *titleBar.getRightButton(deltaButtonIndex); }
     juce::Button& getHelpButton()       { return *titleBar.getRightButton(helpButtonIndex); }
     juce::Button& getSettingsButton()   { return *titleBar.getRightButton(settingsButtonIndex); }
@@ -279,6 +329,7 @@ public:
         remaining.removeFromLeft(layout.gap);
         auto right = remaining.removeFromRight(layout.sideWidth);
         remaining.removeFromRight(layout.gap);
+        history.setGainLaneHeight(independence.getPreferredHeight());
         history.setBounds(remaining);
 
         // Both columns stay top-anchored. Only the history gets excess height.
@@ -319,10 +370,82 @@ private:
     }
    #endif
 
+    // AUv3 retains its established host parameter list. Its private state
+    // parameters notify the editor, but must not open host automation gestures.
+    class SpeedParameter
+    {
+    public:
+        SpeedParameter(juce::RangedAudioParameter& p, std::function<void(float)> update)
+            : parameter(p), attachment(p, std::move(update), nullptr), hosted(p.getParameterIndex() >= 0) {}
+        void initialise() { attachment.sendInitialUpdate(); }
+        void begin() { if (hosted) attachment.beginGesture(); }
+        void end() { if (hosted) attachment.endGesture(); }
+        void set(float value, bool withinGesture = false)
+        {
+            if (!hosted)
+            {
+                const auto normalised = parameter.convertTo0to1(value);
+                if (parameter.getValue() != normalised) parameter.setValueNotifyingHost(normalised);
+            }
+            else if (withinGesture) attachment.setValueAsPartOfGesture(value);
+            else attachment.setValueAsCompleteGesture(value);
+        }
+    private:
+        juce::RangedAudioParameter& parameter;
+        juce::ParameterAttachment attachment;
+        bool hosted;
+    };
+
+    // A normal 0..100 slider with a host-side "Shared" default. Only explicit
+    // user edits open a gesture. Incoming automation never writes back.
+    class SpeedBinding final : private juce::Slider::Listener
+    {
+    public:
+        SpeedBinding(juce::RangedAudioParameter& p, ValueDial& d, ValueDial& main, std::function<void()> changed)
+            : dial(d), shared(main), onChange(std::move(changed)), binding(p, [this](float v) { stored = v; refresh(); })
+        {
+            dial.setRange(0.0, 100.0);
+            dial.setDefaultValue(50.0);
+            dial.addListener(this);
+            binding.initialise();
+        }
+        ~SpeedBinding() override { dial.removeListener(this); }
+        void refresh()
+        {
+            dial.setValue(parameters::directionalSpeed(stored, static_cast<float>(shared.getValue())), juce::dontSendNotification);
+            shared.repaint();
+            onChange();
+        }
+        void captureShared() { if (stored < 0.0f) binding.set(static_cast<float>(shared.getValue())); }
+    private:
+        void sliderDragStarted(juce::Slider*) override { dragging = true; binding.begin(); }
+        void sliderDragEnded(juce::Slider*) override { dragging = false; binding.end(); }
+        void sliderValueChanged(juce::Slider* s) override
+        {
+            const auto v = static_cast<float>(s->getValue());
+            binding.set(v, dragging);
+        }
+        ValueDial& dial;
+        ValueDial& shared;
+        std::function<void()> onChange;
+        float stored = -1.0f;
+        bool dragging = false;
+        SpeedParameter binding;
+    };
+
+    void refreshSpeedMode()
+    {
+        speed.setSplit(speedSplit);
+        auto& link = getLimiterLinkButton();
+        link.setToggleState(speedLinked, juce::dontSendNotification);
+        link.setAccent(!speedSplit ? colours::neutral : linkUp ? colours::upward : colours::downward);
+        refreshDependentControls();
+    }
+
     void refreshLinkedSpeedDisplay()
     {
-        limiterSpeed.setDisplayOverride(getLimiterLinkButton().getToggleState()
-            ? std::optional<double>{ speed.getValue() } : std::nullopt);
+        const auto v = speedSplit ? speed.half(!linkUp).getValue() : speed.getValue();
+        limiterSpeed.setDisplayOverride(speedLinked ? std::optional<double>{ v } : std::nullopt);
     }
 
     double getSilenceGainSpan() const
@@ -435,6 +558,9 @@ private:
     SettingsOverlay settings;
     ControlHelp help;
     // Destroy attachments before the controls they reference.
+    bool speedSplit = false, speedLinked = true, linkUp = false;
+    std::unique_ptr<SpeedBinding> cutBinding, liftBinding;
+    std::unique_ptr<SpeedParameter> splitAttachment, linkAttachment, linkUpAttachment;
     std::unique_ptr<juce::ParameterAttachment> localSidechainAttachment, localBandwidthAttachment;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,
                parameters::dials.size()> dialAttachments;

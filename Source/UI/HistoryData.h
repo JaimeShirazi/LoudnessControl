@@ -20,7 +20,8 @@ inline Sample interpolate(const Sample& a, const Sample& b, double t) noexcept
     return { a.time + (b.time - a.time) * t,
              mix(a.beforeCompression, b.beforeCompression), mix(a.afterCompression, b.afterCompression),
              mix(a.output, b.output), b.limiterReductionDb, mix(a.silenceMix, b.silenceMix),
-             mix(a.pregainMix, b.pregainMix), a.programmePresent || b.programmePresent };
+             mix(a.pregainMix, b.pregainMix), a.programmePresent || b.programmePresent, false,
+             mix(a.afterRegularCompression, b.afterRegularCompression) };
 }
 
 // Split a linearly interpolated segment exactly where correction changes sign.
@@ -42,13 +43,71 @@ void splitAtCorrectionCrossing(const Sample& a, const Sample& b, Callback&& call
         callback(a, b);
 }
 
-struct EdgeOffsets { float upward, downward; };
+struct EdgeOffsets
+{
+    float downward, upward, silenceCut, silenceLift;
+    float cutTotal() const noexcept { return downward + silenceCut; }
+    float liftTotal() const noexcept { return upward + silenceLift; }
+};
 
 inline EdgeOffsets edgeOffsets(const Sample& point, float limiter) noexcept
 {
-    const float gain = point.afterCompression-point.beforeCompression;
-    return { std::max(0.0f, gain), limiter + std::max(0.0f, -gain) };
+    const float normal = point.afterRegularCompression - point.beforeCompression;
+    const float quiet = point.afterCompression - point.afterRegularCompression;
+    return { limiter + std::max(0.0f, -normal), std::max(0.0f, normal),
+             std::max(0.0f, -quiet), std::max(0.0f, quiet) };
 }
+
+// Draw straight lines through the exact zero of each signed contribution.
+// A cut and a lift can coexist during a transition through the silence knee.
+template <typename Callback>
+void gainSegments(const Sample& a, const Sample& b, Callback&& visit)
+{
+    const auto crossing = [](float x, float y)
+    {
+        return (x < 0.0f && y > 0.0f) || (x > 0.0f && y < 0.0f)
+            ? static_cast<double>(x)/(static_cast<double>(x)-y) : 1.0;
+    };
+    double t[] = { crossing(a.afterRegularCompression-a.beforeCompression, b.afterRegularCompression-b.beforeCompression),
+                   crossing(a.afterCompression-a.afterRegularCompression, b.afterCompression-b.afterRegularCompression) };
+    if (t[1] < t[0]) std::swap(t[0], t[1]);
+    Sample left = a;
+    for (double at : t)
+        if (at < 1.0)
+        {
+            auto right = interpolate(a, b, at);
+            if (right.time > left.time) visit(left, right);
+            left = right;
+        }
+    visit(left, b);
+}
+
+struct LaneLayout
+{
+    float height, gap;
+    static LaneLayout fit(float available, float requested) noexcept
+    {
+        const float gap = std::min(10.0f, available*0.035f);
+        return { std::min(requested, (available-2.0f*gap)/3.0f), gap };
+    }
+};
+
+struct GainScale
+{
+    float maximum = 6.0f;
+    void follow(float peak, double dt) noexcept
+    {
+        const float goal = std::max(6.0f, peak*1.12f);
+        maximum = goal >= maximum || maximum-goal < 0.02f ? goal
+            : static_cast<float>(goal + (maximum-goal)*std::exp(-dt/0.9));
+    }
+    int tickStep(float height) const noexcept
+    {
+        for (int step : { 1, 2, 3, 6, 12, 24, 48, 96 })
+            if (step * height / maximum >= 27.0f) return step;
+        return 192;
+    }
+};
 
 inline constexpr double windowSeconds = 7.5;
 inline constexpr double maximumGap = 0.25;
@@ -91,7 +150,7 @@ struct PresentationClock
 struct LevelRange
 {
     explicit LevelRange(float target) : low(target), high(target) {}
-    float low, high, reduction = 0.0f;
+    float low, high;
     bool hasProgramme = false;
     void include(const Sample& s) noexcept
     {
@@ -114,9 +173,7 @@ struct Scale
     {
         const float range = r.high - r.low;
         const float pad = std::max(2.0f, 0.09f * range);
-        // The limiter uses the same vertical distance for a dB as the LUFS grid
-        // uses for a LU, measured downwards from the zero-reduction edge.
-        const float span = std::max({ 12.0f, range + 2.0f * pad, r.reduction + pad });
+        const float span = std::max(12.0f, range + 2.0f * pad);
         const float centre = 0.5f * (r.low + r.high);
         const auto follow = [dt](float current, float goal, bool expanding)
         {
@@ -194,7 +251,7 @@ public:
             if (frame.stream != queue.currentStream() || playback == dsp::Playback::stopped) continue;
             const auto& s = frame.sample;
             if (!std::isfinite(s.time) || !std::isfinite(s.beforeCompression) || !std::isfinite(s.afterCompression)
-                || !std::isfinite(s.output) || !std::isfinite(s.limiterReductionDb)
+                || !std::isfinite(s.afterRegularCompression) || !std::isfinite(s.output) || !std::isfinite(s.limiterReductionDb)
                 || !std::isfinite(s.silenceMix) || !std::isfinite(s.pregainMix)) continue;
             if (frame.stream != stream)
             {
@@ -231,13 +288,15 @@ public:
         clock.advance(wall, samples.back().time);
         if (!visible || (!received && clock.time == previousTime && !guideChanged)) return result;
         LevelRange range(target);
+        float cutPeak = 0.0f, liftPeak = 0.0f;
         visibleSegments(samples, clock.time, [&](const auto& a, const auto& b, float reduction)
         {
             const auto include = [&](const auto& point)
             {
                 range.include(point);
                 const auto edges = edgeOffsets(point, reduction);
-                range.reduction = std::max({ range.reduction, edges.upward, edges.downward });
+                cutPeak = std::max(cutPeak, edges.cutTotal());
+                liftPeak = std::max(liftPeak, edges.liftTotal());
             };
             include(a);
             include(b);
@@ -245,6 +304,8 @@ public:
         // Restart the smoother from its frozen bounds without accumulating idle time.
         const double dt = oldDisplay == Display::graph ? std::min(result.interval, 0.10) : 0.0;
         scale.advance(range, dt);
+        cutScale.follow(cutPeak, dt);
+        liftScale.follow(liftPeak, dt);
         result.repaint = true;
         return result;
     }
@@ -254,6 +315,7 @@ public:
     std::deque<Sample> samples;
     PresentationClock clock;
     Scale scale;
+    GainScale cutScale, liftScale;
 
 private:
     double lastTick = 0.0, lastArrival = -1.0, timeout = 0.35;

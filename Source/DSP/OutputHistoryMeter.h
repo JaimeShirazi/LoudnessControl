@@ -29,24 +29,26 @@ public:
         lastPresent = false;
     }
 
-    void push(const Stereo& dry, const Stereo& pre, const Stereo& post, const Stereo& audible,
+    void push(const Stereo& dry, const Stereo& pre, const Stereo& post, const Stereo& programme,
               double wetShare, const HistoryTap& tap, double limiterGain, std::uint64_t sourceSample,
               HistoryQueue& queue, Playback playback) noexcept
     {
         // Apply the same dry/bypass blend to both compression taps. In particular,
         // phase cancellation in a parallel mix cannot be inferred by interpolating LUFS.
-        Stereo before = pre, after = post;
+        Stereo before = pre, after = post, regular = tap.afterRegularCompression;
         if (wetShare != 1.0)
             for (int ch = 0; ch < channels; ++ch)
             {
                 before[ch] = static_cast<float>((1.0-wetShare)*dry[ch] + wetShare*pre[ch]);
+                regular[ch] = static_cast<float>((1.0-wetShare)*dry[ch] + wetShare*regular[ch]);
                 after[ch] = static_cast<float>((1.0-wetShare)*dry[ch] + wetShare*post[ch]);
             }
         partial.energy[0] += filters[0].power(before, channels, coefficients);
         partial.energy[1] += filters[1].power(after, channels, coefficients);
-        partial.energy[2] += filters[2].power(audible, channels, coefficients);
+        partial.energy[2] += filters[2].power(programme, channels, coefficients);
+        partial.energy[3] += filters[3].power(regular, channels, coefficients);
         partial.present |= dry[0] != 0.0f || dry[1] != 0.0f
-                        || std::abs(audible[0]) > 1.0e-6f || std::abs(audible[1]) > 1.0e-6f;
+                        || std::abs(programme[0]) > 1.0e-6f || std::abs(programme[1]) > 1.0e-6f;
         partial.silence += tap.silenceMix * wetShare;
         partial.pregain += tap.pregainActive && wetShare > 0.0;
         intervalGain = std::min(intervalGain, limiterGain);
@@ -63,7 +65,7 @@ public:
         Bin total {};
         for (const auto& bin : window)
         {
-            for (int i = 0; i < 3; ++i) total.energy[i] += bin.energy[i];
+            for (int i = 0; i < 4; ++i) total.energy[i] += bin.energy[i];
             total.silence += bin.silence;
             total.pregain += bin.pregain;
             total.present |= bin.present;
@@ -80,7 +82,7 @@ public:
         {
             if (queue.publish({ static_cast<double>(sourceSample)/rate, level(total.energy[0]), level(total.energy[1]),
                                 level(total.energy[2]), reduction, static_cast<float>(total.silence/count),
-                                static_cast<float>(total.pregain/count), total.present }))
+                                static_cast<float>(total.pregain/count), total.present, false, level(total.energy[3]) }))
                 intervalGain = 1.0;
         }
         else intervalGain = 1.0;
@@ -88,8 +90,8 @@ public:
     }
 
 private:
-    struct Bin { std::array<double, 3> energy {}; double silence = 0.0, pregain = 0.0; bool present = false; };
-    std::array<KWeighting, 3> filters {};
+    struct Bin { std::array<double, 4> energy {}; double silence = 0.0, pregain = 0.0; bool present = false; };
+    std::array<KWeighting, 4> filters {};
     KWeighting::Coefficients coefficients {};
     std::array<Bin, tuning::meterHops> window {};
     Bin partial {};

@@ -37,7 +37,7 @@ private:
     };
     struct Curve
     {
-        double target, speed, down, up, threshold, silence, independence;
+        double target, cutSpeed, liftSpeed, down, up, threshold, silence, independence;
         bool gate;
         double gainFor(double level) const noexcept;
         double quietGain(double level, double& blend) const noexcept;
@@ -45,12 +45,12 @@ private:
     struct Evidence
     {
         double power = 0.0, levelDb = 0.0, peak = 0.0, cyclePower = 0.0, cycleTrust = 0.0;
-        double anchorDb = 0.0, silenceMix = 0.0;
+        double anchorDb = 0.0, regularDb = 0.0, silenceMix = 0.0;
         bool excluded = false;
     };
     struct GainMemory
     {
-        double power = 0.0, correctionDb = 0.0, guardPower = 0.0, silenceMix = 0.0;
+        double power = 0.0, correctionDb = 0.0, silenceDb = 0.0, guardPower = 0.0, silenceMix = 0.0;
         int quietHops = 0, activeHops = 0;
         bool valid = false;
     };
@@ -59,7 +59,7 @@ private:
         std::vector<AudioPoint> signal;  // selected detector, plus limiter automation
         std::vector<Stereo> programme;   // the spectrally processed main bus, in source order
         Curve curve {};
-        double blendTrimDb = 0.0;
+        double blendTrimDb = 0.0, regularTrimDb = 0.0;
         std::array<Evidence, 3> levels {}; // summed detector, left, right
         std::array<double, 2> channelPower {};
         int detectorChannels = 0;
@@ -84,15 +84,18 @@ private:
     KWeighting adjustedMeter, keyMeter;
     std::array<Hop, slots> timeline;
     std::vector<AudioPoint> ready;
-    Ramp pregain, ceiling, limiterSpeed, limiterIndependence, target, speed, downward, upward, threshold, silence, independence;
+    Ramp pregain, ceiling, limiterSpeed, limiterIndependence, target, cutSpeed, liftSpeed, downward, upward, threshold, silence, independence;
     double rate = 0.0, hopSeconds = 0.0, edgeRatio = 1.0, floorPower = 0.0;
     std::array<GainMemory, 3> memory {};
     double onsetHops = 1.0;
-    std::array<double, 2> boundaryDb {};
+    struct GainPath
+    {
+        std::array<double, 2> boundaryDb {}, lastApplied {}, transition {};
+    };
+    GainPath fullPath, regularPath;
     double cycleAgreement = 1.0, guardDecay = 0.0;
     int shortestCycle = 0, longestCycle = 0;
     double commandedCeiling = 1.0;
-    std::array<double, 2> lastAppliedGain {}, transitionGain {};
     int keyChannels = 0, transitionLeft = 0;
     int channels = 0, hop = 0, pos = 0, automationSamples = 1, automationHops = 1;
     int staleHops = 1, acquisitionHops = 1;

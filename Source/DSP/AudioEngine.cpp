@@ -100,7 +100,7 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
         const double shared = std::min(emergencyGain[0], emergencyGain[1]);
         const double dryAmount = dryMix.next();
         const double monitor = deltaMix.next();
-        Stereo audible {};
+        Stereo programmeOutput {};
         double limiterGain = 1.0;
         for (int ch = 0; ch < channels; ++ch)
         {
@@ -119,11 +119,11 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
 
             // The residual includes the whole signal path and final mix. Keep
             // the subtraction downstream of both dynamics detectors.
+            programmeOutput[ch] = audio[ch][i];
             if (monitor > 0.0) audio[ch][i] = finiteFloat(audio[ch][i] - monitor*dry[ch]);
-            audible[ch] = audio[ch][i];
         }
         if (clock >= firstHistoryClock && playback != Playback::stopped)
-            outputMeter.push(dry, limited.history.beforeCompression, limited.before, audible,
+            outputMeter.push(dry, limited.history.beforeCompression, limited.before, programmeOutput,
                              (1.0-dryAmount)*(1.0-mix), limited.history, limiterGain, clock-latency, history, playback);
         ++clock;
     }
