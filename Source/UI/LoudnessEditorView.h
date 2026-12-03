@@ -32,7 +32,7 @@ public:
 
     explicit LoudnessEditorView(juce::AudioProcessorValueTreeState& state,
                                 dsp::HistoryQueue& historyQueue,
-                                Fonts fontsToUse = {}, juce::String version = "v1.0")
+                                Fonts fontsToUse = {}, juce::String version = juce::String("v") + JucePlugin_VersionString)
         : LoudnessEditorView(state, historyQueue, std::move(fontsToUse), std::move(version), Layout{}) {}
 
     LoudnessEditorView(juce::AudioProcessorValueTreeState& state,
