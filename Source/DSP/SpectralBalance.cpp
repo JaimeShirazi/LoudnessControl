@@ -6,7 +6,6 @@ namespace loudness::dsp
 namespace
 {
 constexpr double pi = 3.14159265358979323846;
-constexpr double inverseQ = 1.4142135623730951;
 constexpr double tiny = 1.0e-24;
 // Symmetric 15-tap Kaiser-windowed half-band FIR. The centre tap is 1/2,
 // alternating taps vanish and the off-centre taps sum to 1/2 at DC.
@@ -44,7 +43,17 @@ double musicDensity(double hz) noexcept
 }
 }
 
-bool SpectralBalance::Split::push(double x, double& low, double& high) noexcept
+double SpectralBalance::Bandpass::filter(double input, std::array<double, 2>& state) const noexcept
+{
+    // The numerator is b0 * (1 - z^-2). Share its product between both taps.
+    const double feed = b0*input;
+    const double y = feed + state[0];
+    state[0] = state[1] - a1*y;
+    state[1] = -feed - a2*y;
+    return y;
+}
+
+bool SpectralBalance::Split::push(double& x) noexcept
 {
     const int newest = write;
     delay[newest] = x;
@@ -53,9 +62,7 @@ bool SpectralBalance::Split::push(double x, double& low, double& high) noexcept
     double sides = 0.0;
     for (int i = 0; i < 4; ++i)
         sides += halfBand[i] * (delay[(newest + 16 - 2*i) & 15] + delay[(newest + 2 + 2*i) & 15]);
-    const double middle = 0.5 * delay[(newest + 9) & 15];
-    low = middle + sides;
-    high = middle - sides;
+    x = 0.5 * delay[(newest + 9) & 15] + sides;
     return true;
 }
 
@@ -98,27 +105,76 @@ void SpectralBalance::prepare(double rate, int channelCount, const std::array<Bi
     fadeSamples = std::max(1, static_cast<int>(std::lround(tuning::automationSeconds * rate)));
     dt = interval / rate;
     minLength = std::max(2, static_cast<int>(std::lround(0.48 / dt)));
-    splits = 0;
-    double boundary = 0.25 * rate;
-    do
-    {
-        centreHz[splits] = std::sqrt(2.0) * boundary;
-        warp[splits] = std::tan(pi*boundary/rate);
-        powerScale[splits] = std::ldexp(1.0, splits+1) / interval;
-        ++splits;
-        boundary *= 0.5;
-    } while (splits < maxSplits && boundary >= 35.0);
-    centreHz[splits] = 1.3 * boundary;
-    powerScale[splits] = powerScale[splits-1];
-    double pitchRate = rate * 0.5;
+    prepareBands(rate);
+    prepareEqualiser(rate);
+    double pitchRate = rate;
     pitchTap = 0;
-    while (pitchRate > 3200.0 && pitchTap + 1 < splits) { ++pitchTap; pitchRate *= 0.5; }
-    shortestLag = std::max(2, static_cast<int>(std::ceil(pitchRate/250.0)));
+    while (pitchRate > 3200.0 && pitchTap < deepest) { ++pitchTap; pitchRate *= 0.5; }
+    shortestLag = std::clamp(static_cast<int>(std::ceil(pitchRate/250.0)), 2, 85);
     longestLag = std::clamp(static_cast<int>(std::ceil(pitchRate/65.0)), shortestLag, 85);
     pitchWindow = std::min(256 - longestLag, std::max(8, static_cast<int>(std::lround(0.035 * pitchRate))));
     makeReferences(rate);
     if constexpr (tuning::enableBandwidthExtension) extension.prepare(rate);
     reset();
+}
+
+void SpectralBalance::prepareBands(double rate)
+{
+    octaves = {};
+    bands = deepest = 0;
+    const double top = std::min(20000.0, 0.45*rate);
+    const double halfWidth = std::log(2.0) / (2.0*bandsPerOctave);
+    for (; bands < maxBands; ++bands)
+    {
+        const double hz = 31.25 * std::exp2(static_cast<double>(bands)/bandsPerOctave);
+        if (hz > top) break;
+        centreHz[bands] = hz;
+        double localRate = rate;
+        int level = 0;
+        // At a decimated tap the centre stays below a quarter of its sample
+        // rate, inside the preceding half-band filter's flat passband.
+        while (level < maxDecimations && hz <= 0.125*localRate) { ++level; localRate *= 0.5; }
+        deepest = std::max(deepest, level);
+        auto& octave = octaves[level];
+        if (octave.count == 0) octave.first = bands;
+        ++octave.count;
+        const double w = 2.0*pi*hz/localRate;
+        // Two identical constant-peak bandpasses. Their combined power is
+        // half at approximately half a band spacing on either side.
+        const double width = std::sin(w) * std::sinh(halfWidth*w/std::sin(w))
+                           / std::sqrt(std::sqrt(2.0) - 1.0);
+        const double norm = 1.0 / (1.0 + width);
+        bandpass[bands] = { width*norm, -2.0*std::cos(w)*norm, (1.0-width)*norm };
+    }
+}
+
+void SpectralBalance::prepareEqualiser(double rate)
+{
+    // Third-octave control points, including the final analysis band. Slightly
+    // wider bells keep broad moves smooth between points. Measure their actual
+    // digital overlap so that neighbouring bells can also fit a local move.
+    peaks = (bands + 2) / 2;
+    for (int j = 0; j < peaks; ++j)
+    {
+        const double omega = 2.0*pi*centreHz[std::min(2*j, bands-1)]/rate;
+        warp[j] = std::tan(0.5*omega);
+        inverseQ[j] = 0.32 * omega/std::sin(omega);
+    }
+    for (int i = 0; i < peaks; ++i)
+        for (int j = 0; j < peaks; ++j)
+        {
+            // Small-signal dB response per dB of bell gain, evaluated at i.
+            const double u = warp[i]/warp[j];
+            const double detune = (u - 1.0/u)/inverseQ[j];
+            coupling[i][j] = 1.0/(1.0 + detune*detune);
+        }
+    // Factor once. At run time only forward/back substitution is needed.
+    for (int k = 0; k < peaks; ++k)
+        for (int i = k+1; i < peaks; ++i)
+        {
+            coupling[i][k] /= coupling[k][k];
+            for (int j = k+1; j < peaks; ++j) coupling[i][j] -= coupling[i][k]*coupling[k][j];
+        }
 }
 
 void SpectralBalance::makeReferences(double rate)
@@ -134,28 +190,32 @@ void SpectralBalance::makeReferences(double rate)
     {
         const double hz = edge * stepCentre;
         double omega = 2.0*pi*hz/rate;
-        const auto z = std::polar(1.0, -omega);
+        auto z = std::polar(1.0, -omega);
         double weight = edge * (ratio-1.0);
         for (const auto& c : kWeight)
             weight *= std::norm((c.b0 + c.b1*z + c.b2*z*z) / (1.0 + c.a1*z + c.a2*z*z));
         const double voice = std::pow(10.0, 0.1*speechDensity(hz));
         const double song = std::pow(10.0, 0.1*musicDensity(hz));
-        for (int j = 0; j <= splits; ++j)
+        for (int level = 0; level <= deepest; ++level)
         {
-            double pass = 0.0;
-            if (j < splits)
+            const auto octave = octaves[level];
+            const auto zz = z*z;
+            for (int j = octave.first; j < octave.first + octave.count; ++j)
             {
-                pass = 0.5;
-                for (int i = 0; i < 4; ++i) pass += 2.0*halfBand[i]*std::cos((7-2*i)*omega);
+                const auto& c = bandpass[j];
+                const double power = std::norm(c.b0*(1.0-zz) / (1.0 + c.a1*z + c.a2*zz));
+                const double band = weight * power*power;
+                speech[j] += voice * band; music[j] += song * band;
+                totalSpeech += voice * band; totalMusic += song * band;
             }
-            const double band = weight * (1.0-pass)*(1.0-pass);
-            speech[j] += voice * band; music[j] += song * band;
-            totalSpeech += voice * band; totalMusic += song * band;
+            double pass = 0.5;
+            for (int i = 0; i < 4; ++i) pass += 2.0*halfBand[i]*std::cos((7-2*i)*omega);
             weight *= pass*pass;
             omega *= 2.0;
+            z = zz;
         }
     }
-    for (int j = 0; j <= splits; ++j) { speech[j] /= totalSpeech; music[j] /= totalMusic; }
+    for (int j = 0; j < bands; ++j) { speech[j] /= totalSpeech; music[j] /= totalMusic; }
 }
 
 void SpectralBalance::reset() noexcept
@@ -168,13 +228,11 @@ void SpectralBalance::reset() noexcept
     }
     for (auto& eq : equalisers)
     {
-        eq.base.set(1.0, 1, true);
         eq.match.set(1.0, 1, true);
-        for (int j = 0; j < splits; ++j)
+        for (int j = 0; j < peaks; ++j)
         {
             const double g = warp[j];
-            eq.shelves[j].pole.set(g, 1, true);
-            eq.shelves[j].damping.set(1.0/(1.0 + g*(inverseQ+g)), 1, true);
+            eq.peaks[j].damping = 1.0/(1.0 + g*(inverseQ[j]+g));
         }
     }
     if constexpr (tuning::enableBandwidthExtension) extension.reset();
@@ -204,16 +262,21 @@ void SpectralBalance::setParameters(const parameters::Values& p) noexcept
 
 void SpectralBalance::collect(Analysis& a, double x) noexcept
 {
-    for (int j = 0; j < splits; ++j)
+    for (int level = 0; level <= deepest; ++level)
     {
-        double low, high;
-        if (!a.tree[j].push(x, low, high)) return;
-        a.power[j] += high*high;
+        ++a.samples[level];
+        const auto octave = octaves[level];
+        for (int j = octave.first; j < octave.first + octave.count; ++j)
+        {
+            auto& state = a.filters[j];
+            const auto& c = bandpass[j];
+            const double y = c.filter(c.filter(x, state[0]), state[1]);
+            a.power[j] += y*y;
+        }
         if constexpr (tuning::enableBandwidthExtension)
-            if (generatorWanted && j == pitchTap) a.pitch.push(low);
-        x = low;
+            if (generatorWanted && level == pitchTap) a.pitch.push(x);
+        if (level == deepest || !a.tree[level].push(x)) break;
     }
-    a.power[splits] += x*x;
 }
 
 void SpectralBalance::process(Stereo& programme, std::array<double, 2>& weighted) noexcept
@@ -244,17 +307,19 @@ void SpectralBalance::process(Stereo& programme, std::array<double, 2>& weighted
         const double input = programme[ch], dryK = weighted[ch];
         collect(a, dryK);
         double x = input;
-        for (int j = 0; j < splits; ++j)
+        for (int j = 0; j < peaks; ++j)
         {
-            auto& shelf = eq.shelves[j];
-            const double g = shelf.pole.next();
-            const double band = shelf.damping.next() * (shelf.bandState + g*(x - shelf.lowState));
-            const double low = shelf.lowState + g*band;
-            shelf.bandState = 2.0*band - shelf.bandState;
-            shelf.lowState = 2.0*low - shelf.lowState;
-            x += shelf.bandMix.next()*band + shelf.lowMix.next()*low;
+            auto& peak = eq.peaks[j];
+            const double g = warp[j];
+            peak.damping += peak.dampingStep;
+            peak.output += peak.outputStep;
+            const double drive = peak.bandState + g*(x - peak.lowState);
+            const double band = peak.damping * drive;
+            const double low = peak.lowState + g*band;
+            peak.bandState = 2.0*band - peak.bandState;
+            peak.lowState = 2.0*low - peak.lowState;
+            x += peak.output * drive;
         }
-        x *= eq.base.next();
         if constexpr (tuning::enableBandwidthExtension)
             if (generated > 0.0)
                 x += generated*extension.generate(input, ch, eq.lowSend.next(), { eq.trebleSend[0].next(), eq.trebleSend[1].next() });
@@ -279,20 +344,25 @@ void SpectralBalance::update() noexcept
         double periodic = 0.0;
         if constexpr (tuning::enableBandwidthExtension)
             if (generatorWanted && a.dry / interval > gatePower * 0.1) periodic = a.pitch.periodicity(pitchWindow, shortestLag, longestLag);
-        for (int j = 0; j <= splits; ++j)
+        for (int level = 0; level <= deepest; ++level)
         {
-            a.power[j] *= powerScale[j];
-            sum[j] += a.power[j];
+            const auto octave = octaves[level];
+            const double scale = 1.0/std::max(1, a.samples[level]);
+            for (int j = octave.first; j < octave.first + octave.count; ++j)
+            {
+                a.power[j] *= scale;
+                sum[j] += a.power[j];
+            }
         }
         dry += a.dry; wet += a.wet; weightedPeriod += a.dry * periodic;
         if (channels == 2)
         {
             // Compare independent energy with the same stereo-referred threshold.
             Bands stereoPower {};
-            for (int j = 0; j <= splits; ++j) stereoPower[j] = 2.0*a.power[j];
+            for (int j = 0; j < bands; ++j) stereoPower[j] = 2.0*a.power[j];
             estimate(profiles[ch+1], stereoPower, 2.0*a.dry/interval, 2.0*a.wet/interval, periodic);
         }
-        a.power = {}; a.dry = a.wet = 0.0;
+        a.samples = {}; a.power = {}; a.dry = a.wet = 0.0;
     }
     estimate(profiles[0], sum, dry/interval, wet/interval, weightedPeriod/std::max(tiny, dry));
     for (int ch = 0; ch < channels; ++ch)
@@ -312,16 +382,17 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, double dry, do
     p.presence = std::max(activity, p.presence * (gap ? std::exp(-dt/0.075) : 1.0));
     Bands clean {}, reliable {};
     double mid = 0.0;
-    for (int j = 0; j <= splits; ++j)
+    const double shortFollow = alpha(dt, 0.055), noiseFall = alpha(dt, 0.14), noiseRise = alpha(dt, 4.0);
+    for (int j = 0; j < bands; ++j)
     {
         auto& v = p.shortPower[j];
-        v += alpha(dt, 0.055) * (measured[j] - v);
+        v += shortFollow * (measured[j] - v);
         p.minimum[j] = std::min(p.minimum[j], v);
         const double minimum = std::min(p.minimum[j], p.previousMinimum[j]);
         // Learn the actual room spectrum in gaps. During foreground, slowly
         // track local minima with a floor budget, protecting sustained instruments.
         const double candidate = gap ? std::min(measured[j], floor) : std::min(minimum, gatePower * music[j]);
-        const double follow = gap || candidate < p.noise[j] ? alpha(dt, 0.14) : alpha(dt, 4.0);
+        const double follow = gap || candidate < p.noise[j] ? noiseFall : noiseRise;
         p.noise[j] += follow * (candidate - p.noise[j]);
         clean[j] = std::max(0.0, v - p.noise[j]);
 
@@ -346,7 +417,7 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, double dry, do
     if (p.quietTime > 1.0) p.mass *= std::exp(-dt/0.45);
     p.mass += learning * (1.0 - p.mass);
     double total = 0.0;
-    for (int j = 0; j <= splits; ++j)
+    for (int j = 0; j < bands; ++j)
     {
         // Average powers before normalising: quiet consonants and loud vowels
         // then contribute in proportion to their energy in a long-term spectrum.
@@ -355,9 +426,10 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, double dry, do
         reliable[j] = smooth(powerDb(1.0 + p.shape[j]/(p.noise[j] + tiny)) / 8.0);
     }
     Bands error {};
-    double bassDeficit = 0.0, bassDonor = 0.0;
-    std::array<double, 2> trebleDeficit {}, trebleDonor {};
-    for (int j = 0; j <= splits; ++j)
+    double bassDonor = 0.0;
+    std::array<double, 2> trebleDonor {};
+    std::array<double, 3> receiveTarget {}, receivePower {};
+    for (int j = 0; j < bands; ++j)
     {
         const double share = p.shape[j] / std::max(tiny, total);
         const double wanted = blend(music[j], speech[j], voice);
@@ -376,12 +448,18 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, double dry, do
         if constexpr (tuning::enableBandwidthExtension)
         {
             if (!generatorWanted) continue;
-            // Check each receiving octave on its own. Energy just below a
-            // cutoff must not conceal the empty octave immediately above it.
-            const double deficit = smooth((db - std::max(0.0, error[j]) - 3.0) / 12.0);
-            if (hz >= 70.0 && hz <= 190.0) bassDeficit = std::max(bassDeficit, deficit);
-            if (hz >= 2550.0 && hz < 5550.0) trebleDeficit[0] = std::max(trebleDeficit[0], deficit);
-            if (hz >= 5550.0 && hz <= 14000.0) trebleDeficit[1] = std::max(trebleDeficit[1], deficit);
+            // Extension still responds to missing bandwidth. Pool energy in
+            // each original receiving range so a single harmonic gap cannot
+            // request the same send as a whole missing octave.
+            int receiver = -1;
+            if (hz >= 70.0 && hz <= 190.0) receiver = 0;
+            if (hz >= 2550.0 && hz < 5550.0) receiver = 1;
+            if (hz >= 5550.0 && hz <= 14000.0) receiver = 2;
+            if (receiver >= 0)
+            {
+                receiveTarget[receiver] += wanted;
+                receivePower[receiver] += share * fromDb(2.0*std::max(0.0, error[j]));
+            }
             if (hz >= 190.0 && hz <= 1050.0) bassDonor += share * reliable[j];
             if (hz >= 650.0 && hz <= 3100.0) trebleDonor[0] += share * reliable[j];
             if (hz >= 1550.0 && hz <= 6400.0) trebleDonor[1] += share * reliable[j];
@@ -390,15 +468,19 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, double dry, do
     const double confidence = smooth(p.mass / 0.24);
     // Quiet spaces between notes must not accelerate a pending EQ move.
     const double shapeFollow = gap ? alpha(dt, 0.065) : activity*alpha(dt, 0.08 + 0.44*slow);
-    for (int j = 0; j <= splits; ++j)
+    for (int j = 0; j < bands; ++j)
     {
-        const double local = 0.86*error[j] + 0.07*(error[std::max(0, j-1)] + error[std::min(splits, j+1)]);
+        const double local = 0.86*error[j] + 0.07*(error[std::max(0, j-1)] + error[std::min(bands-1, j+1)]);
         p.gainDb[j] += shapeFollow * (p.presence * confidence * amount * local - p.gainDb[j]);
     }
     if constexpr (tuning::enableBandwidthExtension)
     {
         const double send = generatorWanted ? activity * confidence * amount * amount : 0.0;
-        const double low = 0.60 * send * periodic * smooth(bassDonor / 0.18) * bassDeficit;
+        const auto deficit = [&](int i)
+        {
+            return smooth((powerDb(receiveTarget[i]/std::max(tiny, receivePower[i])) - 3.0) / 12.0);
+        };
+        const double low = 0.60 * send * periodic * smooth(bassDonor / 0.18) * deficit(0);
         const auto followSend = [this](double& current, double destination)
         {
             current += alpha(dt, 0.055) * (destination - current);
@@ -406,7 +488,7 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, double dry, do
         };
         followSend(p.lowSend, low);
         for (int i = 0; i < 2; ++i)
-            followSend(p.trebleSend[i], 0.55*send*smooth(trebleDonor[i]/0.075)*trebleDeficit[i]);
+            followSend(p.trebleSend[i], 0.55*send*smooth(trebleDonor[i]/0.075)*deficit(i+1));
     }
     // Ratio of actual K-weighted energies, including generation. Loud vowels
     // carry more weight here than quiet tails or a large ratio near a zero.
@@ -421,22 +503,30 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, double dry, do
 void SpectralBalance::configure(int channel, const Profile& linked, const Profile& separate, double mix) noexcept
 {
     auto& eq = equalisers[channel];
-    double upper = blend(linked.gainDb[0], separate.gainDb[0], mix);
-    eq.base.set(fromDb(upper), interval);
-    for (int j = 0; j < splits; ++j)
+    PeakValues gains {};
+    for (int i = 0; i < peaks; ++i)
     {
-        const double lower = blend(linked.gainDb[j+1], separate.gainDb[j+1], mix);
-        const double ratio = fromDb(lower - upper);
-        // Second-order Butterworth shelves. Symmetric pole/zero frequencies
-        // give the geometric gain midpoint at the boundary between octaves.
-        const double root = std::sqrt(ratio);
-        const double g = warp[j] / std::sqrt(root);
-        auto& shelf = eq.shelves[j];
-        shelf.pole.set(g, interval);
-        shelf.damping.set(1.0/(1.0 + g*(inverseQ+g)), interval);
-        shelf.bandMix.set(inverseQ*(root - 1.0), interval);
-        shelf.lowMix.set(ratio - 1.0, interval);
-        upper = lower;
+        const int j = std::min(2*i, bands-1);
+        const auto target = [&](const Profile& p)
+        {
+            return 0.5*p.gainDb[j] + 0.25*(p.gainDb[std::max(0, j-1)] + p.gainDb[std::min(bands-1, j+1)]);
+        };
+        gains[i] = blend(target(linked), target(separate), mix);
+        for (int k = 0; k < i; ++k) gains[i] -= coupling[i][k]*gains[k];
+    }
+    for (int i = peaks-1; i >= 0; --i)
+    {
+        for (int k = i+1; k < peaks; ++k) gains[i] -= coupling[i][k]*gains[k];
+        gains[i] /= coupling[i][i];
+        const double a = fromDb(0.5*std::clamp(gains[i], -18.0, 18.0));
+        const double g = warp[i], k = inverseQ[i]/a;
+        const double damping = 1.0/(1.0 + g*(k+g));
+        const double output = damping * inverseQ[i] * (a - 1.0/a);
+        // Both normalised coefficients interpolate on the same clock. The
+        // pole and zero pairs retain positive damping throughout the ramp.
+        auto& peak = eq.peaks[i];
+        peak.dampingStep = (damping - peak.damping)/interval;
+        peak.outputStep = (output - peak.output)/interval;
     }
     eq.match.set(fromDb(blend(linked.matchDb, separate.matchDb, mix)), interval);
     if constexpr (tuning::enableBandwidthExtension)

@@ -18,13 +18,21 @@ public:
     void process(Stereo& programme, std::array<double, 2>& weighted) noexcept;
 
 private:
-    static constexpr int maxSplits = 13;
-    using Bands = std::array<double, maxSplits + 1>;
+    static constexpr int bandsPerOctave = 6, maxBands = 10 * bandsPerOctave + 1;
+    static constexpr int maxDecimations = 13, maxPeaks = (maxBands + 2) / 2;
+    using Bands = std::array<double, maxBands>;
+    using PeakValues = std::array<double, maxPeaks>;
+    struct Octave { int first = 0, count = 0; };
+    struct Bandpass
+    {
+        double b0 = 0.0, a1 = 0.0, a2 = 0.0;
+        double filter(double input, std::array<double, 2>& state) const noexcept;
+    };
     struct Split
     {
         std::array<double, 16> delay {};
         int write = 0;
-        bool push(double x, double& low, double& high) noexcept;
+        bool push(double& sample) noexcept;
     };
     struct Pitch
     {
@@ -35,7 +43,9 @@ private:
     };
     struct Analysis
     {
-        std::array<Split, maxSplits> tree {};
+        std::array<Split, maxDecimations> tree {};
+        std::array<int, maxDecimations + 1> samples {};
+        std::array<std::array<std::array<double, 2>, 2>, maxBands> filters {};
         Pitch pitch;
         Bands power {};
         double dry = 0.0, wet = 0.0;
@@ -49,18 +59,20 @@ private:
         std::array<double, 2> trebleSend {};
         bool started = false;
     };
-    struct Shelf
+    struct Peak
     {
         double bandState = 0.0, lowState = 0.0;
-        Ramp pole, damping, bandMix, lowMix;
+        double damping = 0.0, output = 0.0, dampingStep = 0.0, outputStep = 0.0;
     };
     struct Equaliser
     {
-        std::array<Shelf, maxSplits> shelves {};
+        std::array<Peak, maxPeaks> peaks {};
         std::array<std::array<double, 2>, 2> deltaK {};
-        Ramp base, match, lowSend;
+        Ramp match, lowSend;
         std::array<Ramp, 2> trebleSend;
     };
+    void prepareBands(double rate);
+    void prepareEqualiser(double rate);
     void makeReferences(double rate);
     void collect(Analysis&, double sample) noexcept;
     void update() noexcept;
@@ -71,10 +83,15 @@ private:
     std::array<Profile, 3> profiles {}; // linked, left, right
     std::array<Equaliser, 2> equalisers {};
     std::array<BiquadCoefficients, 2> kWeight {};
-    Bands centreHz {}, warp {}, speech {}, music {}, powerScale {};
+    Bands centreHz {}, speech {}, music {};
+    std::array<Octave, maxDecimations + 1> octaves {};
+    std::array<Bandpass, maxBands> bandpass {};
+    PeakValues warp {}, inverseQ {};
+    std::array<PeakValues, maxPeaks> coupling {}; // prepare-time LU of the bell responses
     BandwidthExtension extension;
     Ramp enable, generatorMix;
-    int channels = 0, splits = 0, interval = 1, fadeSamples = 1, position = 0;
+    int channels = 0, bands = 0, peaks = 0, deepest = 0;
+    int interval = 1, fadeSamples = 1, position = 0;
     int pitchTap = 0, pitchWindow = 0, shortestLag = 0, longestLag = 0;
     int minAge = 0, minLength = 1;
     double dt = 0.02, amount = 0.0, independence = 0.0, speed = 0.5, gatePower = 0.0;
