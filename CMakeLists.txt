@@ -1,0 +1,153 @@
+cmake_minimum_required(VERSION 3.22)
+
+project(LoudnessControl VERSION 0.1.0 LANGUAGES C CXX)
+
+# C++17 baseline; JUCE module targets raise the minimum if required.
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# A single, pinned JUCE source tree. No system installation or fallback.
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/JUCE/CMakeLists.txt")
+    message(FATAL_ERROR "JUCE submodule missing. Run git submodule update --init --recursive from the repository root.")
+endif()
+add_subdirectory(JUCE EXCLUDE_FROM_ALL)
+
+# Use a cache variable so each platform and CI job can choose its wrappers.
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(_default_formats AUv3 Standalone)
+elseif(APPLE)
+    set(_default_formats VST3 AU AAX Standalone)
+elseif(WIN32)
+    set(_default_formats VST3 AAX Standalone)
+else()
+    set(_default_formats VST3)
+endif()
+set(LOUDNESS_FORMATS "${_default_formats}" CACHE STRING "Semicolon-separated JUCE plugin formats")
+option(LOUDNESS_COPY_PLUGIN_AFTER_BUILD "Copy plugins into host search directories after building" OFF)
+
+# Use the VST3 and AAX SDKs bundled with the pinned JUCE submodule.
+
+# The .jucer explicitly sets a filename without spaces for Visual Studio only.
+# PLUGIN_NAME stays unchanged regardless of the physical filename.
+if(WIN32)
+    set(_product_name "LoudnessControl")
+else()
+    set(_product_name "Loudness Control")
+endif()
+
+# Identifiers verified against the supplied JuceLibraryCode/JucePluginDefines.h.
+set(LOUDNESS_BUNDLE_ID "com.JaimeShirazi.LoudnessControl" CACHE STRING "Plugin bundle identifier")
+set(LOUDNESS_AAX_IDENTIFIER "${LOUDNESS_BUNDLE_ID}" CACHE STRING "AAX identifier")
+
+juce_add_plugin(LoudnessControl
+    VERSION ${PROJECT_VERSION}
+    COMPANY_NAME "Jaime Shirazi"
+    COMPANY_WEBSITE "https://jaimeshirazi.com"
+    COMPANY_EMAIL "jaimeshiraziinquiries@gmail.com"
+    PRODUCT_NAME "${_product_name}"
+    PLUGIN_NAME "Loudness Control"
+    DESCRIPTION "Loudness Control"
+    BUNDLE_ID "${LOUDNESS_BUNDLE_ID}"
+    AAX_IDENTIFIER "${LOUDNESS_AAX_IDENTIFIER}"
+    PLUGIN_MANUFACTURER_CODE Jsap
+    PLUGIN_CODE LdCt
+    FORMATS ${LOUDNESS_FORMATS}
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+    VST3_CATEGORIES Fx Dynamics
+    AAX_CATEGORY Dynamics
+    AU_MAIN_TYPE kAudioUnitType_Effect
+    AU_EXPORT_PREFIX LoudnessControlAU
+    NEEDS_CURL TRUE
+    NEEDS_WEB_BROWSER TRUE
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Loudness Control needs audio input for standalone processing."
+    COPY_PLUGIN_AFTER_BUILD ${LOUDNESS_COPY_PLUGIN_AFTER_BUILD}
+)
+
+# Match all files currently registered in LoudnessControl.jucer.
+# Add new .cpp/.h files here as development continues.
+set(LOUDNESS_SOURCES
+    Source/DSP/AudioEngine.h
+    Source/DSP/AudioEngine.cpp
+    Source/DSP/DspTuning.h
+    Source/DSP/DspSupport.h
+    Source/DSP/LoudnessLeveller.h
+    Source/DSP/LoudnessLeveller.cpp
+    Source/DSP/PeakLimiter.h
+    Source/DSP/PeakLimiter.cpp
+    Source/DSP/SpectralLoudness.h
+    Source/DSP/SpectralLoudness.cpp
+    Source/DSP/SpectralBalance.h
+    Source/DSP/SpectralBalance.cpp
+    Source/DSP/BandwidthExtension.h
+    Source/DSP/BandwidthExtension.cpp
+    Source/DSP/OutputHistoryMeter.h
+    Source/DSP/HistoryQueue.h
+    Source/DSP/PerformanceTrace.h
+    Source/UI/ControlHelp.h
+    Source/UI/ControlGroup.h
+    Source/UI/GroupBase.h
+    Source/UI/HistoryData.h
+    Source/UI/HistoryView.h
+    Source/UI/LayoutScale.h
+    Source/UI/LoudnessEditorView.h
+    Source/UI/SettingsOverlay.h
+    Source/UI/TitleGroup.h
+    Source/UI/UiCommon.h
+    Source/UI/ValueDial.h
+    Source/Parameters.h
+    Source/PluginProcessor.cpp
+    Source/PluginProcessor.h
+    Source/PluginEditor.cpp
+    Source/PluginEditor.h
+)
+target_sources(LoudnessControl PRIVATE ${LOUDNESS_SOURCES})
+source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/Source" PREFIX Source FILES ${LOUDNESS_SOURCES})
+
+# Preserve the BinaryData namespace and all resources (including licences).
+juce_add_binary_data(LoudnessControlResources
+    NAMESPACE BinaryData
+    HEADER_NAME BinaryData.h
+    SOURCES
+        Resources/Fonts/Baumans/Baumans-Regular.ttf
+        Resources/Fonts/Baumans/OFL.txt
+        Resources/Fonts/Major_Mono_Display/MajorMonoDisplay-Regular.ttf
+        Resources/Fonts/Major_Mono_Display/OFL.txt
+        Resources/Fonts/Syncopate/LICENSE.txt
+        Resources/Fonts/Syncopate/Syncopate-Bold.ttf
+        Resources/Fonts/Syncopate/Syncopate-Regular.ttf
+)
+
+# juce_add_plugin supplies juce_audio_plugin_client for the format wrappers.
+# Other JUCE modules are carried across from the Projucer project.
+target_link_libraries(LoudnessControl PRIVATE
+    LoudnessControlResources
+    juce::juce_audio_basics
+    juce::juce_audio_devices
+    juce::juce_audio_formats
+    juce::juce_audio_processors
+    juce::juce_audio_processors_headless
+    juce::juce_audio_utils
+    juce::juce_core
+    juce::juce_data_structures
+    juce::juce_dsp
+    juce::juce_events
+    juce::juce_graphics
+    juce::juce_gui_basics
+    juce::juce_gui_extra
+)
+
+# Preserve explicit JUCE options and avoid importing the JUCE namespace.
+target_compile_definitions(LoudnessControl PUBLIC
+    JUCE_STRICT_REFCOUNTEDPOINTER=1
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    DONT_SET_USING_JUCE_NAMESPACE=1
+)
+
+# Keep existing #include <JuceHeader.h> and <BinaryData.h> working.
+juce_generate_juce_header(LoudnessControl)

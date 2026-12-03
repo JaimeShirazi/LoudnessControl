@@ -1,0 +1,93 @@
+{
+    "version": 3,
+    "cmakeMinimumRequired": {
+        "major": 3,
+        "minor": 22,
+        "patch": 0
+    },
+    "configurePresets": [
+        {
+            "name": "windows",
+            "displayName": "Windows x64 | VST3, AAX, Standalone",
+            "generator": "Visual Studio 17 2022",
+            "binaryDir": "${sourceDir}/build/cmake/${presetName}",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Windows"
+            },
+            "cacheVariables": {
+                "LOUDNESS_FORMATS": "VST3;AAX;Standalone",
+                "LOUDNESS_COPY_PLUGIN_AFTER_BUILD": false
+            },
+            "architecture": "x64"
+        },
+        {
+            "name": "macos",
+            "displayName": "macOS universal | VST3, AU, AAX, Standalone",
+            "generator": "Xcode",
+            "binaryDir": "${sourceDir}/build/cmake/${presetName}",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Darwin"
+            },
+            "cacheVariables": {
+                "LOUDNESS_FORMATS": "VST3;AU;AAX;Standalone",
+                "LOUDNESS_COPY_PLUGIN_AFTER_BUILD": false,
+                "CMAKE_OSX_ARCHITECTURES": "arm64;x86_64"
+            }
+        },
+        {
+            "name": "ipados",
+            "displayName": "iPadOS device | AUv3 and Standalone",
+            "generator": "Xcode",
+            "binaryDir": "${sourceDir}/build/cmake/${presetName}",
+            "condition": {
+                "type": "equals",
+                "lhs": "${hostSystemName}",
+                "rhs": "Darwin"
+            },
+            "cacheVariables": {
+                "LOUDNESS_FORMATS": "AUv3;Standalone",
+                "LOUDNESS_COPY_PLUGIN_AFTER_BUILD": false,
+                "CMAKE_SYSTEM_NAME": "iOS",
+                "CMAKE_OSX_SYSROOT": "iphoneos",
+                "CMAKE_OSX_ARCHITECTURES": "arm64",
+                "CMAKE_OSX_DEPLOYMENT_TARGET": "16.0"
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "windows-debug",
+            "configurePreset": "windows",
+            "configuration": "Debug"
+        },
+        {
+            "name": "windows-release",
+            "configurePreset": "windows",
+            "configuration": "Release"
+        },
+        {
+            "name": "macos-debug",
+            "configurePreset": "macos",
+            "configuration": "Debug"
+        },
+        {
+            "name": "macos-release",
+            "configurePreset": "macos",
+            "configuration": "Release"
+        },
+        {
+            "name": "ipados-debug",
+            "configurePreset": "ipados",
+            "configuration": "Debug"
+        },
+        {
+            "name": "ipados-release",
+            "configurePreset": "ipados",
+            "configuration": "Release"
+        }
+    ]
+}
