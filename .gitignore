@@ -91,3 +91,11 @@ Desktop.ini
 *.temp
 *.log
 *.bak
+
+# =========================
+# For CMake
+# =========================
+/build/
+/out/
+/CMakeUserPresets.json
+/.vs/
