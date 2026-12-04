@@ -58,7 +58,7 @@ private:
         double recent = 0.0, mass = 0.0, quietTime = 0.0;
         double fastMid = 0.0, slowMid = 0.0, modulation = 0.0;
         double lowSend = 0.0, fluxDry = 0.0;
-        std::array<double, 2> trebleSend {};
+        BandwidthExtension::TrebleSends trebleSend {};
         bool started = false;
     };
     struct Peak
@@ -71,7 +71,7 @@ private:
         std::array<Peak, maxPeaks> peaks {};
         std::array<std::array<double, 2>, 2> deltaK {}, matchK {};
         Ramp match, lowSend;
-        std::array<Ramp, 2> trebleSend;
+        std::array<Ramp, BandwidthExtension::regions> trebleSend;
     };
     struct Energy { double dry = 0.0, wet = 0.0; };
     struct Match { Energy fast, slow; double db = 0.0; };
@@ -81,6 +81,7 @@ private:
     void collect(Analysis&, double sample) noexcept;
     void update() noexcept;
     void estimate(Profile&, const Bands&, const Bands& attack, double dry, double periodicity) noexcept;
+    void updateSends(Profile&, const Bands&, const Bands& reliable, double voice, double activity, double slow) noexcept;
     void configure(int channel, const Profile& linked, const Profile& separate, double mix) noexcept;
     void shape(Stereo&, Weighted&, double wet, double generated) noexcept;
     void render(Stereo*, Weighted*, int count) noexcept;
@@ -101,7 +102,7 @@ private:
     BandwidthExtension extension;
     Ramp enable, generatorMix;
     int channels = 0, bands = 0, peaks = 0, deepest = 0;
-    int interval = 1, fadeSamples = 1, position = 0;
+    int interval = 1, fadeSamples = 1, position = 0, eqTail = 0;
     int pitchTap = 0, pitchWindow = 0, shortestLag = 0, longestLag = 0;
     int minAge = 0, minLength = 1, pitchAge = 0, pitchInterval = 1;
     double dt = 0.003, sampleSeconds = 0.0, amount = 0.0, independence = 0.0, speed = 0.5, gatePower = 0.0;

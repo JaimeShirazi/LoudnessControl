@@ -116,7 +116,7 @@ void SpectralBalance::prepare(double rate, int channelCount, int hop, const std:
     longestLag = std::clamp(static_cast<int>(std::ceil(pitchRate/65.0)), shortestLag, 85);
     pitchWindow = std::min(256 - longestLag, std::max(8, static_cast<int>(std::lround(0.035 * pitchRate))));
     makeReferences(rate);
-    if constexpr (tuning::enableBandwidthExtension) extension.prepare(rate);
+    if constexpr (tuning::enableBandwidthExtension) extension.prepare(rate, channels);
     reset();
 }
 
@@ -267,12 +267,13 @@ void SpectralBalance::reset() noexcept
     generatorWasActive = false;
     enable.set(0.0, 1, true);
     running = false;
-    minAge = pitchAge = position = 0;
+    minAge = pitchAge = position = eqTail = 0;
 }
 
 void SpectralBalance::setParameters(const parameters::Values& p) noexcept
 {
     amount = std::clamp(p.spectralIndependence * 0.01, 0.0, 1.0);
+    if (amount > 0.0) eqTail = 2*interval;
     independence = std::clamp(p.stereoIndependence * 0.01, 0.0, 1.0);
     speed = std::clamp(p.spectralSpeed() * 0.01, 0.0, 1.0);
     if constexpr (tuning::enableBandwidthExtension)
@@ -280,12 +281,13 @@ void SpectralBalance::setParameters(const parameters::Values& p) noexcept
         generatorWanted = p.bandwidthExtension;
         generatorMix.set(generatorWanted ? 1.0 : 0.0, fadeSamples, !running);
     }
-    if (amount > 0.0) running = true;
+    const bool active = amount > 0.0 || (tuning::enableBandwidthExtension && generatorWanted);
+    if (active) running = true;
     if (!running) return;
     // With the gate disabled, use a conservative target-relative floor for learning EQ.
     const double threshold = p.silenceEnabled ? std::min(p.silence, p.target) : std::max(-95.0, p.target - 52.0);
     gatePower = std::pow(10.0, (threshold + 0.691) / 10.0);
-    enable.set(amount > 0.0 ? 1.0 : 0.0, fadeSamples);
+    enable.set(active ? 1.0 : 0.0, fadeSamples);
 }
 
 void SpectralBalance::collect(Analysis& a, double x) noexcept
@@ -342,12 +344,15 @@ void SpectralBalance::shape(Stereo& programme, Weighted& weighted, double wet, d
         }
         generatorWasActive = generated > 0.0;
     }
+    // In extension-only operation the neutral bell cascade costs no audio-rate
+    // work. After automation, let one control update and its ramp finish first.
+    const int activePeaks = eqTail > 0 ? peaks : 0;
     for (int ch = 0; ch < channels; ++ch)
     {
         auto& eq = equalisers[ch];
         const double input = programme[ch], dryK = weighted[ch];
         double x = input;
-        for (int j = 0; j < peaks; ++j)
+        for (int j = 0; j < activePeaks; ++j)
         {
             auto& peak = eq.peaks[j];
             const double g = warp[j];
@@ -360,11 +365,18 @@ void SpectralBalance::shape(Stereo& programme, Weighted& weighted, double wet, d
         }
         if constexpr (tuning::enableBandwidthExtension)
             if (generated > 0.0)
-                x += generated*extension.generate(input, ch, eq.lowSend.next(), { eq.trebleSend[0].next(), eq.trebleSend[1].next() });
+            {
+                BandwidthExtension::TrebleSends sends;
+                for (int i = 0; i < BandwidthExtension::regions; ++i) sends[i] = eq.trebleSend[i].next();
+                x += generated*extension.generate(input, ch, eq.lowSend.next(), sends);
+            }
         programme[ch] = finiteFloat(input + wet*(x - input));
         const double delta = programme[ch] - input;
         weighted[ch] = dryK + filterSample(filterSample(delta, kWeight[0], eq.deltaK[0]), kWeight[1], eq.deltaK[1]);
     }
+    if (amount == 0.0 && eqTail > 0 && --eqTail == 0)
+        for (auto& eq : equalisers)
+            for (auto& peak : eq.peaks) peak.bandState = peak.lowState = 0.0;
 }
 
 double SpectralBalance::matchLevel(Match& m, Energy e, double seconds) noexcept
@@ -432,7 +444,7 @@ void SpectralBalance::render(Stereo* programme, Weighted* weighted, int count) n
             weighted[i][ch] += filterSample(filterSample(delta, kWeight[0], eq.matchK[0]), kWeight[1], eq.matchK[1]);
         }
     }
-    if (amount == 0.0 && wet == 0.0) reset();
+    if (amount == 0.0 && !(tuning::enableBandwidthExtension && generatorWanted) && wet == 0.0) reset();
 }
 
 void SpectralBalance::update() noexcept
@@ -463,6 +475,8 @@ void SpectralBalance::update() noexcept
         a.dry = 0.0;
     }
     estimate(profiles[0], sum, attackSum, dry/interval, weightedPeriod/std::max(tiny, dry));
+    if constexpr (tuning::enableBandwidthExtension)
+        if (generatorWanted) extension.trackBass(sum.data(), attackSum.data(), centreHz.data(), bands, dt, speed, interval);
     for (int ch = 0; ch < channels; ++ch)
         configure(ch, profiles[0], profiles[ch+1], channels == 2 ? independence : 0.0);
     if (++minAge == minLength) minAge = 0;
@@ -547,17 +561,12 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, const Bands& a
     const double fluxFollow = alpha(dt, 0.045), maskDecay = std::exp(-dt/0.004);
     const double broadRise = powerDb((attackTotal+gatePower)/(p.fluxDry+gatePower));
     p.fluxDry += fluxFollow*(attackTotal-p.fluxDry);
-    double bassDonor = 0.0;
-    std::array<double, 2> trebleDonor {};
-    std::array<double, 3> receiveTarget {}, receivePower {};
-    for (int j = 0; j < bands; ++j)
+    for (int j = 0; j < bands; j += peakSpacing)
     {
-        const bool controlPoint = j % peakSpacing == 0;
-        if (!controlPoint && !(tuning::enableBandwidthExtension && generatorWanted)) continue;
+        const double hz = centreHz[j];
         const double tonal = pooled(p.shape, j), immediate = pooled(fast, j);
         const double reference = blend(pooledMusic[j], pooledSpeech[j], voice);
         const double tonalDb = powerDb(reference/std::max(tiny, tonal));
-        const double hz = centreHz[j];
         // A full-mix reference can mistake an instrument's upper harmonics for excess.
         // Allow more natural variation on the cut side, especially for music.
         const double presence = smooth((hz-1000.0)/2200.0) * (1.0-0.65*voice);
@@ -567,82 +576,100 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, const Bands& a
                                                : std::min(0.0, tonalDb+cutTolerance);
         const double edge = std::min(smooth((hz-32.0)/48.0), 1.0-smooth((hz-12000.0)/7000.0));
         const double error = edge * std::clamp(sustained, -12.0 + 8.0*presence, 16.0);
-        if (controlPoint)
-        {
-            const int i = j/peakSpacing;
-            // First-section energy arrives earlier than the narrower two-section
-            // tonal measurement. Its reference was integrated through that tap.
-            const double attackRef = blend(attackMusic[j], attackSpeech[j], voice);
-            const double power = pooled(attack, j);
-            const double bed = pooled(p.noise, j) + 0.12*gatePower*attackRef + tiny;
-            const double rise = powerDb((power+bed)/(p.fluxPower[i]+bed));
-            const double edgeDb = powerDb((power+bed)/(p.previousPower[i]+bed));
-            const double audible = smooth((power/bed - 1.0)/5.0);
-            const double specific = smooth((rise - std::max(0.0, broadRise) - 0.5)/5.0);
-            const double protection = periodic*(1.0-smooth((hz-1500.0)/3500.0));
-            const double attackEdge = smooth((edgeDb-1.2)/5.0)*smooth((rise-1.5)/5.0);
-            const double mask = audible*attackEdge*(1.0 - 0.85*protection*(1.0-smooth((broadRise-4.0)/8.0)));
-            auto& opportunity = p.opportunity[i];
-            opportunity = std::max(mask, maskDecay*opportunity);
-            p.previousPower[i] = power;
-            p.fluxPower[i] += fluxFollow*(power - p.fluxPower[i]);
-            const double fastDb = powerDb(attackRef*(attackTotal+tiny)/(power+tiny));
-            // Recompute the candidate on every tick. Only move rapidly while
-            // the event is local and a stronger correction still has support.
-            const double target = confidence*error;
-            const double diff = target-p.tonalDb[i];
-            const double support = target*diff <= 0.0 || target*fastDb >= 0.0 ? 1.0 : 0.20;
-            const double slew = dt*blend(8.0, 2.2, protection)*(0.32 + 0.68*speed);
-            const double exposed = activity*std::clamp(fallback*diff, -slew, slew);
-            const double masked = (diff > 0.0 ? maskedLift : maskedCut)*diff;
-            p.tonalDb[i] += blend(exposed, masked, opportunity*support);
-            if (p.quietTime > 0.45) p.tonalDb[i] *= std::exp(-dt/0.25);
+        const int i = j/peakSpacing;
+        // First-section energy arrives earlier than the narrower two-section
+        // tonal measurement. Its reference was integrated through that tap.
+        const double attackRef = blend(attackMusic[j], attackSpeech[j], voice);
+        const double power = pooled(attack, j);
+        const double bed = pooled(p.noise, j) + 0.12*gatePower*attackRef + tiny;
+        const double rise = powerDb((power+bed)/(p.fluxPower[i]+bed));
+        const double edgeDb = powerDb((power+bed)/(p.previousPower[i]+bed));
+        const double audible = smooth((power/bed - 1.0)/5.0);
+        const double specific = smooth((rise - std::max(0.0, broadRise) - 0.5)/5.0);
+        const double protection = periodic*(1.0-smooth((hz-1500.0)/3500.0));
+        const double attackEdge = smooth((edgeDb-1.2)/5.0)*smooth((rise-1.5)/5.0);
+        const double mask = audible*attackEdge*(1.0 - 0.85*protection*(1.0-smooth((broadRise-4.0)/8.0)));
+        auto& opportunity = p.opportunity[i];
+        opportunity = std::max(mask, maskDecay*opportunity);
+        p.previousPower[i] = power;
+        p.fluxPower[i] += fluxFollow*(power - p.fluxPower[i]);
+        const double fastDb = powerDb(attackRef*(attackTotal+tiny)/(power+tiny));
+        // Recompute the candidate on every tick. Only move rapidly while
+        // the event is local and a stronger correction still has support.
+        const double target = confidence*error;
+        const double diff = target-p.tonalDb[i];
+        const double support = target*diff <= 0.0 || target*fastDb >= 0.0 ? 1.0 : 0.20;
+        const double slew = dt*blend(8.0, 2.2, protection)*(0.32 + 0.68*speed);
+        const double exposed = activity*std::clamp(fallback*diff, -slew, slew);
+        const double masked = (diff > 0.0 ? maskedLift : maskedCut)*diff;
+        p.tonalDb[i] += blend(exposed, masked, opportunity*support);
+        if (p.quietTime > 0.45) p.tonalDb[i] *= std::exp(-dt/0.25);
 
-            // A broadband onset can mask a move without requesting transient
-            // attenuation. Cut only a local excess that rose above its surround.
-            const double cut = edge*std::clamp(fastDb + 1.2 + 2.0*presence, -12.0, 0.0);
-            const double onset = cut < 0.0 ? opportunity*specific*(0.35 + 0.65*speed)
-                                           * std::min(0.0, cut-p.tonalDb[i]) : 0.0;
-            p.onsetDb[i] += (onset < p.onsetDb[i] ? onsetAttack : onsetRelease)*(onset - p.onsetDb[i]);
-        }
-        if constexpr (tuning::enableBandwidthExtension)
-        {
-            if (!generatorWanted) continue;
-            const double share = p.shape[j];
-            // Extension still responds to missing bandwidth. Pool energy in
-            // each original receiving range so a single harmonic gap cannot
-            // request the same send as a whole missing octave.
-            int receiver = -1;
-            if (hz >= 70.0 && hz <= 190.0) receiver = 0;
-            if (hz >= 2550.0 && hz < 5550.0) receiver = 1;
-            if (hz >= 5550.0 && hz <= 14000.0) receiver = 2;
-            if (receiver >= 0)
-            {
-                const double wanted = blend(music[j], speech[j], voice);
-                receiveTarget[receiver] += wanted;
-                receivePower[receiver] += share * fromDb(2.0*std::max(0.0, error));
-            }
-            if (hz >= 190.0 && hz <= 1050.0) bassDonor += share * reliable[j];
-            if (hz >= 650.0 && hz <= 3100.0) trebleDonor[0] += share * reliable[j];
-            if (hz >= 1550.0 && hz <= 6400.0) trebleDonor[1] += share * reliable[j];
-        }
+        // A broadband onset can mask a move without requesting transient
+        // attenuation. Cut only a local excess that rose above its surround.
+        const double cut = edge*std::clamp(fastDb + 1.2 + 2.0*presence, -12.0, 0.0);
+        const double onset = cut < 0.0 ? opportunity*specific*(0.35 + 0.65*speed)
+                                       * std::min(0.0, cut-p.tonalDb[i]) : 0.0;
+        p.onsetDb[i] += (onset < p.onsetDb[i] ? onsetAttack : onsetRelease)*(onset - p.onsetDb[i]);
     }
     if constexpr (tuning::enableBandwidthExtension)
+        if (generatorWanted) updateSends(p, fast, reliable, voice, activity, slow);
+}
+
+void SpectralBalance::updateSends(Profile& p, const Bands& fast, const Bands& reliable, double voice,
+                                  double activity, double slow) noexcept
+{
+    // Index zero is the bass receiver. The subsequent octaves serve as
+    // donors, receivers, or both.
+    std::array<double, 5> energy {}, strongest {}, corrected {}, targetShare {}, contrast {}, reliableEnergy {};
+    double bassDonor = 0.0;
+    for (int j = 0; j < bands; ++j)
     {
-        const double send = generatorWanted ? activity * confidence * amount * amount : 0.0;
-        const auto deficit = [&](int i)
+        const double hz = centreHz[j];
+        const int region = hz < 220.0 ? 0 : hz < 1400.0 ? 1 : hz < 2800.0 ? 2 : hz < 5600.0 ? 3 : 4;
+        if (hz >= 35.0 && hz <= 16000.0 && (region != 1 || hz >= 650.0))
         {
-            return smooth((powerDb(receiveTarget[i]/std::max(tiny, receivePower[i])) - 3.0) / 12.0);
-        };
-        const double low = 0.60 * send * periodic * smooth(bassDonor / 0.18) * deficit(0);
-        const auto followSend = [this](double& current, double destination)
-        {
-            current += alpha(dt, 0.055) * (destination - current);
-            if (current < 1.0e-6) current = 0.0;
-        };
-        followSend(p.lowSend, low);
-        for (int i = 0; i < 2; ++i)
-            followSend(p.trebleSend[i], 0.55*send*smooth(trebleDonor[i]/0.075)*deficit(i+1));
+            const double share = fast[j];
+            energy[region] += share;
+            strongest[region] = std::max(strongest[region], share);
+            reliableEnergy[region] += share*reliable[j];
+            if (j > 0) contrast[region] += std::abs(share-fast[j-1]);
+            targetShare[region] += blend(music[j], speech[j], voice);
+            // Use the broad EQ curve commanded on this
+            // tick. Both paths read dry measurements, avoiding feedback.
+            const int i = j/peakSpacing, next = std::min(i+1, peaks-1);
+            const double eqDb = blend(p.tonalDb[i]+p.onsetDb[i], p.tonalDb[next]+p.onsetDb[next],
+                                      double(j%peakSpacing)/peakSpacing);
+            corrected[region] += share*(amount > 0.0 ? fromDb(2.0*amount*eqDb) : 1.0);
+        }
+        if (hz >= 80.0 && hz <= 950.0) bassDonor += fast[j]*reliable[j];
+    }
+    const auto followSend = [&](double& current, double destination)
+    {
+        current += alpha(dt, destination > current ? 0.016+0.036*slow : 0.009)*(destination-current);
+        if (current < 1.0e-6) current = 0.0;
+    };
+    const double bassGoal = blend(0.32*bassDonor, targetShare[0], amount);
+    const double bassRoom = smooth((bassGoal-corrected[0])/(bassGoal+tiny));
+    followSend(p.lowSend, activity*(0.16+0.80*bassRoom)*smooth(bassDonor/0.08));
+    for (int i = 0; i < BandwidthExtension::regions; ++i)
+    {
+        const int donor = i+1, receiver = i+2;
+        const double power = energy[donor];
+        const double tilt = i == 0 ? 0.45 : std::clamp(power/(energy[donor-1]+tiny), 0.20, 0.80);
+        const double goal = blend(tilt*power, targetShare[receiver], amount);
+        // Only foreground structure counts fully towards an occupied
+        // octave. Unstructured donors also receive a smaller budget.
+        const double detail = smooth(contrast[donor]/(power+tiny));
+        const double useful = blend(0.65, 1.0, smooth(contrast[receiver]/(energy[receiver]+tiny)));
+        const double room = std::max(0.0, goal-useful*corrected[receiver]);
+        const double lift = std::min(1.0, std::sqrt(room/(power+tiny)));
+        const double clean = reliableEnergy[donor]/(power+tiny);
+        // A single exposed partial supplies pitch evidence but little
+        // evidence about the missing envelope of an entire upper octave.
+        const double breadth = smooth((power/(strongest[donor]+tiny)-1.0)/2.0);
+        const double budget = 0.065+(0.45+0.35*breadth)*lift;
+        followSend(p.trebleSend[i], activity*clean*(0.24+0.76*detail)*budget*smooth(power/0.003));
     }
 }
 
@@ -677,7 +704,7 @@ void SpectralBalance::configure(int channel, const Profile& linked, const Profil
     if constexpr (tuning::enableBandwidthExtension)
     {
         eq.lowSend.set(blend(linked.lowSend, separate.lowSend, mix), interval);
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < BandwidthExtension::regions; ++i)
             eq.trebleSend[i].set(blend(linked.trebleSend[i], separate.trebleSend[i], mix), interval);
     }
 }
