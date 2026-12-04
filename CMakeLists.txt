@@ -71,7 +71,7 @@ juce_add_plugin(LoudnessControl
 
 # Match all files currently registered in LoudnessControl.jucer.
 # Add new .cpp/.h files here as development continues.
-set(LOUDNESS_SOURCES
+set(LOUDNESS_DSP_SOURCES
     Source/DSP/AudioEngine.h
     Source/DSP/AudioEngine.cpp
     Source/DSP/DspTuning.h
@@ -89,6 +89,9 @@ set(LOUDNESS_SOURCES
     Source/DSP/OutputHistoryMeter.h
     Source/DSP/HistoryQueue.h
     Source/DSP/PerformanceTrace.h
+)
+set(LOUDNESS_SOURCES
+    ${LOUDNESS_DSP_SOURCES}
     Source/UI/ControlHelp.h
     Source/UI/ControlGroup.h
     Source/UI/GroupBase.h
@@ -152,3 +155,26 @@ target_compile_definitions(LoudnessControl PUBLIC
 
 # Keep existing #include <JuceHeader.h> and <BinaryData.h> working.
 juce_generate_juce_header(LoudnessControl)
+
+# Build explicitly with --target LoudnessControlCLI in the same desktop tree.
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    add_executable(LoudnessControlCLI EXCLUDE_FROM_ALL
+        DSPTests/LoudnessControlCLI.cpp
+        ${LOUDNESS_DSP_SOURCES}
+    )
+    set_target_properties(LoudnessControlCLI PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/DSPTests/$<CONFIG>"
+    )
+    target_link_libraries(LoudnessControlCLI PRIVATE juce::juce_audio_formats)
+    target_compile_definitions(LoudnessControlCLI PRIVATE
+        JUCE_USE_CURL=0
+        JUCE_USE_FLAC=0
+        JUCE_USE_OGGVORBIS=0
+        JUCE_USE_OPUS=0
+        JUCE_USE_MP3AUDIOFORMAT=0
+        JUCE_USE_WINDOWS_MEDIA_FORMAT=0
+    )
+    if(MINGW)
+        target_link_options(LoudnessControlCLI PRIVATE -municode)
+    endif()
+endif()

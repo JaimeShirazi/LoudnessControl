@@ -17,14 +17,15 @@ constexpr auto& generatorSpec = loudness::parameters::spec(loudness::parameters:
 
 std::unique_ptr<juce::RangedAudioParameter> makeSpeedParameter(const loudness::parameters::SpeedSpec& spec)
 {
+    using namespace loudness::parameters;
     const juce::ParameterID id { spec.id, 5 };
-    if (!spec.isPercent) return std::make_unique<juce::AudioParameterBool>(id, spec.name, false);
+    if (!spec.isPercent) return std::make_unique<juce::AudioParameterBool>(id, spec.name, defaultSpeedLane(spec) != 0.0f);
     // Unassigned lanes inherit the current shared speed, also during headless automation.
     const auto attributes = juce::AudioParameterFloatAttributes().withLabel("%")
         .withStringFromValueFunction([](float v, int) { return v < 0.0f ? juce::String("Shared") : juce::String(v, 2); })
-        .withValueFromStringFunction([](const juce::String& text) { return text.trim().equalsIgnoreCase("Shared") ? -1.0f : text.getFloatValue(); });
+        .withValueFromStringFunction([](const juce::String& text) { return text.trim().equalsIgnoreCase("Shared") ? sharedSpeedLane : text.getFloatValue(); });
     return std::make_unique<juce::AudioParameterFloat>(id, spec.name,
-        juce::NormalisableRange<float> { -1.0f, 100.0f }, -1.0f, attributes);
+        juce::NormalisableRange<float> { sharedSpeedLane, maxDirectionalSpeed }, defaultSpeedLane(spec), attributes);
 }
 
 juce::ValueTree toggleState(const loudness::parameters::ToggleSpec& spec, bool enabled)
@@ -122,32 +123,16 @@ loudness::parameters::Values LoudnessControlAudioProcessor::getParameterValues()
     };
     const auto toggle = [this](ToggleId id) noexcept
     {
+        if (id == ToggleId::sidechain && editorOnlySidechain) return editorOnlySidechain->get();
+        if (id == ToggleId::bandwidthExtension && editorOnlyBandwidthExtension) return editorOnlyBandwidthExtension->get();
         return rawToggles[static_cast<std::size_t>(id)]->load(std::memory_order_relaxed) >= 0.5f;
     };
-    const auto target = dial(DialId::target);
-    const auto speed = dial(DialId::speed);
     const auto lane = [this](SpeedId id)
     {
         auto& p = *speedParameters[static_cast<std::size_t>(id)];
         return p.convertFrom0to1(p.getValue());
     };
-    const bool split = lane(SpeedId::split) >= 0.5f;
-    const float cut = directionalSpeed(lane(SpeedId::cut), speed);
-    const float lift = directionalSpeed(lane(SpeedId::lift), speed);
-    const float linkSource = split ? (lane(SpeedId::linkUp) >= 0.5f ? lift : cut) : speed;
-    const auto linked = toggle(ToggleId::limiterSpeedLinked);
-    const auto upward = dial(DialId::upward);
-    const auto silenceLinked = toggle(ToggleId::silenceCompressLinked);
-    return { target, speed, dial(DialId::downward), upward,
-             effectiveSilence(dial(DialId::silence), target), dial(DialId::pregain),
-             dial(DialId::limiterTarget), effectiveLimiterSpeed(dial(DialId::limiterSpeed), linkSource, linked),
-             toggle(ToggleId::silenceEnabled), toggle(ToggleId::limiterEnabled), linked,
-             editorOnlySidechain ? editorOnlySidechain->get() : toggle(ToggleId::sidechain),
-             effectiveSilenceCompress(dial(DialId::silenceCompress), upward, silenceLinked),
-             dial(DialId::stereoIndependence), dial(DialId::spectralIndependence),
-             dial(DialId::dryMix), silenceLinked, isDeltaMonitoringEnabled(),
-             editorOnlyBandwidthExtension ? editorOnlyBandwidthExtension->get() : toggle(ToggleId::bandwidthExtension),
-             split, cut, lift };
+    return resolveValues(dial, toggle, lane, isDeltaMonitoringEnabled());
 }
 
 const juce::String LoudnessControlAudioProcessor::getName() const

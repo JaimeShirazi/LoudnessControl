@@ -65,6 +65,10 @@ inline constexpr std::array<SpeedSpec, 4> speedControls {{
     { "upwardSpeed", "Upward Compression Speed", true },
     { "limiterLinkUp", "Link Limiter to Upward Speed", false }
 }};
+inline constexpr float sharedSpeedLane = -1.0f;
+inline constexpr float maxDirectionalSpeed = 100.0f;
+
+constexpr float defaultSpeedLane(const SpeedSpec& control) noexcept { return control.isPercent ? sharedSpeedLane : 0.0f; }
 constexpr float directionalSpeed(float value, float shared) noexcept { return value < 0.0f ? shared : value; }
 
 // Resolve dependent values without modifying either automation lane.
@@ -102,4 +106,28 @@ struct Values
     float liftSpeed() const noexcept { return splitSpeed ? upwardSpeed : speed; }
     float spectralSpeed() const noexcept { return splitSpeed ? 0.5f*(downwardSpeed + upwardSpeed) : speed; }
 };
+
+// Resolve the same raw controls for hosted and offline processing.
+template <typename ReadDial, typename ReadToggle, typename ReadSpeed>
+Values resolveValues(ReadDial dial, ReadToggle toggle, ReadSpeed lane, bool deltaMonitoring) noexcept
+{
+    const float target = dial(DialId::target);
+    const float speed = dial(DialId::speed);
+    const bool split = lane(SpeedId::split) >= 0.5f;
+    const float cut = directionalSpeed(lane(SpeedId::cut), speed);
+    const float lift = directionalSpeed(lane(SpeedId::lift), speed);
+    const float linkSource = split ? (lane(SpeedId::linkUp) >= 0.5f ? lift : cut) : speed;
+    const bool linked = toggle(ToggleId::limiterSpeedLinked);
+    const float upward = dial(DialId::upward);
+    const bool silenceLinked = toggle(ToggleId::silenceCompressLinked);
+    return { target, speed, dial(DialId::downward), upward,
+             effectiveSilence(dial(DialId::silence), target), dial(DialId::pregain),
+             dial(DialId::limiterTarget), effectiveLimiterSpeed(dial(DialId::limiterSpeed), linkSource, linked),
+             toggle(ToggleId::silenceEnabled), toggle(ToggleId::limiterEnabled), linked,
+             toggle(ToggleId::sidechain),
+             effectiveSilenceCompress(dial(DialId::silenceCompress), upward, silenceLinked),
+             dial(DialId::stereoIndependence), dial(DialId::spectralIndependence),
+             dial(DialId::dryMix), silenceLinked, deltaMonitoring, toggle(ToggleId::bandwidthExtension),
+             split, cut, lift };
+}
 }
