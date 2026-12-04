@@ -1,10 +1,30 @@
-highbrass:
+copyright_music_1:
+	intent:
+		- add more body, saturate the top end. Frequencies are already present, so just add a tiny bit more polish.
+		- this particular example is experiencing very bad dissonance in the rectifier's added bass. A proper beating/distorting handling strategy for rectifiers should be investigated and mixed into these use cases.
+
+copyright_music_2:
+	intent:
+		- Needs very little frequency expansion. Note the particular approach to saturating, avoids artefacts that horns would typically create with naïve implementations.
+
+copyright_music_3:
+	intent:
+		- Already very sparkly and bassy. More about giving the bass instruments more subbass.
+
+highbrass, lowbrass:
 	intent:
 		- Introduce more body into the sound (achieved via rectifier set to negative. Negative is not ideal because it skews the waveform toward a specific side, but Recti-Fi's other options besides positive (same issue) all sound much worse.
 		- Create more flexibility when mixing, so an artist may choose to weaken or strengthen different spectral areas.
 		- Light saturation that add more sparkle without the harsh sound that brass clipping typically creates. Ideally, form a smarter algorithm that is capable of detecting this and compensating for it.
+		- These clips have not effectively separated their bandwidth extension from their normal signal, the dry signal is being manipulated and is polluting the delta.
 
-lowbrass:
+music_1:
 	intent:
-		- same as highbrass.
+		- rectifier is reconstructing sub-bass kicks from the signal post-hard-clipping.
+		- saturator is adding more air to high percussion.
+
+music_3:
+	intent:
+		- Like copyright_music_1, rectifier is introducing more dissonance creating beating and other artefacts that we do not want.
+		- Another good example of saturation that adds air and velvety texture to horns without the harshness/clickiness of basic clipped saturation
 

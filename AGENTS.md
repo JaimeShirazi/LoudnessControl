@@ -40,3 +40,10 @@ Preserve real-time audio safety, thread safety, object lifetime correctness and 
 An untested implementation that the user can inspect and compile is preferable to an excessively verified implementation that exhausts the available usage before delivery.
 
 Explicit task-specific requests for deeper investigation or testing override these defaults.
+
+## DSP investigations
+
+- Reuse the local tools in `DSPTests` for DSP investigations and proportionate verification. `LoudnessControlCLI` runs the production DSP. On Windows, prefer `DSPTests/Test.ps1` to incrementally build, render and analyse a named batch.
+- Use `analyse.py raw` and `analyse.py reference` to investigate sources and existing transformations before making DSP changes. The curated references illustrate beneficial processing. Read each category's `meta.txt` for its intent.
+- Look for relationships that generalise across recordings and evaluate behaviour on held-out sources. Subjective listening remains the final measure of quality.
+- Keep audio and numerical processing local. Start with compact summaries and request detailed diagnostics only for specific recordings or intervals. See `DSPTests/README.md` for commands.

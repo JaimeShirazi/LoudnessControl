@@ -71,3 +71,31 @@ Pairing uses the original filename and requires identical sample rates, channel 
 Aggregates give each recording one vote and keep missing or ambiguous pairs visible. Rank correlations require at least five recordings with both measurements. Frame-level associations use at least 20 valid frames and adjacent frames can be correlated. Meta notes provide listening intent. Treat fitted responses and comparisons with curated examples as diagnostics, without interpreting them as the processor's internal EQ or a perceptual quality score.
 
 Exit status is 0 when the requested analysis has usable coverage or all delta checks pass, 1 for failed analysis or delta checks, and 2 for invalid CLI syntax.
+
+## Run a Windows test batch
+
+Set up the Python environment above and make CMake and the existing Visual Studio toolchain available. From the repository root, run the following. The script resolves the build and data paths from its own location, so you can also call it by absolute path.
+
+```powershell
+$spectral = @{ speed=100; 'spectral-independence'=100; upward=0; downward=0
+               'silence-enabled'=$false; 'limiter-enabled'=$false; 'bandwidth-extension'=$false }
+.\DSPTests\Test.ps1 -Name SpectralTest_1 -Reference SpectralIndependence -Parameters $spectral
+
+# Select recordings, exclude a match and report held-out recordings separately.
+.\DSPTests\Test.ps1 -Name Voices_1 -Reference SpectralIndependence -Parameters $spectral `
+    -Include 'voice_*.wav' -Exclude 'voice_crowd*' -HoldOut 'voice_fem_*.wav'
+
+# Compare Bandwidth Extension on brass.
+$extension = $spectral.Clone()
+$extension['bandwidth-extension'] = $true
+.\DSPTests\Test.ps1 -Name Extension_1 -Reference BandwidthExtension -Parameters $extension -Include '*brass.wav'
+
+# Analyse a batch with production defaults and no reference category.
+.\DSPTests\Test.ps1 -Name Defaults_1
+```
+
+`-Parameters` forwards supplied values to the CLI, with booleans written as `true` or `false`. Omitted controls use production defaults. The script manages input, output and normal render mode. Selectors match filenames using PowerShell wildcards. Held-out selections affect analysis grouping and still render if selected.
+
+The runner configures CMake if the Windows build cache is absent, then incrementally builds the explicit CLI target. Each batch saves `manifest.json` with the CLI SHA-256, supplied parameters, selectors, render outcomes and stage exit codes. `analysis.json`, `result-deltas.json` and `reference-deltas.json` contain the Python summaries. Native diagnostics are retained in the manifest or stage logs. Use `-Overwrite` to archive the previous batch in a sibling `<name>.previous-…` directory and start a fresh batch with the requested name.
+
+Reference delta problems are reported as warnings and existing reference deltas are verified without replacement. A build failure stops the run before it creates or archives a batch. Recording or Result analysis failures return a nonzero exit code, with successful renders retained. Use the targeted `analyse.py` commands for frame-level CSV and SVG output.
