@@ -1,0 +1,25 @@
+THIRD-PARTY TEST AUDIO
+Loudness Control
+
+The Kevin MacLeod music recordings identified below are included in this
+repository as test audio for development and evaluation of Loudness Control.
+
+Artist: Kevin MacLeod (incompetech.com)
+Source: https://incompetech.com/music/royalty-free/music.html
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+Full license: https://creativecommons.org/licenses/by/4.0/legalcode.en
+
+TRACK ATTRIBUTION
+
+Title: Jaunty Gumption
+File(s): music_1*.wav files (all files starting with music_1)
+Original source: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1300017
+Changes: Royalty-free trap beat added, resampled
+
+Repeat the track attribution entry for each track included.
+
+The above music remains subject to its Creative Commons license and is not
+covered by the repository's software license. Recipients may use, share and
+adapt the music in accordance with CC BY 4.0, including for commercial purposes.
+Its inclusion does not imply endorsement by Kevin MacLeod.

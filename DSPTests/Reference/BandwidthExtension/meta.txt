@@ -1,0 +1,10 @@
+highbrass:
+	intent:
+		- Introduce more body into the sound (achieved via rectifier set to negative. Negative is not ideal because it skews the waveform toward a specific side, but Recti-Fi's other options besides positive (same issue) all sound much worse.
+		- Create more flexibility when mixing, so an artist may choose to weaken or strengthen different spectral areas.
+		- Light saturation that add more sparkle without the harsh sound that brass clipping typically creates. Ideally, form a smarter algorithm that is capable of detecting this and compensating for it.
+
+lowbrass:
+	intent:
+		- same as highbrass.
+

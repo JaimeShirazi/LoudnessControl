@@ -1,0 +1,4 @@
+voice_masc_1:
+	intent:
+		- Generally fit spectral curve better, reduce the effect of deviation in relative sound source positioning and environment
+		- Provide a professional-grade starting point for processing
