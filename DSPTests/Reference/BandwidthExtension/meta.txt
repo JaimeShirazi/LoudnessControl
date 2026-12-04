@@ -1,83 +1,63 @@
-Do not try to fit to the reference material too closely. Use it as a loose guideline and weight more heavily the known goal and logical foundation, with the notes accompanying each comparison for biased comparing. Should be used as a general guidance for filling gaps, but should not be matched in overall spectral shape. Use it to shape the sound at a more micro scale, but the grander scale frequency response should try to compensate to match the input. The spectral independence slider is responsible for standardising the overall frequency profile, this button should respect the incoming frequency profile, after shaping the sound with processors that generate "more frequencies", so to speak.
+Reference guidance — BandwidthExtension
+
+These are independently processed listening examples, not target spectra or loudness targets. Use the notes to identify useful local/temporal behaviour and artefacts to avoid. Prioritise generalisable harmonic generation and the feature's intended behaviour over numerical matching. Bandwidth Extension should broadly preserve the source's tonal character while adding useful new frequency content; Spectral Independence controls movement towards the internal spectral target. Some references alter the dry signal or exceed 0 dBFS (float WAV). Preserve headroom in analysis; do not assume the delta isolates generation. Missing references are intentional.
 
 copyright_music_1:
-	notes:
-		- add more body, saturate the top end. Frequencies are already present, so just add a tiny bit more polish.
-		- this particular example is experiencing very bad dissonance in the rectifier's added bass. A proper beating/distorting handling strategy for rectifiers should be investigated and mixed into these use cases.
+- Subtle polish: more body and top-end sparkle; bandwidth already present.
+- BAD: rectified bass causes severe dissonance/beating. Avoid rather than reproduce.
 
 copyright_music_2:
-	notes:
-		- Needs very little frequency expansion. Note the particular approach to saturating, avoids artefacts that horns would typically create with naïve implementations.
+- Very little extension needed. GOOD: horn saturation avoids typical naive-saturation artefacts.
 
 copyright_music_3:
-	notes:
-		- Already very sparkly and bassy. More about giving the bass instruments more subbass.
+- Already bright and bassy; mainly reinforce bass instruments with sub-bass.
 
 highbrass, lowbrass:
-	notes:
-		- Introduce more body into the sound (achieved via rectifier set to negative. Negative is not ideal because it skews the waveform toward a specific side, but Recti-Fi's other options besides positive (same issue) all sound much worse.
-		- Create more flexibility when mixing, so an artist may choose to weaken or strengthen different spectral areas.
-		- Light saturation that add more sparkle without the harsh sound that brass clipping typically creates. Ideally, form a smarter algorithm that is capable of detecting this and compensating for it.
-		- These clips have not effectively separated their bandwidth extension from their normal signal, the dry signal is being manipulated and is polluting the delta.
+- GOOD: added body and mixing flexibility; light sparkle without harsh brass clipping.
+- Negative Recti-Fi gave the best body here, but waveform asymmetry is undesirable (positive mode has the same issue; other modes sounded worse). Not an implementation prescription.
+- Dry signal was also altered, contaminating the delta; do not treat it as isolated generated content.
 
 music_1:
-	notes:
-		- rectifier is reconstructing sub-bass kicks from the signal post-hard-clipping.
-		- saturator is adding more air to high percussion.
+- GOOD: reconstructs sub-bass kick content from hard-clipped source; adds air to high percussion.
 
 music_3:
-	notes:
-		- Like copyright_music_1, rectifier is introducing more dissonance creating beating and other artefacts that we do not want.
-		- Another good example of saturation that adds air and velvety texture to horns without the harshness/clickiness of basic clipped saturation
+- BAD: dissonant/beating rectified bass, as in copyright_music_1.
+- GOOD: airy, velvety horn saturation without clipping-like harshness/clickiness.
 
 music_6:
-	notes:
-		- Came out much louder than the others. Overall loudness should not factor into comparison for this one especially.
-		- Adds a nicely shaped bit of zap to the synths.
-		- Rectifier comes out a little too windy-sounding.
+- Much louder than other references; ignore absolute loudness matching.
+- GOOD: well-shaped synth zap. BAD: bass generation slightly too windy.
 
 music_7, music_8:
-	notes:
-		- Particularly important in regards to artefacting. Should serve as a good benchmark for avoiding saturation-based harshness and context-sensitively suppressing it.
-		- Rectifier is adding body but failing to catch the important base frequencies of the bass instruments to support them harmonically.
-
+- Priority harshness/artefact benchmarks; investigate context-sensitive suppression.
+- Added body is useful, but bass generation misses the important fundamentals of bass instruments.
 
 music_9:
-	notes:
-		- Rectifier behaving better than usual.
-		- Saturation is slightly artefacting with noticeable harshness.
+- Bass generation better than usual; treble saturation slightly harsh.
 
 music_11:
-	notes:
-		- Thuddier than it should be. Rectifier is occasionally catching bass frequencies, but not consistently.
-		- Saturation is a bit more squashed than would be ideal in this situation.
+- Too thuddy; bass fundamentals caught inconsistently. Saturation somewhat too squashed.
 
 music_13:
-	notes:
-		- Example of rectifier misbehaving. The kick is polluting the bass frequencies, and the rectifier is boosting consequent dissonance instead of supporting the bass frequencies.
-		- Saturation is neither bad nor amazing.
+- BAD: kick contaminates the bass-generation input, reinforcing dissonance instead of bass pitches.
+- Saturation mediocre/neutral as a reference.
 
 piano:
-	notes:
-		- Important benchmark for the artefacting of both rectifier and saturation. We want to support the audio harmonically with the bass expansion, and avoid oversaturating into harshness.
-		- This rectifier is not doing a great job in this example. It's only really boosting the transients, and doing so with a muddy breadth of frequencies introducing momentary dissonance.
+- Priority harmonic-support and saturation-harshness benchmark.
+- BAD: bass generation mostly boosts transients with muddy broadband energy and momentary dissonance. Avoid excessive treble saturation.
 
 voice_crowd_1, voice_fem_1, voice_fem_2, voice_fem_3, voice_masc_1, voice_masc_2, voice_masc_3, voice_masc_4, voice_masc_5:
-	notes:
-		- Should be adhered to more closely than the prior examples.
-		- Rectifier is working pretty well, and saturation is accentuating airiness and breathiness decently. The main nit pick is that the two components can sound a little separated from the overall sound.
+- Higher-weight behavioural references than the preceding examples: bass generation generally works; air/breathiness enhancement is useful.
+- Main flaw: generated bass and treble can sound detached from the original voice.
 
 vintage_1, vintage_2, vintage_3:
-	notes:
-		- Good source for truly generating frequencies where there are none, or what is there is not useful (i.e. noise). Benchmark for the algorithm's ability to detect and saturate meaningful frequencies.
-		- Rectifier is not working well, it works better in vintage_3 though.
+- Priority genuine bandwidth-reconstruction tests: distinguish useful source content from noise and generate plausible missing frequencies.
+- Bass generation poor overall, relatively better on vintage_3.
 
 vintage_4:
-	notes:
-		- Volume gets out of control halfway through. Source already had some harshness due to clipping, the saturator did not effectively avoid it, but in the case that the incoming audio already clipped there isn't much we can do about it.
+- BAD: loudness runs away halfway through. Source already clipped/harsh; saturation fails to avoid aggravating it. Full declipping is not expected.
 
 vintage_8, vintage_9, vintage_10:
-	notes:
-		- Of the vintage reference, the rectifier behaves the best here. This is likely because the recording quality makes it hard to hear the bass's frequencies anyways, so it just adds to the percussiveness of the hits.
-		- Saturation is barely affecting. Don't try to fit the saturation here very much.
-		- vintage_10 has a voice that was already very clipped, so the saturator compounds the harshness. Not much can be done about these situations, it is okay to expect the user to use a de-clipper before using the plugin.
+- Bass generation best among vintage references, possibly because obscured bass pitches make the added percussiveness less objectionable. Do not interpret this as proof of harmonic accuracy.
+- Treble generation barely effective; give it little weight as a positive target.
+- vintage_10: source voice already heavily clipped; saturation compounds harshness. Declipping may reasonably be left to upstream processing.
