@@ -1,0 +1,8 @@
+# Python 3.12. Includes all runtime dependencies.
+cffi==1.17.1
+future==1.0.0
+numpy==2.2.6
+pycparser==2.22
+pyloudnorm==0.1.1
+scipy==1.15.3
+soundfile==0.13.1

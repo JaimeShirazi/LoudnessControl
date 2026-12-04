@@ -28,3 +28,46 @@ An external key requires `--sidechain true --sidechain-input "path/to/key.wav"`.
 The CLI accepts mono or stereo signed 16-, 24- or 32-bit PCM WAV and 32-bit float WAV at sample rates of 4 kHz or higher. It writes a 32-bit float WAV with the input rate, channel count and frame count. It creates output directories as needed and replaces an existing output only after the render is written. The input and external key cannot be used as the destination. Source WAV metadata is omitted.
 
 The renderer prepares a fresh production engine, reads its total latency in samples, and feeds that many silent frames after the input and any key end. It drops the same number of leading output frames, so output frame zero corresponds to input frame zero and subtraction can use equal frame indices.
+
+## Local analysis
+
+From `DSPTests`, set up the persistent Python 3.12 environment once. The lock file pins the direct and transitive dependencies.
+
+```powershell
+uv venv --python 3.12
+uv pip sync --python ".venv/Scripts/python.exe" requirements.lock
+$python = ".venv/Scripts/python.exe"
+& $python analyse.py --help
+```
+
+With Python 3.12 already installed, the equivalent setup is `py -3.12 -m venv .venv` followed by `& ".venv/Scripts/python.exe" -m pip install -r requirements.lock`. Use `.venv/bin/python` on macOS or Linux.
+
+```powershell
+& $python analyse.py delta --batch FullSpectralIndependenceFullSpeed_1
+& $python analyse.py delta --reference
+& $python analyse.py delta --reference --verify --detail
+& $python analyse.py raw --include "voice_*.wav"
+& $python analyse.py reference --category BandwidthExtension
+& $python analyse.py result --batch FullSpectralIndependenceFullSpeed_1
+& $python analyse.py compare --batch FullSpectralIndependenceFullSpeed_1 --category SpectralIndependence
+& $python analyse.py reference --category SpectralIndependence --include voice_masc_1.wav --time 5.80 5.95 --save-detail
+```
+
+Repeat `--include`, `--exclude`, `--hold-out` or `--domain` to add selectors. Include and exclude match case-insensitive filename globs. Use separate runs to group recordings by different globs. Held-out files have their own aggregate. Times are in seconds on the source timeline. `--detail` includes full per-recording summaries in JSON. `--save-detail` saves transformation CSV and SVG diagnostics under `Analysis/`. Copy or rename those outputs to keep multiple views of the same recording.
+
+### Delta convention
+
+Generated difference WAVs are 32-bit float **processed minus raw**, the same polarity as production delta monitoring once its fade settles. A generated file is a direct subtraction of two exports. Plugin monitoring runs inside the production signal path and can include its own fade and export quantisation. `delta` generates missing files and verifies existing ones. Use `--verify` for read-only checking or `--regenerate` to explicitly replace existing deltas.
+
+Pairing uses the original filename and requires identical sample rates, channel counts and frame counts. Several waveform anchors check for suspected shifts within ±100 ms. Periodic or heavily processed material can be ambiguous. After checking externally, use `--allow-uncertain` for inconclusive anchors. Suspected shifts and format mismatches still block subtraction. The existing `FullSpectralIndependenceFullSpeed_1/voice_masc_1` exports are one frame shorter than Raw even though the shared samples verify at −89.48 dBFS RMS. The curated `SpectralIndependence/voice_masc_1_delta.wav` is inconsistent with both polarities against the corresponding files, with a best residual of −35.49 dBFS RMS. Both sets are preserved.
+
+### Reading the report
+
+- **Spectral** reports band shares, centroid, spread, roll-off and flatness. Transformations include reliable band ratios, relative tonal movement and a static complex fit. Energy in weak input bins or outside the static fit can arise from generation, phase, timing differences or changing linear processing.
+- **Dynamics** reports gated integrated LUFS when the excerpt is at least 400 ms and has usable energy. Local changes use 20 ms K-weighted energy in dB. Those measurements are distinct from formal short-term LUFS.
+- **Spatial** reports stereo balance, correlation and side-to-mid energy, including frequency bands. Mono reports omit this domain.
+- **Conditional** groups frames by source spectral flux, level rise and flatness. These are proxies for transients and sustained tonal content. Relative tonal movement removes the concurrent broadband K-weighted difference. Transient-relative samples show movement near detected onsets, with time resolution limited by the analysis window and hop.
+
+Aggregates give each recording one vote and keep missing or ambiguous pairs visible. Rank correlations require at least five recordings with both measurements. Frame-level associations use at least 20 valid frames and adjacent frames can be correlated. Meta notes provide listening intent. Treat fitted responses and comparisons with curated examples as diagnostics, without interpreting them as the processor's internal EQ or a perceptual quality score.
+
+Exit status is 0 when the requested analysis has usable coverage or all delta checks pass, 1 for failed analysis or delta checks, and 2 for invalid CLI syntax.
