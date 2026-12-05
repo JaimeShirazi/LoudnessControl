@@ -125,3 +125,7 @@ $extension['bandwidth-extension'] = $true
 The runner configures CMake if the Windows build cache is absent, then incrementally builds the explicit CLI target. Each batch saves `manifest.json` with the CLI SHA-256, supplied parameters, selectors, render outcomes and stage exit codes. `analysis.json`, `result-deltas.json` and `reference-deltas.json` contain the Python summaries. Native diagnostics are retained in the manifest or stage logs. Use `-Overwrite` to archive the previous batch in a sibling `<name>.previous-…` directory and start a fresh batch with the requested name.
 
 Reference delta problems are reported as warnings and existing reference deltas are verified without replacement. A build failure stops the run before it creates or archives a batch. Recording or Result analysis failures return a nonzero exit code, with successful renders retained. Use the targeted `analyse.py` commands for frame-level CSV and SVG output.
+
+## Source-derived bass auditions
+
+The CLI's standalone `bass` command renders manual rectification, adaptive rectification, selective differences and band-limited octave-down audio directly from Raw recordings. See [Phase 2B commands, listening order and controlled results](BassPrototypes.md).

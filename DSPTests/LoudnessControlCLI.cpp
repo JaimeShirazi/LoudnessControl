@@ -1,5 +1,7 @@
 #include "../Source/DSP/AudioEngine.h"
+#include "BassPrototypes.h"
 #include <juce_audio_formats/juce_audio_formats.h>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -168,6 +170,7 @@ void printHelp()
 {
     std::cout << std::boolalpha
               << "Usage: LoudnessControlCLI --input PATH --output PATH [options]\n"
+              << "       LoudnessControlCLI bass --help   Standalone raw-source bass comparisons\n"
               << "  --sidechain-input PATH    External key WAV for --sidechain true\n"
               << "  --bwe-target-influence %  Generator target weight, 0..100 (default follows spectral independence)\n"
               << "  --spectral-tap NAME      Write output (default), bass, treble, generated, pre-eq, post-eq,\n"
@@ -216,6 +219,105 @@ bool sameFile(const juce::File& first, const juce::File& second)
     std::error_code error;
     return std::filesystem::equivalent(std::filesystem::u8path(first.getFullPathName().toRawUTF8()),
                                        std::filesystem::u8path(second.getFullPathName().toRawUTF8()), error);
+}
+
+void renderBass(const juce::StringArray& args)
+{
+    if (args.size()==2 && args[1]=="--help")
+    {
+        std::cout << "LoudnessControlCLI bass --mode manual|adaptive|difference|octave|dry --input WAV --output WAV\n"
+                  << "  --mix true|false     Add unity dry to the generated signal (default false)\n"
+                  << "  --gain-db -30..30    Fixed generated gain (default 0)\n"
+                  << "  --donor-low Hz --donor-high Hz    Manual rectifier cutoffs (default 155, 920)\n"
+                  << "  --receive-high Hz    Manual/adaptive rectifier low pass (default 220)\n"
+                  << "  --timing true|false  Print block processing ms per audio second, excluding WAV I/O\n";
+        return;
+    }
+    using Mode=bass_test::Mode;
+    juce::String input, output, name;
+    bool mix=false, donorSet=false, receiveSet=false, timing=false;
+    double gain=1, low=155, high=920, receive=220;
+    for (int i=1; i<args.size(); i+=2)
+    {
+        const auto flag=args[i].toStdString();
+        if (i+1==args.size() || args[i+1].startsWith("--")) argumentError("Missing value for "+flag);
+        const auto& v=args[i+1];
+        if (flag=="--input") input=v;
+        else if (flag=="--output") output=v;
+        else if (flag=="--mode") name=v;
+        else if (flag=="--mix") mix=readBool(flag,v);
+        else if (flag=="--timing") timing=readBool(flag,v);
+        else if (flag=="--gain-db") gain=dsp::fromDb(readNumber(flag,v,-30.0,30.0));
+        else if (flag=="--donor-low") { low=readNumber(flag,v,30.0,3000.0); donorSet=true; }
+        else if (flag=="--donor-high") { high=readNumber(flag,v,50.0,5000.0); donorSet=true; }
+        else if (flag=="--receive-high") { receive=readNumber(flag,v,40.0,600.0); receiveSet=true; }
+        else argumentError("Unknown bass option "+flag);
+    }
+    const std::pair<const char*,Mode> modes[]={{"dry",Mode::dry},{"manual",Mode::manual},{"adaptive",Mode::adaptive},
+                                               {"difference",Mode::difference},{"octave",Mode::octave}};
+    const auto found=std::find_if(std::begin(modes),std::end(modes),[&](auto m){return name==m.first;});
+    if (found==std::end(modes) || input.isEmpty() || output.isEmpty()) argumentError("Expected --mode, --input and --output");
+    const Mode mode=found->second;
+    if (low>=high || (donorSet && mode!=Mode::manual)) argumentError("Choose ordered donor cutoffs in manual mode");
+    if (receiveSet && mode!=Mode::manual && mode!=Mode::adaptive) argumentError("--receive-high requires a rectifier");
+    if (mode==Mode::dry && (mix || gain!=1)) argumentError("Dry timing baseline requires unity gain and solo output");
+    const auto cwd=juce::File::getCurrentWorkingDirectory();
+    const auto source=cwd.getChildFile(input), dest=cwd.getChildFile(output);
+    if (sameFile(source,dest) || dest.isDirectory()) argumentError("Choose a separate output WAV");
+    juce::WavAudioFormat wav;
+    auto reader=openWav(wav,source);
+    if (donorSet && high>=0.44*reader->sampleRate) argumentError("Donor cutoff exceeds usable input bandwidth");
+    const int channels=static_cast<int>(reader->numChannels);
+    const auto dir=dest.getParentDirectory().createDirectory();
+    if (dir.failed()) throw std::runtime_error(dir.getErrorMessage().toStdString());
+    juce::TemporaryFile temp(dest);
+    auto fileStream=temp.getFile().createOutputStream();
+    auto* status=fileStream.get();
+    std::unique_ptr<juce::OutputStream> stream=std::move(fileStream);
+    auto writer=wav.createWriterFor(stream,juce::AudioFormatWriterOptions{}.withSampleRate(reader->sampleRate)
+        .withNumChannels(channels).withBitsPerSample(32).withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+    if (!writer) throw std::runtime_error("Could not create float WAV");
+    juce::ScopedNoDenormals noDenormals;
+    bass_test::Processor processor(mode,reader->sampleRate,channels,low,high,receive);
+    const int latency=processor.latency();
+    std::vector<dsp::Stereo> dry(latency+1);
+    int cursor=0;
+    juce::AudioBuffer<float> block(channels,defaultBlockSize);
+    const auto length=reader->lengthInSamples;
+    using Clock=std::chrono::steady_clock;
+    Clock::duration elapsed {};
+    for (juce::int64 pos=0; pos<length+latency;)
+    {
+        const int count=static_cast<int>(std::min<juce::int64>(defaultBlockSize,length+latency-pos));
+        const int available=static_cast<int>(std::clamp<juce::int64>(length-pos,0,count));
+        block.clear();
+        if (available && !reader->read(&block,0,available,pos,true,true)) throw std::runtime_error("Bass input read failed");
+        const auto start=timing ? Clock::now() : Clock::time_point{};
+        for (int j=0; j<count; ++j)
+        {
+            dsp::Stereo x {block.getSample(0,j),channels==2 ? block.getSample(1,j) : 0.0f};
+            const auto y=processor.push(x);
+            if (mix)
+            {
+                dry[cursor]=x;
+                if (++cursor>latency) cursor=0;
+            }
+            for (int c=0; c<channels; ++c)
+                block.setSample(c,j,dsp::finiteFloat(gain*y[c]+(mix ? dry[cursor][c] : 0.0)));
+        }
+        if (timing) elapsed+=Clock::now()-start;
+        const int skip=static_cast<int>(std::clamp<juce::int64>(latency-pos,0,count));
+        if (count>skip && !writer->writeFromAudioSampleBuffer(block,skip,count-skip)) throw std::runtime_error("Bass output write failed");
+        pos+=count;
+    }
+    if (!writer->flush()) throw std::runtime_error("Bass WAV flush failed");
+    status->flush();
+    if (status->getStatus().failed()) throw std::runtime_error("Bass WAV write failed");
+    writer.reset();
+    if (!temp.overwriteTargetFileWithTemporary()) throw std::runtime_error("Could not publish bass WAV");
+    if (timing && length>0)
+        std::cout << "processing_ms_per_audio_second "
+                  << std::chrono::duration<double,std::milli>(elapsed).count()*reader->sampleRate/length << '\n';
 }
 
 // The DSP emits on the source clock when a buffered acquisition hop completes.
@@ -478,7 +580,11 @@ int run(const juce::StringArray& arguments)
         printHelp();
         return 0;
     }
-    try { render(parse(arguments)); }
+    try
+    {
+        if (arguments[0]=="bass") renderBass(arguments);
+        else render(parse(arguments));
+    }
     catch (const std::invalid_argument& error)
     {
         std::cerr << "LoudnessControlCLI: " << error.what() << "\nUse --help for options.\n";
