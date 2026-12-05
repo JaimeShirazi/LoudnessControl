@@ -43,6 +43,18 @@ The CLI accepts mono or stereo signed 16-, 24- or 32-bit PCM WAV and 32-bit floa
 
 The renderer prepares a fresh production engine, reads its total latency in samples, and feeds that many silent frames after the input and any key end. It drops the same number of leading output frames, so output frame zero corresponds to input frame zero and subtraction can use equal frame indices.
 
+### Pitch and harmonic diagnostics
+
+```powershell
+$neutral = @('--bandwidth-extension','false','--spectral-independence','0','--upward','0','--downward','0','--silence-enabled','false','--limiter-enabled','false')
+& $cli --input DSPTests/Raw/lowbrass.wav --output DSPTests/Result/PitchExample/pilot.wav --spectral-tap pitch-pilot --pitch-trace DSPTests/Result/PitchExample/evidence.ndjson @neutral
+& $cli --input DSPTests/Raw/lowbrass.wav --output DSPTests/Result/PitchExample/partials.wav --spectral-tap pitch-partials @neutral
+```
+
+`pitch-pilot` follows the selected pitch at its original frequency using a sine and an envelope derived from the attributed partials. It is centred for audition. `pitch-partials` resynthesises the observed partials with their channel amplitudes and propagated phases. It is an audition of attribution, rather than a separated stem. Both taps use native-level evidence by default. Apply the same fixed trim across listening examples with `--pitch-gain-db` and use `--pitch-track 2` to hear the next-lowest track where available. The WAVs preserve acquisition delay and float headroom.
+
+`--pitch-trace` writes newline-delimited JSON with the decision sample, phase reference sample, track IDs, states, confidence, octave risk, partial attribution and representative competing hypotheses. Use it alone to write the regular audio output plus the trace. [Tracker interface and Phase 2 checkpoint](PitchExtraction.md)
+
 ## Local analysis
 
 From `DSPTests`, set up the persistent Python 3.12 environment once. The lock file pins the direct and transitive dependencies.

@@ -19,6 +19,29 @@ inline double filterSample(double input, const BiquadCoefficients& c, std::array
 
 using Stereo = std::array<float, 2>;
 
+// Symmetric 15-tap half-band FIR. Each stage contributes seven samples
+// of delay at its own input rate before decimating by two.
+struct HalfBandDecimator
+{
+    static constexpr int delaySamples = 7;
+    static constexpr std::array<double, 4> sides { -0.00067568, 0.01270625, -0.06267969, 0.30064912 };
+    std::array<double, 16> delay {};
+    int write = 0;
+
+    bool push(double& x) noexcept
+    {
+        const int newest = write;
+        delay[newest] = x;
+        write = (write + 1) & 15;
+        if (write & 1) return false;
+        double sum = 0.0;
+        for (int i = 0; i < 4; ++i)
+            sum += sides[i] * (delay[(newest + 16 - 2*i) & 15] + delay[(newest + 2 + 2*i) & 15]);
+        x = 0.5 * delay[(newest + 9) & 15] + sum;
+        return true;
+    }
+};
+
 struct KWeighting
 {
     using Coefficients = std::array<BiquadCoefficients, 2>;

@@ -86,6 +86,8 @@ set(LOUDNESS_DSP_SOURCES
     Source/DSP/SpectralBalance.cpp
     Source/DSP/BandwidthExtension.h
     Source/DSP/BandwidthExtension.cpp
+    Source/DSP/HarmonicTracker.h
+    Source/DSP/HarmonicTracker.cpp
     Source/DSP/OutputHistoryMeter.h
     Source/DSP/HistoryQueue.h
     Source/DSP/PerformanceTrace.h

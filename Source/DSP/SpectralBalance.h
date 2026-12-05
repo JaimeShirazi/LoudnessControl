@@ -3,6 +3,9 @@
 #include "BandwidthExtension.h"
 #include "DspTuning.h"
 #include "../Parameters.h"
+#if defined(LOUDNESS_CLI_DIAGNOSTICS)
+#include "HarmonicTracker.h"
+#endif
 
 namespace loudness::dsp
 {
@@ -19,8 +22,14 @@ public:
         Tap tap = Tap::output;
         void* context = nullptr;
         void (*emit)(void*, Stereo) noexcept = nullptr;
+        void (*pitchFrame)(void*, const HarmonicTracker::Frame&) noexcept = nullptr;
+        void (*pitchSample)(void*) noexcept = nullptr;
     };
-    void setDiagnostics(Diagnostics d) noexcept { diagnostics = d; }
+    void setDiagnostics(Diagnostics d) noexcept
+    {
+        diagnostics = d;
+        if (d.pitchFrame) harmonicTracker.prepare(1.0/sampleSeconds,channels);
+    }
 #endif
     using Weighted = std::array<double, 2>;
     void prepare(double rate, int channels, int hop, const std::array<BiquadCoefficients, 2>&);
@@ -29,7 +38,7 @@ public:
     bool isActive() const noexcept
     {
 #if defined(LOUDNESS_CLI_DIAGNOSTICS)
-        if (diagnostics.emit) return true;
+        if (diagnostics.emit || diagnostics.pitchFrame) return true;
 #endif
         return running;
     }
@@ -38,6 +47,7 @@ public:
 private:
 #if defined(LOUDNESS_CLI_DIAGNOSTICS)
     Diagnostics diagnostics;
+    HarmonicTracker harmonicTracker;
 #endif
     static constexpr int bandsPerOctave = 6, maxBands = 10 * bandsPerOctave + 1;
     static constexpr int peakSpacing = 3; // half-octave audio EQ
@@ -50,12 +60,6 @@ private:
         double b0 = 0.0, a1 = 0.0, a2 = 0.0;
         double filter(double input, std::array<double, 2>& state) const noexcept;
     };
-    struct Split
-    {
-        std::array<double, 16> delay {};
-        int write = 0;
-        bool push(double& sample) noexcept;
-    };
     struct Pitch
     {
         std::array<double, 256> ring {};
@@ -65,7 +69,7 @@ private:
     };
     struct Analysis
     {
-        std::array<Split, maxDecimations> tree {};
+        std::array<HalfBandDecimator, maxDecimations> tree {};
         std::array<std::array<std::array<double, 2>, 2>, maxBands> filters {};
         Pitch pitch;
         Bands power {}, attack {};

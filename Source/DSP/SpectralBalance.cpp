@@ -9,7 +9,7 @@ constexpr double pi = 3.14159265358979323846;
 constexpr double tiny = 1.0e-24;
 // Symmetric 15-tap Kaiser-windowed half-band FIR. The centre tap is 1/2,
 // alternating taps vanish and the off-centre taps sum to 1/2 at DC.
-constexpr std::array<double, 4> halfBand { -0.00067568, 0.01270625, -0.06267969, 0.30064912 };
+constexpr auto halfBand = HalfBandDecimator::sides;
 
 double alpha(double dt, double seconds) noexcept { return -std::expm1(-dt / seconds); }
 double powerDb(double power) noexcept { return 10.0 * std::log10(std::max(tiny, power)); }
@@ -51,19 +51,6 @@ double SpectralBalance::Bandpass::filter(double input, std::array<double, 2>& st
     state[0] = state[1] - a1*y;
     state[1] = -feed - a2*y;
     return y;
-}
-
-bool SpectralBalance::Split::push(double& x) noexcept
-{
-    const int newest = write;
-    delay[newest] = x;
-    write = (write + 1) & 15;
-    if (write & 1) return false;
-    double sides = 0.0;
-    for (int i = 0; i < 4; ++i)
-        sides += halfBand[i] * (delay[(newest + 16 - 2*i) & 15] + delay[(newest + 2 + 2*i) & 15]);
-    x = 0.5 * delay[(newest + 9) & 15] + sides;
-    return true;
 }
 
 void SpectralBalance::Pitch::push(double x) noexcept
@@ -311,6 +298,14 @@ void SpectralBalance::collect(Analysis& a, double x) noexcept
 
 void SpectralBalance::process(Stereo* programme, Weighted* weighted, int count) noexcept
 {
+#if defined(LOUDNESS_CLI_DIAGNOSTICS)
+    if (diagnostics.pitchFrame)
+        for (int i = 0; i < count; ++i)
+        {
+            if (harmonicTracker.push(programme[i])) diagnostics.pitchFrame(diagnostics.context,harmonicTracker.frame());
+            if (diagnostics.pitchSample) diagnostics.pitchSample(diagnostics.context);
+        }
+#endif
     while (count > 0 && running)
     {
         const int n = std::min(count, interval-position);

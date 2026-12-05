@@ -2,6 +2,8 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <locale>
 #include <sstream>
@@ -21,6 +23,7 @@ constexpr std::pair<const char*, Tap> tapNames[] {
     {"pre-eq", Tap::preEq}, {"post-eq", Tap::postEq}, {"match", Tap::match},
     {"air-send", Tap::airSend}, {"eq-4k-db", Tap::eq4k}, {"eq-11k-db", Tap::eq11k}, {"evidence-11k", Tap::evidence11k}
 };
+enum class PitchTap { none, pilot, partials };
 
 struct Options
 {
@@ -43,6 +46,10 @@ struct Options
     int blockSize = defaultBlockSize;
     bool delta = false;
     Tap tap = Tap::output;
+    PitchTap pitchTap = PitchTap::none;
+    juce::String pitchTrace;
+    int pitchTrack = 1;
+    double pitchGain = 1.0;
     double bweTarget = -1.0;
     std::array<float, params::dials.size()> dials {};
     std::array<bool, params::toggles.size()> toggles {};
@@ -132,15 +139,26 @@ Options parse(const juce::StringArray& arguments)
         else if (flag == "--bwe-target-influence") options.bweTarget = 0.01*readNumber(flag, value, 0.0, 100.0);
         else if (flag == "--spectral-tap")
         {
-            const auto found = std::find_if(std::begin(tapNames), std::end(tapNames),
+            if (value == "pitch-pilot") options.pitchTap = PitchTap::pilot;
+            else if (value == "pitch-partials") options.pitchTap = PitchTap::partials;
+            else
+            {
+                const auto found = std::find_if(std::begin(tapNames), std::end(tapNames),
                                             [&](auto entry) { return value == entry.first; });
-            if (found == std::end(tapNames)) argumentError("Unknown spectral tap: " + value.toStdString());
-            options.tap = found->second;
+                if (found == std::end(tapNames)) argumentError("Unknown spectral tap: " + value.toStdString());
+                options.tap = found->second;
+            }
         }
+        else if (flag == "--pitch-trace") options.pitchTrace = value;
+        else if (flag == "--pitch-track") options.pitchTrack = readNumber(flag,value,1,dsp::HarmonicTracker::tracks);
+        else if (flag == "--pitch-gain-db") options.pitchGain = dsp::fromDb(readNumber(flag,value,-30.0,30.0));
         else if (!setParameter(options, flag, value)) argumentError("Unknown option '" + flag + "'");
     }
     if (options.input.isEmpty() || options.output.isEmpty()) argumentError("--input and --output are required");
-    if (options.delta && options.tap != Tap::output) argumentError("Choose delta monitoring or an internal spectral tap");
+    if (options.delta && (options.tap != Tap::output || options.pitchTap != PitchTap::none))
+        argumentError("Choose delta monitoring or an internal spectral tap");
+    if (options.tap != Tap::output && options.pitchTap != PitchTap::none)
+        argumentError("Choose one spectral tap");
     if (options.values().sidechain != options.sidechain.isNotEmpty())
         argumentError("--sidechain true and --sidechain-input must be supplied together");
     return options;
@@ -154,6 +172,10 @@ void printHelp()
               << "  --bwe-target-influence %  Generator target weight, 0..100 (default follows spectral independence)\n"
               << "  --spectral-tap NAME      Write output (default), bass, treble, generated, pre-eq, post-eq,\n"
               << "                           match, air-send, eq-4k-db, eq-11k-db, or evidence-11k\n"
+              << "                           pitch-pilot or pitch-partials (resynthesis)\n"
+              << "  --pitch-track 1..2      Select the lowest or next-lowest track to audition\n"
+              << "  --pitch-gain-db dB      Fixed gain for pitch audition (-30..30, default 0)\n"
+              << "  --pitch-trace PATH      Write source-clock pitch/partial evidence as NDJSON\n"
               << "  --block-size N           Frames per call (1.." << maxBlockSize << ", default " << defaultBlockSize << ")\n"
               << "  " << deltaMonitoring << " BOOL   Output the production delta (default false)\n"
               << "  --help                   List arguments and parameter defaults\n"
@@ -212,6 +234,129 @@ struct TapBuffer
     }
 };
 
+struct PitchAudition
+{
+    using Tracker = dsp::HarmonicTracker;
+    using Complex = std::complex<double>;
+    static constexpr double tau = 6.28318530717958647692;
+    struct Voice { std::array<Complex,2> amplitude {}; Complex step {1,0}; };
+    struct Bank
+    {
+        std::array<Voice,Tracker::orders> voices {};
+        int count = 0;
+        dsp::Stereo next() noexcept
+        {
+            dsp::Stereo y {};
+            for (int i = 0; i < count; ++i)
+                for (int c = 0; c < 2; ++c)
+                {
+                    auto& v = voices[i];
+                    y[c] += dsp::finiteFloat(v.amplitude[c].real());
+                    v.amplitude[c] *= v.step;
+                }
+            return y;
+        }
+    };
+    TapBuffer& audio;
+    const Options& options;
+    double rate;
+    int channels;
+    std::int64_t length;
+    std::ofstream trace;
+    Bank before {}, current {};
+    std::uint32_t pilotId = 0;
+    int fade = 0, fadeLength = 1;
+
+    void write(const Tracker::Frame& frame)
+    {
+        if (!trace.is_open() || frame.sample >= length) return;
+        constexpr const char* states[] {"acquire","continue","release"};
+        constexpr const char* verdicts[] {"supported","weak","nonprimitive","sparse_low_orders","owned"};
+        trace << "{\"sample\":" << frame.sample << ",\"phase_sample\":" << frame.phaseSample << ",\"tracks\":[";
+        for (int i = 0; i < frame.count; ++i)
+        {
+            const auto& t = frame.selected[i];
+            if (i) trace << ',';
+            trace << "{\"id\":" << t.id << ",\"state\":\"" << states[static_cast<int>(t.state)]
+                  << "\",\"hz\":" << t.hz << ",\"confidence\":" << t.confidence << ",\"octave_risk\":" << t.octaveEvidence
+                  << ",\"power\":" << t.power << ",\"partials\":[";
+            for (int j = 0; j < t.count; ++j)
+            {
+                if (j) trace << ',';
+                const auto& p = t.partials[j];
+                trace << "{\"order\":" << p.order << ",\"hz\":" << p.hz << ",\"ownership\":" << p.ownership << ",\"channels\":[";
+                for (int c = 0; c < channels; ++c)
+                {
+                    if (c) trace << ',';
+                    trace << '[' << std::abs(p.amplitude[c]) << ',' << std::arg(p.amplitude[c]) << ']';
+                }
+                trace << "]}";
+            }
+            trace << "]}";
+        }
+        trace << "],\"hypotheses\":[";
+        bool comma = false;
+        for (const auto& h : frame.considered)
+        {
+            if (h.hz == 0.0) continue;
+            if (comma) trace << ',';
+            comma = true;
+            trace << "{\"hz\":" << h.hz << ",\"score\":" << h.score << ",\"partials\":" << h.partials
+                  << ",\"verdict\":\"" << verdicts[static_cast<int>(h.verdict)] << "\"}";
+        }
+        trace << "]}\n";
+    }
+
+    static void receiveFrame(void* context, const Tracker::Frame& frame) noexcept
+    {
+        auto& self = *static_cast<PitchAudition*>(context);
+        self.write(frame);
+        if (self.options.pitchTap == PitchTap::none) return;
+        self.before = self.current;
+        self.current = {};
+        self.fadeLength = std::max(1,static_cast<int>(0.005*self.rate));
+        self.fade = self.fadeLength;
+        const int i = self.options.pitchTrack-1;
+        if (i >= frame.count) { self.pilotId = 0; return; }
+        const auto& t = frame.selected[i];
+        if (self.options.pitchTap == PitchTap::pilot)
+        {
+            // Retain oscillator phase from the preceding frame when the ID survives.
+            double phase = 0.0;
+            if (self.pilotId == t.id && self.before.count && std::abs(self.before.voices[0].amplitude[0]) > 0.0)
+                phase = std::arg(self.before.voices[0].amplitude[0]);
+            self.pilotId = t.id;
+            const auto z = std::polar(t.confidence*std::sqrt(2.0*t.power/self.channels),phase);
+            self.current.voices[0] = {{z,z}, std::polar(1.0,tau*t.hz/self.rate)};
+            self.current.count = 1;
+            return;
+        }
+        for (int j = 0; j < t.count; ++j)
+        {
+            const auto& p = t.partials[j];
+            const auto advance = std::polar(p.ownership, tau*p.hz*(frame.sample-frame.phaseSample)/self.rate);
+            auto& voice = self.current.voices[j];
+            for (int c = 0; c < self.channels; ++c) voice.amplitude[c] = p.amplitude[c]*advance;
+            voice.step = std::polar(1.0,tau*p.hz/self.rate);
+        }
+        self.current.count = t.count;
+    }
+
+    static void sample(void* context) noexcept
+    {
+        auto& self = *static_cast<PitchAudition*>(context);
+        auto y = self.current.next();
+        if (self.fade > 0)
+        {
+            const auto old = self.before.next();
+            const double mix = static_cast<double>(self.fade--)/self.fadeLength;
+            for (int c = 0; c < self.channels; ++c) y[c] = dsp::finiteFloat(old[c]*mix+y[c]*(1.0-mix));
+        }
+        for (int c = 0; c < self.channels; ++c) y[c] = dsp::finiteFloat(y[c]*self.options.pitchGain);
+        TapBuffer::receive(&self.audio,y);
+    }
+};
+
 void render(const Options& options)
 {
     const auto working = juce::File::getCurrentWorkingDirectory();
@@ -221,6 +366,11 @@ void render(const Options& options)
     if (sameFile(input, output) || (values.sidechain && sameFile(key, output)))
         argumentError("--output must be different from the input and external key");
     if (output.isDirectory()) argumentError("--output must name a file");
+    const auto tracePath = options.pitchTrace.isNotEmpty() ? working.getChildFile(options.pitchTrace) : juce::File {};
+    if (options.pitchTrace.isNotEmpty() &&
+        (tracePath.isDirectory() || sameFile(tracePath,input) || sameFile(tracePath,output) ||
+         (values.sidechain && sameFile(tracePath,key))))
+        argumentError("--pitch-trace must name a separate file");
 
     juce::WavAudioFormat wav;
     auto reader = openWav(wav, input);
@@ -251,9 +401,31 @@ void render(const Options& options)
     history.setPlayback(dsp::Playback::stopped); // Suppresses visualization only.
     const auto latency = engine.getLatencySamples();
     TapBuffer captured;
-    const bool tapping = options.tap != Tap::output;
+    const bool pitchTapping = options.pitchTap != PitchTap::none;
+    const bool tapping = options.tap != Tap::output || pitchTapping;
     if (tapping) captured.audio.setSize(channels, options.blockSize+latency);
-    engine.setSpectralDiagnostics({options.bweTarget, options.tap, &captured, tapping ? TapBuffer::receive : nullptr});
+    PitchAudition audition {captured,options,rate,channels,frames};
+    std::unique_ptr<juce::TemporaryFile> traceTemp;
+    if (options.pitchTrace.isNotEmpty())
+    {
+        const auto created = tracePath.getParentDirectory().createDirectory();
+        if (created.failed()) throw std::runtime_error(created.getErrorMessage().toStdString());
+        traceTemp = std::make_unique<juce::TemporaryFile>(tracePath);
+        audition.trace.open(std::filesystem::u8path(traceTemp->getFile().getFullPathName().toRawUTF8()));
+        if (!audition.trace) throw std::runtime_error("Could not open pitch trace");
+        audition.trace.imbue(std::locale::classic());
+        audition.trace << std::setprecision(10);
+    }
+    if (pitchTapping || traceTemp)
+    {
+        // A regular spectral tap can still accompany a trace on the same run.
+        dsp::SpectralBalance::Diagnostics d {options.bweTarget, options.tap, &audition, nullptr,
+                                            PitchAudition::receiveFrame, pitchTapping ? PitchAudition::sample : nullptr};
+        if (options.tap != Tap::output)
+            d.emit = [](void* ctx, dsp::Stereo y) noexcept { TapBuffer::receive(&static_cast<PitchAudition*>(ctx)->audio,y); };
+        engine.setSpectralDiagnostics(d);
+    }
+    else engine.setSpectralDiagnostics({options.bweTarget, options.tap, &captured, tapping ? TapBuffer::receive : nullptr});
     using Frame = decltype(reader->lengthInSamples);
     Frame toSkip = latency, written = 0;
     juce::AudioBuffer<float> audio(channels, options.blockSize), keyAudio(keyChannels, options.blockSize);
@@ -291,6 +463,12 @@ void render(const Options& options)
     writer.reset();
     if (!temporary.overwriteTargetFileWithTemporary())
         throw std::runtime_error("Could not save " + output.getFullPathName().toStdString());
+    if (traceTemp)
+    {
+        audition.trace.close();
+        if (!audition.trace || !traceTemp->overwriteTargetFileWithTemporary())
+            throw std::runtime_error("Could not save pitch trace");
+    }
 }
 
 int run(const juce::StringArray& arguments)
