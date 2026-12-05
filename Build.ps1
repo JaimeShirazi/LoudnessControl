@@ -8,6 +8,35 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Automatically elevate to administrator.
+if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    $arguments = @(
+        '-NoProfile'
+        '-ExecutionPolicy', 'Bypass'
+        '-File', "`"$PSCommandPath`""
+        '-Configuration', $Configuration
+        '-Format', $Format
+    )
+
+    if ($PSBoundParameters.ContainsKey('Version')) {
+        $Version = $Version.Trim()
+
+        if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
+            throw 'Use MAJOR.MINOR.PATCH for the version.'
+        }
+
+        $arguments += @('-Version', $Version)
+    }
+
+    $process = Start-Process powershell.exe `
+        -Verb RunAs `
+        -ArgumentList $arguments `
+        -Wait `
+        -PassThru
+
+    exit $process.ExitCode
+}
+
 function Invoke-Checked {
     param([string]$Program, [string[]]$Arguments)
     & $Program @Arguments
@@ -68,6 +97,54 @@ try {
     $output = Join-Path $PSScriptRoot "build\cmake\windows\LoudnessControl_artefacts\$Configuration"
     Write-Host "`nBuild succeeded: v$Version ($Configuration, $Format)" -ForegroundColor Green
     Write-Host "Output: $output"
+
+    if ($Format -in @('All', 'VST3')) {
+        $source = Join-Path $output 'VST3\LoudnessControl.vst3'
+        $installRoot = Join-Path $env:CommonProgramFiles 'VST3'
+        $destination = Join-Path $installRoot 'LoudnessControl.vst3'
+
+        if (-not (Test-Path -LiteralPath $source -PathType Container)) {
+            throw "Built VST3 bundle not found: $source"
+        }
+
+        Write-Host "`nInstalling VST3 plugin..."
+
+        New-Item -ItemType Directory -Path $installRoot -Force | Out-Null
+
+        $installId = [Guid]::NewGuid().ToString('N')
+        $staging = Join-Path $installRoot "LoudnessControl.staging-$installId"
+        $backup = Join-Path $installRoot "LoudnessControl.backup-$installId"
+
+        try {
+            Copy-Item -LiteralPath $source -Destination $staging -Recurse -Force
+
+            if (Test-Path -LiteralPath $destination) {
+                Move-Item -LiteralPath $destination -Destination $backup
+            }
+
+            try {
+                Move-Item -LiteralPath $staging -Destination $destination
+            }
+            catch {
+                if (Test-Path -LiteralPath $backup) {
+                    Move-Item -LiteralPath $backup -Destination $destination
+                }
+                throw
+            }
+
+            if (Test-Path -LiteralPath $backup) {
+                Remove-Item -LiteralPath $backup -Recurse -Force
+            }
+
+            Write-Host 'VST3 installation succeeded.' -ForegroundColor Green
+            Write-Host "Installed: $destination"
+        }
+        finally {
+            if (Test-Path -LiteralPath $staging) {
+                Remove-Item -LiteralPath $staging -Recurse -Force
+            }
+        }
+    }
 }
 finally {
     Pop-Location
