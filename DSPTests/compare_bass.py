@@ -18,9 +18,9 @@ SOURCES = ("lowbrass", "highbrass", "voice_masc_1", "voice_fem_2", "piano", "vin
 GAINS = dict(manual=0, adaptive=0, difference=6, octave=0)
 
 
-def render(cli, mode, source, dest, gain=0, mix=False, timing=False):
+def render(cli, mode, source, dest, gain=0, mix=False, timing=False, extra=()):
     args = [str(cli), "bass", "--mode", mode, "--input", str(source), "--output", str(dest),
-            "--gain-db", str(gain), "--mix", str(mix).lower()]
+            "--gain-db", str(gain), "--mix", str(mix).lower(), *extra]
     if timing:
         line=subprocess.check_output([*args, "--timing", "true"], text=True)
         return float(line.split()[-1])

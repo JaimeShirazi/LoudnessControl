@@ -1,5 +1,5 @@
 #include "../Source/DSP/AudioEngine.h"
-#include "BassPrototypes.h"
+#include "AdaptiveReconstruction.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <chrono>
 #include <cmath>
@@ -8,6 +8,7 @@
 #include <iomanip>
 #include <iostream>
 #include <locale>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -225,16 +226,20 @@ void renderBass(const juce::StringArray& args)
 {
     if (args.size()==2 && args[1]=="--help")
     {
-        std::cout << "LoudnessControlCLI bass --mode manual|adaptive|difference|octave|dry --input WAV --output WAV\n"
+        std::cout << "LoudnessControlCLI bass --mode manual|adaptive|adaptive-revised|difference|octave|dry --input WAV --output WAV\n"
                   << "  --mix true|false     Add unity dry to the generated signal (default false)\n"
                   << "  --gain-db -30..30    Fixed generated gain (default 0)\n"
                   << "  --donor-low Hz --donor-high Hz    Manual rectifier cutoffs (default 155, 920)\n"
                   << "  --receive-high Hz    Manual/adaptive rectifier low pass (default 220)\n"
+                  << "  --suppression off|pre|post|both   Revised path only (default both)\n"
+                  << "  --monitor generated|tonal|percussive   Revised path only (default generated)\n"
+                  << "  --evidence PATH     Optional revised path analysis CSV\n"
                   << "  --timing true|false  Print block processing ms per audio second, excluding WAV I/O\n";
         return;
     }
     using Mode=bass_test::Mode;
-    juce::String input, output, name;
+    using Revised=bass_test::AdaptiveReconstruction;
+    juce::String input, output, name, evidencePath, suppressionName, monitorName;
     bool mix=false, donorSet=false, receiveSet=false, timing=false;
     double gain=1, low=155, high=920, receive=220;
     for (int i=1; i<args.size(); i+=2)
@@ -247,6 +252,9 @@ void renderBass(const juce::StringArray& args)
         else if (flag=="--mode") name=v;
         else if (flag=="--mix") mix=readBool(flag,v);
         else if (flag=="--timing") timing=readBool(flag,v);
+        else if (flag=="--suppression") suppressionName=v;
+        else if (flag=="--monitor") monitorName=v;
+        else if (flag=="--evidence") evidencePath=v;
         else if (flag=="--gain-db") gain=dsp::fromDb(readNumber(flag,v,-30.0,30.0));
         else if (flag=="--donor-low") { low=readNumber(flag,v,30.0,3000.0); donorSet=true; }
         else if (flag=="--donor-high") { high=readNumber(flag,v,50.0,5000.0); donorSet=true; }
@@ -254,16 +262,52 @@ void renderBass(const juce::StringArray& args)
         else argumentError("Unknown bass option "+flag);
     }
     const std::pair<const char*,Mode> modes[]={{"dry",Mode::dry},{"manual",Mode::manual},{"adaptive",Mode::adaptive},
-                                               {"difference",Mode::difference},{"octave",Mode::octave}};
+                                               {"difference",Mode::difference},{"octave",Mode::octave},
+                                               {"adaptive-revised",Mode::adaptive}};
+    const bool revised=name=="adaptive-revised";
     const auto found=std::find_if(std::begin(modes),std::end(modes),[&](auto m){return name==m.first;});
     if (found==std::end(modes) || input.isEmpty() || output.isEmpty()) argumentError("Expected --mode, --input and --output");
     const Mode mode=found->second;
     if (low>=high || (donorSet && mode!=Mode::manual)) argumentError("Choose ordered donor cutoffs in manual mode");
-    if (receiveSet && mode!=Mode::manual && mode!=Mode::adaptive) argumentError("--receive-high requires a rectifier");
+    if (receiveSet && (revised || (mode!=Mode::manual && mode!=Mode::adaptive)))
+        argumentError("--receive-high requires manual or original adaptive mode");
+    if (!revised && (suppressionName.isNotEmpty() || monitorName.isNotEmpty() || evidencePath.isNotEmpty()))
+        argumentError("--suppression, --monitor and --evidence require adaptive-revised");
+    auto suppression=Revised::Suppression::both;
+    if (suppressionName=="off") suppression=Revised::Suppression::off;
+    else if (suppressionName=="pre") suppression=Revised::Suppression::pre;
+    else if (suppressionName=="post") suppression=Revised::Suppression::post;
+    else if (suppressionName.isNotEmpty() && suppressionName!="both") argumentError("Unknown suppression mode");
+    auto monitor=Revised::Monitor::generated;
+    if (monitorName=="tonal") monitor=Revised::Monitor::tonal;
+    else if (monitorName=="percussive") monitor=Revised::Monitor::percussive;
+    else if (monitorName.isNotEmpty() && monitorName!="generated") argumentError("Unknown bass monitor");
+    if (mix && monitor!=Revised::Monitor::generated) argumentError("--mix requires the generated signal");
+    if (timing && evidencePath.isNotEmpty()) argumentError("Use separate timing and evidence renders");
     if (mode==Mode::dry && (mix || gain!=1)) argumentError("Dry timing baseline requires unity gain and solo output");
     const auto cwd=juce::File::getCurrentWorkingDirectory();
     const auto source=cwd.getChildFile(input), dest=cwd.getChildFile(output);
     if (sameFile(source,dest) || dest.isDirectory()) argumentError("Choose a separate output WAV");
+    std::optional<juce::TemporaryFile> evidenceTemp;
+    std::ofstream evidence;
+    if (evidencePath.isNotEmpty())
+    {
+        const auto path=cwd.getChildFile(evidencePath);
+        if (sameFile(path,source) || sameFile(path,dest) || path.isDirectory()) argumentError("Choose a separate evidence file");
+        const auto created=path.getParentDirectory().createDirectory();
+        if (created.failed()) throw std::runtime_error(created.getErrorMessage().toStdString());
+        evidenceTemp.emplace(path);
+        evidence.open(std::filesystem::u8path(evidenceTemp->getFile().getFullPathName().toRawUTF8()));
+        if (!evidence) throw std::runtime_error("Could not open bass evidence file");
+        evidence.imbue(std::locale::classic());
+        evidence << "sample,transient,percussive,tonal,noise,low_opportunity,low_attack";
+        for (int i=0; i<bass_test::TonalActivity::bandCount; ++i)
+            evidence << ",transient_" << i << ",percussive_" << i << ",tonal_" << i << ",noise_" << i << ",contamination_" << i;
+        for (int i=0; i<Revised::branchCount; ++i)
+            evidence << ",quick_" << i << ",sustained_" << i << ",target_" << i << ",gain_" << i
+                     << ",pre_low_" << i << ",pre_high_" << i;
+        evidence << ",receive_sub,receive_bass,receive_body\n";
+    }
     juce::WavAudioFormat wav;
     auto reader=openWav(wav,source);
     if (donorSet && high>=0.44*reader->sampleRate) argumentError("Donor cutoff exceeds usable input bandwidth");
@@ -278,8 +322,11 @@ void renderBass(const juce::StringArray& args)
         .withNumChannels(channels).withBitsPerSample(32).withSampleFormat(juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
     if (!writer) throw std::runtime_error("Could not create float WAV");
     juce::ScopedNoDenormals noDenormals;
-    bass_test::Processor processor(mode,reader->sampleRate,channels,low,high,receive);
-    const int latency=processor.latency();
+    std::optional<bass_test::Processor> processor;
+    std::optional<Revised> reconstruction;
+    if (revised) reconstruction.emplace(reader->sampleRate,channels,suppression,monitor);
+    else processor.emplace(mode,reader->sampleRate,channels,low,high,receive);
+    const int latency=processor ? processor->latency() : 0;
     std::vector<dsp::Stereo> dry(latency+1);
     int cursor=0;
     juce::AudioBuffer<float> block(channels,defaultBlockSize);
@@ -296,7 +343,23 @@ void renderBass(const juce::StringArray& args)
         for (int j=0; j<count; ++j)
         {
             dsp::Stereo x {block.getSample(0,j),channels==2 ? block.getSample(1,j) : 0.0f};
-            const auto y=processor.push(x);
+            dsp::Stereo y {};
+            if (reconstruction)
+            {
+                if (reconstruction->push(x,y) && evidenceTemp)
+                {
+                    const auto& f=reconstruction->frame();
+                    evidence << f.sample << ',' << f.transient << ',' << f.percussive << ',' << f.tonal << ','
+                             << f.noise << ',' << f.lowOpportunity << ',' << f.lowAttack;
+                    for (const auto& b:f.bands)
+                        evidence << ',' << b.transient << ',' << b.percussive << ',' << b.tonal << ',' << b.noise << ',' << b.contamination;
+                    for (const auto& b:reconstruction->evidence())
+                        evidence << ',' << b.quick << ',' << b.sustained << ',' << b.target << ',' << b.gain << ',' << b.preLow << ',' << b.preHigh;
+                    for (double g:reconstruction->receiving()) evidence << ',' << g;
+                    evidence << '\n';
+                }
+            }
+            else y=processor->push(x);
             if (mix)
             {
                 dry[cursor]=x;
@@ -315,6 +378,12 @@ void renderBass(const juce::StringArray& args)
     if (status->getStatus().failed()) throw std::runtime_error("Bass WAV write failed");
     writer.reset();
     if (!temp.overwriteTargetFileWithTemporary()) throw std::runtime_error("Could not publish bass WAV");
+    if (evidenceTemp)
+    {
+        evidence.close();
+        if (!evidence || !evidenceTemp->overwriteTargetFileWithTemporary())
+            throw std::runtime_error("Could not publish bass evidence");
+    }
     if (timing && length>0)
         std::cout << "processing_ms_per_audio_second "
                   << std::chrono::duration<double,std::milli>(elapsed).count()*reader->sampleRate/length << '\n';

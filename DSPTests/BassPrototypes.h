@@ -11,24 +11,24 @@ using Phasors = std::array<Complex, 2>;
 constexpr double tau = 6.2831853071795864769;
 enum class Mode { dry, manual, adaptive, difference, octave };
 
+struct Filter
+{
+    loudness::dsp::BiquadCoefficients coeff {};
+    std::array<std::array<double, 2>, 2> state {};
+    void set(double hz, double rate, bool high)
+    {
+        const double k = std::tan(0.5*tau*std::min(hz/rate, 0.44));
+        const double s = 1.0/(1.0+std::sqrt(2.0)*k+k*k);
+        const double b = high ? s : k*k*s;
+        coeff = {b, high ? -2*b : 2*b, b, 2*(k*k-1)*s, (1-std::sqrt(2.0)*k+k*k)*s};
+    }
+    double run(int ch, double x) { return loudness::dsp::filterSample(x, coeff, state[ch]); }
+};
+
 // CLI-only. One instance processes one experiment, from unprocessed programme audio.
 class Processor
 {
     static constexpr int size = 512, hop = 32, maxPeaks = 24, maxVoices = 32;
-    using Coeff = loudness::dsp::BiquadCoefficients;
-    struct Filter
-    {
-        Coeff coeff {};
-        std::array<std::array<double, 2>, 2> state {};
-        void set(double hz, double rate, bool high)
-        {
-            const double k = std::tan(0.5*tau*std::min(hz/rate, 0.44));
-            const double s = 1.0/(1.0+std::sqrt(2.0)*k+k*k);
-            const double b = high ? s : k*k*s;
-            coeff = {b, high ? -2*b : 2*b, b, 2*(k*k-1)*s, (1-std::sqrt(2.0)*k+k*k)*s};
-        }
-        double run(int ch, double x) { return loudness::dsp::filterSample(x, coeff, state[ch]); }
-    };
     struct Donor
     {
         Filter hp, lp, dcBlock;

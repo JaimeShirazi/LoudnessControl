@@ -129,3 +129,5 @@ Reference delta problems are reported as warnings and existing reference deltas 
 ## Source-derived bass auditions
 
 The CLI's standalone `bass` command renders manual rectification, adaptive rectification, selective differences and band-limited octave-down audio directly from Raw recordings. See [Phase 2B commands, listening order and controlled results](BassPrototypes.md).
+
+Phase 2C adds `--mode adaptive-revised` with selectable pre/post suppression, tonal and estimated percussive monitors, and optional evidence CSV. See [Phase 2C commands, listening order and controlled results](AdaptiveBass.md).
