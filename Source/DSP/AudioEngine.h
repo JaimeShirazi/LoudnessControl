@@ -9,6 +9,9 @@ namespace loudness::dsp
 class AudioEngine
 {
 public:
+#if defined(LOUDNESS_CLI_DIAGNOSTICS)
+    void setSpectralDiagnostics(SpectralBalance::Diagnostics d) noexcept { leveller.setSpectralDiagnostics(d); }
+#endif
     void prepare(double newSampleRate, int newMaximumBlockSize, int newNumChannels);
     void reset() noexcept;
     void playbackStarted() noexcept { leveller.playbackStarted(); }

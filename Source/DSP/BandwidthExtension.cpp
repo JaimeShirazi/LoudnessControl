@@ -193,7 +193,7 @@ void BandwidthExtension::trackBass(const double* sustained, const double* attack
     }
 }
 
-double BandwidthExtension::generate(double input, int ch, double bassSend, const TrebleSends& sends) noexcept
+BandwidthExtension::Generated BandwidthExtension::generate(double input, int ch, double bassSend, const TrebleSends& sends) noexcept
 {
     auto& s = states[ch];
     s.inputPeak = std::max(std::abs(input), peakDecay*s.inputPeak);
@@ -265,10 +265,26 @@ double BandwidthExtension::generate(double input, int ch, double bassSend, const
         const auto square = z*z;
         const double second = square.real()/std::sqrt(norm);
         const double third = (square*z).real()/norm;
-        treble += sends[b.region]*(0.25+0.75*transient)*(0.22+0.78*coherence.trust.next()) *
+        const double trust = coherence.trust.next();
+        double send = sends[b.region];
+        if (i < static_cast<int>(s.lineCeiling.size()))
+        {
+            // Limit exposed octave copies in the presence range. The nearest
+            // upper resonator already measures the dry receiving partials.
+            // Complex donors retain their broader reconstruction budget.
+            auto& ceiling = s.lineCeiling[i];
+            if (observe)
+            {
+                const double ratio = s.energy[i+2]/std::max(s.energy[i],floorPower);
+                ceiling.set(0.035+0.80*std::sqrt(std::min(2.0,ratio)), coherenceInterval);
+            }
+            const double limit = ceiling.next();
+            send -= trust*(i == 2 ? 0.60 : 1.0)*std::max(0.0,send-limit);
+        }
+        treble += send*(0.25+0.75*transient)*(0.22+0.78*trust) *
                   (stereo.gain*b.second*second + 0.32*b.third*third*(1.0-s.damage));
     }
     treble = filterSample(treble, upperHigh, s.upperHigh);
-    return bass + (1.0-0.78*s.damage)*treble;
+    return { bass, (1.0-0.78*s.damage)*treble };
 }
 }

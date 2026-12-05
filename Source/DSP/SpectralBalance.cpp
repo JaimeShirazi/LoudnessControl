@@ -265,6 +265,7 @@ void SpectralBalance::reset() noexcept
     }
     if constexpr (tuning::enableBandwidthExtension) extension.reset();
     generatorWasActive = false;
+    separateReady = false;
     enable.set(0.0, 1, true);
     running = false;
     minAge = pitchAge = position = eqTail = 0;
@@ -325,6 +326,15 @@ void SpectralBalance::process(Stereo* programme, Weighted* weighted, int count) 
         render(programme, weighted, n);
         programme += n; weighted += n; count -= n;
     }
+#if defined(LOUDNESS_CLI_DIAGNOSTICS)
+    if (diagnostics.emit)
+        for (int i = 0; i < count; ++i)
+        {
+            const auto tap = diagnostics.tap;
+            diagnostics.emit(diagnostics.context, tap == Tap::preEq || tap == Tap::postEq ? programme[i]
+                               : tap == Tap::match ? Stereo {1.0f, 1.0f} : Stereo {});
+        }
+#endif
 }
 
 void SpectralBalance::shape(Stereo& programme, Weighted& weighted, double wet, double generated) noexcept
@@ -347,6 +357,9 @@ void SpectralBalance::shape(Stereo& programme, Weighted& weighted, double wet, d
     // In extension-only operation the neutral bell cascade costs no audio-rate
     // work. After automation, let one control update and its ramp finish first.
     const int activePeaks = eqTail > 0 ? peaks : 0;
+#if defined(LOUDNESS_CLI_DIAGNOSTICS)
+    Stereo tapped {};
+#endif
     for (int ch = 0; ch < channels; ++ch)
     {
         auto& eq = equalisers[ch];
@@ -363,17 +376,57 @@ void SpectralBalance::shape(Stereo& programme, Weighted& weighted, double wet, d
             peak.lowState = 2.0*low - peak.lowState;
             x += peak.output.next() * drive;
         }
+        BandwidthExtension::Generated parts {};
+#if defined(LOUDNESS_CLI_DIAGNOSTICS)
+        double airSend = 0.0;
+        const double eqOutput = input + wet*(x-input);
+#endif
         if constexpr (tuning::enableBandwidthExtension)
             if (generated > 0.0)
             {
                 BandwidthExtension::TrebleSends sends;
                 for (int i = 0; i < BandwidthExtension::regions; ++i) sends[i] = eq.trebleSend[i].next();
-                x += generated*extension.generate(input, ch, eq.lowSend.next(), sends);
+                parts = extension.generate(input, ch, eq.lowSend.next(), sends);
+                x += generated*(parts.bass + parts.treble);
+#if defined(LOUDNESS_CLI_DIAGNOSTICS)
+                airSend = sends.back();
+#endif
             }
         programme[ch] = finiteFloat(input + wet*(x - input));
         const double delta = programme[ch] - input;
         weighted[ch] = dryK + filterSample(filterSample(delta, kWeight[0], eq.deltaK[0]), kWeight[1], eq.deltaK[1]);
+#if defined(LOUDNESS_CLI_DIAGNOSTICS)
+        if (diagnostics.emit)
+        {
+            const double gain = generated*wet;
+            switch (diagnostics.tap)
+            {
+                case Tap::preEq: tapped[ch] = finiteFloat(input); break;
+                case Tap::postEq: tapped[ch] = finiteFloat(eqOutput); break;
+                case Tap::bass: tapped[ch] = finiteFloat(gain*parts.bass); break;
+                case Tap::treble: tapped[ch] = finiteFloat(gain*parts.treble); break;
+                case Tap::generated: tapped[ch] = finiteFloat(gain*(parts.bass+parts.treble)); break;
+                case Tap::airSend: tapped[ch] = finiteFloat(airSend); break;
+                case Tap::evidence11k:
+                    tapped[ch] = finiteFloat(blend(profiles[0].upperEvidence, profiles[ch+1].upperEvidence,
+                                                   channels == 2 ? independence : 0.0));
+                    break;
+                case Tap::eq4k:
+                case Tap::eq11k:
+                {
+                    const int i = std::min(diagnostics.tap == Tap::eq4k ? 14 : 17, peaks-1);
+                    tapped[ch] = finiteFloat(amount*blend(profiles[0].tonalDb[i], profiles[ch+1].tonalDb[i],
+                                                          channels == 2 ? independence : 0.0));
+                    break;
+                }
+                default: break;
+            }
+        }
+#endif
     }
+#if defined(LOUDNESS_CLI_DIAGNOSTICS)
+    if (diagnostics.emit && diagnostics.tap != Tap::match) diagnostics.emit(diagnostics.context, tapped);
+#endif
     if (amount == 0.0 && eqTail > 0 && --eqTail == 0)
         for (auto& eq : equalisers)
             for (auto& peak : eq.peaks) peak.bandState = peak.lowState = 0.0;
@@ -435,14 +488,24 @@ void SpectralBalance::render(Stereo* programme, Weighted* weighted, int count) n
     for (int i = 0; i < count; ++i)
     {
         const double mix = matchMix.next();
+#if defined(LOUDNESS_CLI_DIAGNOSTICS)
+        Stereo trim {};
+#endif
         for (int ch = 0; ch < channels; ++ch)
         {
             auto& eq = equalisers[ch];
             const double input = programme[i][ch];
-            programme[i][ch] = finiteFloat(input*blend(1.0, eq.match.next(), mix));
+            const double gain = blend(1.0, eq.match.next(), mix);
+            programme[i][ch] = finiteFloat(input*gain);
+#if defined(LOUDNESS_CLI_DIAGNOSTICS)
+            trim[ch] = finiteFloat(gain);
+#endif
             const double delta = programme[i][ch]-input;
             weighted[i][ch] += filterSample(filterSample(delta, kWeight[0], eq.matchK[0]), kWeight[1], eq.matchK[1]);
         }
+#if defined(LOUDNESS_CLI_DIAGNOSTICS)
+        if (diagnostics.emit && diagnostics.tap == Tap::match) diagnostics.emit(diagnostics.context, trim);
+#endif
     }
     if (amount == 0.0 && !(tuning::enableBandwidthExtension && generatorWanted) && wet == 0.0) reset();
 }
@@ -451,6 +514,9 @@ void SpectralBalance::update() noexcept
 {
     Bands sum {}, attackSum {};
     double dry = 0.0, weightedPeriod = 0.0;
+    const bool separate = channels == 2 && independence > 0.0;
+    if (separate && !separateReady) profiles[1] = profiles[2] = profiles[0];
+    separateReady = separate;
     for (int ch = 0; ch < channels; ++ch)
     {
         auto& a = analysis[ch];
@@ -462,7 +528,7 @@ void SpectralBalance::update() noexcept
             attackSum[j] += a.attack[j];
         }
         dry += a.dry; weightedPeriod += a.dry*a.periodic;
-        if (channels == 2)
+        if (separate)
         {
             Bands stereoPower {}, stereoAttack {};
             for (int j = 0; j < bands; ++j)
@@ -526,6 +592,17 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, const Bands& a
     const double voice = 0.15 + 0.75 * smooth((p.modulation - 1.1) / 3.5);
 
     const double slow = (1.0-speed)*(1.0-speed);
+    if (p.quietTime > 0.45) p.acquisition = 0.0;
+    p.acquisition = std::min(2.0, p.acquisition + dt*activity);
+    // Wait for the local analysis filters to fill. Seed from consecutive
+    // foreground observations while the programme is still being acquired.
+    const auto acquiring = [&](int j)
+    {
+        const double age = p.acquisition-bandDelay[j];
+        const double startup = smooth(age/0.018)*(1.0-smooth((age-0.115-0.16*slow)/(0.14+0.22*slow)));
+        return std::max(startup, p.changes[j/peakSpacing].acquire);
+    };
+    const double seedFollow = alpha(dt, 0.019+0.15*slow);
     const double learning = alpha(dt, 0.26 + 1.5*slow);
     const double confirmedLearning = alpha(dt, 0.060 + 0.48*slow);
     if (p.quietTime > 0.45) p.mass *= std::exp(-dt/0.22);
@@ -551,7 +628,9 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, const Bands& a
         const double confirmTime = std::max(bandDelay[j], 0.032 + 0.060*periodic);
         const double confirmed = smooth((std::abs(age) - confirmTime)/0.035);
         const double bounded = std::min(held, blend(2.5*(baseline+seed), 1.0, confirmed));
-        p.shape[j] += activity*blend(learning, confirmedLearning, confirmed)*(bounded-baseline);
+        const double acquire = acquiring(j);
+        const double follow = blend(blend(learning, confirmedLearning, confirmed), seedFollow, acquire);
+        p.shape[j] += activity*follow*(blend(bounded, held, acquire)-baseline);
         shapeTotal += p.shape[j];
     }
     for (int j = 0; j < bands; ++j) p.shape[j] /= std::max(tiny, shapeTotal);
@@ -563,6 +642,7 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, const Bands& a
     p.fluxDry += fluxFollow*(attackTotal-p.fluxDry);
     for (int j = 0; j < bands; j += peakSpacing)
     {
+        const int i = j/peakSpacing;
         const double hz = centreHz[j];
         const double tonal = pooled(p.shape, j), immediate = pooled(fast, j);
         const double reference = blend(pooledMusic[j], pooledSpeech[j], voice);
@@ -571,12 +651,28 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, const Bands& a
         // Allow more natural variation on the cut side, especially for music.
         const double presence = smooth((hz-1000.0)/2200.0) * (1.0-0.65*voice);
         const double cutTolerance = 0.9 + 4.5*presence;
-        const double credibility = pooled(reliable, j) * smooth(immediate/(0.025*reference + tiny));
-        const double sustained = tonalDb > 0.0 ? credibility*std::max(0.0, tonalDb-0.9)
+        const double signalQuality = pooled(reliable, j);
+        const double population = signalQuality*smooth(immediate/(0.025*reference+tiny));
+        const double currentEvidence = signalQuality*smooth(immediate/(std::min(0.025*reference,0.20*tonal)+tiny));
+        // A dip in foreground energy makes the boost estimate uncertain. Let
+        // sustained upper-band evidence survive short gaps between partials.
+        auto& memory = p.liftEvidence[i];
+        const double evidenceFall = alpha(dt, hz >= 3000.0 ? 0.42 : 0.07);
+        memory += (currentEvidence > memory ? alpha(dt,0.024) : evidenceFall)*(currentEvidence-memory);
+        const double credibility = std::max(currentEvidence, memory);
+#if defined(LOUDNESS_CLI_DIAGNOSTICS)
+        if (j/peakSpacing == std::min(17, peaks-1)) p.upperEvidence = credibility;
+#endif
+        // Upper octaves can be weak and still be consistently occupied. Their
+        // learned occupancy determines how much EQ is useful. Instantaneous
+        // evidence determines when that request may move.
+        const double upper = smooth((hz-3000.0)/3500.0);
+        const double occupancy = tonal/(tonal+0.018*reference+tiny);
+        const double lift = std::max(0.0, tonalDb-0.9);
+        const double sustained = tonalDb > 0.0 ? blend(population*lift, occupancy*std::min(16.0,lift), upper)
                                                : std::min(0.0, tonalDb+cutTolerance);
         const double edge = std::min(smooth((hz-32.0)/48.0), 1.0-smooth((hz-12000.0)/7000.0));
         const double error = edge * std::clamp(sustained, -12.0 + 8.0*presence, 16.0);
-        const int i = j/peakSpacing;
         // First-section energy arrives earlier than the narrower two-section
         // tonal measurement. Its reference was integrated through that tap.
         const double attackRef = blend(attackMusic[j], attackSpeech[j], voice);
@@ -589,6 +685,28 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, const Bands& a
         const double protection = periodic*(1.0-smooth((hz-1500.0)/3500.0));
         const double attackEdge = smooth((edgeDb-1.2)/5.0)*smooth((rise-1.5)/5.0);
         const double mask = audible*attackEdge*(1.0 - 0.85*protection*(1.0-smooth((broadRise-4.0)/8.0)));
+        // Capture the pre-onset share, then check the band's new level AFTER
+        // the attack. A single spike cannot open this acquisition window.
+        auto& change = p.changes[i];
+        constexpr double window = 0.18;
+        if (change.remaining <= 0.0 && p.acquisition > 0.35 && activity > 0.5 &&
+            audible*attackEdge > 0.30 && rise > 4.0)
+        {
+            change.anchor = change.background;
+            change.remaining = window;
+        }
+        // Familiar note attacks recur above the mean. Compare against the
+        // recent upper envelope so each repetition does not seed a new scene.
+        change.background += alpha(dt, immediate > change.background ? 0.024 : 0.42)*(immediate-change.background);
+        change.acquire = 0.0;
+        if (change.remaining > 0.0)
+        {
+            const double bedShare = 0.012*reference + tiny;
+            const double step = powerDb((immediate+bedShare)/(change.anchor+bedShare));
+            const double persistence = smooth((window-change.remaining-0.040)/0.030);
+            change.acquire = activity*speed*persistence*smooth(change.remaining/0.045)*smooth((step-4.0)/5.0);
+            change.remaining -= dt;
+        }
         auto& opportunity = p.opportunity[i];
         opportunity = std::max(mask, maskDecay*opportunity);
         p.previousPower[i] = power;
@@ -602,7 +720,9 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, const Bands& a
         const double slew = dt*blend(8.0, 2.2, protection)*(0.32 + 0.68*speed);
         const double exposed = activity*std::clamp(fallback*diff, -slew, slew);
         const double masked = (diff > 0.0 ? maskedLift : maskedCut)*diff;
-        p.tonalDb[i] += blend(exposed, masked, opportunity*support);
+        const double initial = std::clamp(alpha(dt,0.022+0.15*slow)*diff, -dt*125.0, dt*125.0);
+        const double evidenceForMove = target > 0.0 ? blend(1.0, credibility, upper) : 1.0;
+        p.tonalDb[i] += evidenceForMove*blend(blend(exposed, masked, opportunity*support), initial, activity*acquiring(j));
         if (p.quietTime > 0.45) p.tonalDb[i] *= std::exp(-dt/0.25);
 
         // A broadband onset can mask a move without requesting transient
@@ -622,10 +742,11 @@ void SpectralBalance::updateSends(Profile& p, const Bands& fast, const Bands& re
     // Index zero is the bass receiver. The subsequent octaves serve as
     // donors, receivers, or both.
     std::array<double, 5> energy {}, strongest {}, corrected {}, targetShare {}, contrast {}, reliableEnergy {};
-    double bassDonor = 0.0;
+    double bassDonor = 0.0, body = 0.0;
     for (int j = 0; j < bands; ++j)
     {
         const double hz = centreHz[j];
+        if (hz >= 325.0 && hz < 650.0) body += fast[j];
         const int region = hz < 220.0 ? 0 : hz < 1400.0 ? 1 : hz < 2800.0 ? 2 : hz < 5600.0 ? 3 : 4;
         if (hz >= 35.0 && hz <= 16000.0 && (region != 1 || hz >= 650.0))
         {
@@ -649,26 +770,50 @@ void SpectralBalance::updateSends(Profile& p, const Bands& fast, const Bands& re
         current += alpha(dt, destination > current ? 0.016+0.036*slow : 0.009)*(destination-current);
         if (current < 1.0e-6) current = 0.0;
     };
-    const double bassGoal = blend(0.32*bassDonor, targetShare[0], amount);
+    // Estimate the slope on the populated side of each donor. This separates
+    // a continuing instrumental roll-off from a cutoff after a full octave.
+    const double envelopeFollow = alpha(dt, 0.045+0.040*slow);
+    p.envelope[0] += envelopeFollow*(body-p.envelope[0]);
+    for (int i = 0; i < 5; ++i) p.envelope[i+1] += envelopeFollow*(energy[i]-p.envelope[i+1]);
+    double influence = amount;
+#if defined(LOUDNESS_CLI_DIAGNOSTICS)
+    if (diagnostics.targetOverride >= 0.0) influence = diagnostics.targetOverride;
+#endif
+    const double bassGoal = blend(0.32*bassDonor, targetShare[0], influence);
     const double bassRoom = smooth((bassGoal-corrected[0])/(bassGoal+tiny));
     followSend(p.lowSend, activity*(0.16+0.80*bassRoom)*smooth(bassDonor/0.08));
     for (int i = 0; i < BandwidthExtension::regions; ++i)
     {
         const int donor = i+1, receiver = i+2;
         const double power = energy[donor];
-        const double tilt = i == 0 ? 0.45 : std::clamp(power/(energy[donor-1]+tiny), 0.20, 0.80);
-        const double goal = blend(tilt*power, targetShare[receiver], amount);
+        const double before = i == 0 ? p.envelope[0] : p.envelope[donor];
+        const double local = p.envelope[donor+1];
+        const double tilt = std::clamp(local/(before+tiny), 0.012, 0.90);
+        const double goal = blend(tilt*local, targetShare[receiver], influence);
         // Only foreground structure counts fully towards an occupied
         // octave. Unstructured donors also receive a smaller budget.
         const double detail = smooth(contrast[donor]/(power+tiny));
         const double useful = blend(0.65, 1.0, smooth(contrast[receiver]/(energy[receiver]+tiny)));
         const double room = std::max(0.0, goal-useful*corrected[receiver]);
-        const double lift = std::min(1.0, std::sqrt(room/(power+tiny)));
+        const double rolloff = smooth((0.60-tilt)/0.55);
+        const double support = blend(local, std::max(0.16*tilt*local, 1.6*p.envelope[receiver+1]), rolloff);
+        const double lift = std::min(1.0, std::sqrt(std::min(room,support)/(local+tiny)));
         const double clean = reliableEnergy[donor]/(power+tiny);
         // A single exposed partial supplies pitch evidence but little
         // evidence about the missing envelope of an entire upper octave.
         const double breadth = smooth((power/(strongest[donor]+tiny)-1.0)/2.0);
-        const double budget = 0.065+(0.45+0.35*breadth)*lift;
+        double budget = 0.055+(0.44+0.44*breadth)*lift;
+        if (i < 2)
+        {
+            // A single strong donor can otherwise lay a second melody over
+            // the instrument's body. The residual receiving octave provides
+            // an amplitude scale for new partials in the presence range.
+            const double sparse = 1.0-breadth;
+            const double original = std::sqrt(p.envelope[receiver+1]/(local+tiny));
+            const double ceiling = 0.055+1.35*original+0.10*breadth;
+            const double exposed = i == 0 ? 0.90+0.10*sparse : rolloff*(0.6+0.4*sparse);
+            budget = blend(budget, std::min(budget,ceiling), exposed);
+        }
         followSend(p.trebleSend[i], activity*clean*(0.24+0.76*detail)*budget*smooth(power/0.003));
     }
 }

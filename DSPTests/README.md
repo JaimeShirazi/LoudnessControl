@@ -25,6 +25,20 @@ An external key requires `--sidechain true --sidechain-input "path/to/key.wav"`.
 
 ## Alignment and format
 
+### Isolating spectral processing
+
+`--spectral-independence` sets corrective EQ strength. The generator normally uses that same value for its internal target weight. The CLI-only `--bwe-target-influence 0..100` overrides the generator's target weight. The existing `--bandwidth-extension` switch controls generation. The shared analysis sees the dry programme, and the generator accounts for the EQ actually requested. Loudness matching measures the sum of both paths.
+
+```powershell
+$test = @('--speed','100','--upward','0','--downward','0','--pregain','0','--limiter-enabled','false','--silence-enabled','false')
+& $cli --input DSPTests/Raw/piano.wav --output DSPTests/Result/PianoTarget/piano.wav --bandwidth-extension true --spectral-independence 0 --bwe-target-influence 100 @test
+& $cli --input DSPTests/Raw/music_7.wav --output DSPTests/Result/Music7Taps/treble.wav --bandwidth-extension true --spectral-independence 100 --spectral-tap treble @test
+```
+
+The optional `--spectral-tap` writes one source-aligned float WAV in place of the normal output. `pre-eq` captures the programme after pregain. `post-eq` captures the corrective EQ branch before generation and matching. `bass`, `treble` and `generated` capture the actual parallel contributions, including their enable fades. The generator reads the original programme and its output joins the EQ branch. `match` records the linear compensation multiplier. With downstream processing disabled, multiplying the sum of `post-eq` and `generated` by `match` reproduces the output to float precision.
+
+`air-send` reports the gain feeding the upper donor group. `eq-4k-db` and `eq-11k-db` report sustained EQ requests near 4 and 11.3 kHz before bell fitting and transient correction (highest available control point at low rates). `evidence-11k` reports the corresponding foreground evidence from zero to one. These taps and `match` contain control values. Use `output` or omit the tap for regular rendering. Taps preserve the input length and channel layout and run on the spectral stage's own sample clock.
+
 The CLI accepts mono or stereo signed 16-, 24- or 32-bit PCM WAV and 32-bit float WAV at sample rates of 4 kHz or higher. It writes a 32-bit float WAV with the input rate, channel count and frame count. It creates output directories as needed and replaces an existing output only after the render is written. The input and external key cannot be used as the destination. Source WAV metadata is omitted.
 
 The renderer prepares a fresh production engine, reads its total latency in samples, and feeds that many silent frames after the input and any key end. It drops the same number of leading output frames, so output frame zero corresponds to input frame zero and subtraction can use equal frame indices.

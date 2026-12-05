@@ -15,7 +15,8 @@ public:
     void reset() noexcept;
     void trackBass(const double* sustained, const double* attack, const double* hz, int count,
                    double dt, double speed, int ticks) noexcept;
-    double generate(double input, int ch, double bassSend, const TrebleSends&) noexcept;
+    struct Generated { double bass, treble; };
+    Generated generate(double input, int ch, double bassSend, const TrebleSends&) noexcept;
 
 private:
     using Complex = std::complex<double>;
@@ -53,6 +54,7 @@ private:
         std::array<Partial, 7> upper {};
         std::array<Complex, 7> upperOutput {};
         std::array<Coherence, 7> coherence {};
+        std::array<Ramp, 3> lineCeiling;
         std::array<double, 7> energy {}, peakPower {};
         std::array<double, 2> bassHigh {}, bassLow {}, guard1 {}, guard2 {}, upperHigh {};
         double inputPeak = 0.0, previous = 0.0, damage = 0.0;

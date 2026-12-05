@@ -167,6 +167,7 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
     )
     target_link_libraries(LoudnessControlCLI PRIVATE juce::juce_audio_formats)
     target_compile_definitions(LoudnessControlCLI PRIVATE
+        LOUDNESS_CLI_DIAGNOSTICS=1
         JUCE_USE_CURL=0
         JUCE_USE_FLAC=0
         JUCE_USE_OGGVORBIS=0

@@ -15,6 +15,12 @@ namespace dsp = loudness::dsp;
 constexpr int defaultBlockSize = 512;
 constexpr int maxBlockSize = 65536;
 constexpr auto deltaMonitoring = "--delta-monitoring";
+using Tap = dsp::SpectralBalance::Tap;
+constexpr std::pair<const char*, Tap> tapNames[] {
+    {"output", Tap::output}, {"bass", Tap::bass}, {"treble", Tap::treble}, {"generated", Tap::generated},
+    {"pre-eq", Tap::preEq}, {"post-eq", Tap::postEq}, {"match", Tap::match},
+    {"air-send", Tap::airSend}, {"eq-4k-db", Tap::eq4k}, {"eq-11k-db", Tap::eq11k}, {"evidence-11k", Tap::evidence11k}
+};
 
 struct Options
 {
@@ -36,6 +42,8 @@ struct Options
     juce::String input, output, sidechain;
     int blockSize = defaultBlockSize;
     bool delta = false;
+    Tap tap = Tap::output;
+    double bweTarget = -1.0;
     std::array<float, params::dials.size()> dials {};
     std::array<bool, params::toggles.size()> toggles {};
     std::array<float, params::speedControls.size()> speeds {};
@@ -121,9 +129,18 @@ Options parse(const juce::StringArray& arguments)
         else if (flag == "--sidechain-input") options.sidechain = value;
         else if (flag == "--block-size") options.blockSize = readNumber(flag, value, 1, maxBlockSize);
         else if (flag == deltaMonitoring) options.delta = readBool(flag, value);
+        else if (flag == "--bwe-target-influence") options.bweTarget = 0.01*readNumber(flag, value, 0.0, 100.0);
+        else if (flag == "--spectral-tap")
+        {
+            const auto found = std::find_if(std::begin(tapNames), std::end(tapNames),
+                                            [&](auto entry) { return value == entry.first; });
+            if (found == std::end(tapNames)) argumentError("Unknown spectral tap: " + value.toStdString());
+            options.tap = found->second;
+        }
         else if (!setParameter(options, flag, value)) argumentError("Unknown option '" + flag + "'");
     }
     if (options.input.isEmpty() || options.output.isEmpty()) argumentError("--input and --output are required");
+    if (options.delta && options.tap != Tap::output) argumentError("Choose delta monitoring or an internal spectral tap");
     if (options.values().sidechain != options.sidechain.isNotEmpty())
         argumentError("--sidechain true and --sidechain-input must be supplied together");
     return options;
@@ -134,6 +151,9 @@ void printHelp()
     std::cout << std::boolalpha
               << "Usage: LoudnessControlCLI --input PATH --output PATH [options]\n"
               << "  --sidechain-input PATH    External key WAV for --sidechain true\n"
+              << "  --bwe-target-influence %  Generator target weight, 0..100 (default follows spectral independence)\n"
+              << "  --spectral-tap NAME      Write output (default), bass, treble, generated, pre-eq, post-eq,\n"
+              << "                           match, air-send, eq-4k-db, eq-11k-db, or evidence-11k\n"
               << "  --block-size N           Frames per call (1.." << maxBlockSize << ", default " << defaultBlockSize << ")\n"
               << "  " << deltaMonitoring << " BOOL   Output the production delta (default false)\n"
               << "  --help                   List arguments and parameter defaults\n"
@@ -176,6 +196,22 @@ bool sameFile(const juce::File& first, const juce::File& second)
                                        std::filesystem::u8path(second.getFullPathName().toRawUTF8()), error);
 }
 
+// The DSP emits on the source clock when a buffered acquisition hop completes.
+// Drain once per offline block. The extra latency allowance exceeds a pending hop.
+struct TapBuffer
+{
+    juce::AudioBuffer<float> audio;
+    int used = 0;
+    bool overflow = false;
+    static void receive(void* context, dsp::Stereo frame) noexcept
+    {
+        auto& self = *static_cast<TapBuffer*>(context);
+        if (self.used == self.audio.getNumSamples()) { self.overflow = true; return; }
+        for (int c = 0; c < self.audio.getNumChannels(); ++c) self.audio.setSample(c, self.used, frame[c]);
+        ++self.used;
+    }
+};
+
 void render(const Options& options)
 {
     const auto working = juce::File::getCurrentWorkingDirectory();
@@ -214,6 +250,10 @@ void render(const Options& options)
     engine.playbackStarted();
     history.setPlayback(dsp::Playback::stopped); // Suppresses visualization only.
     const auto latency = engine.getLatencySamples();
+    TapBuffer captured;
+    const bool tapping = options.tap != Tap::output;
+    if (tapping) captured.audio.setSize(channels, options.blockSize+latency);
+    engine.setSpectralDiagnostics({options.bweTarget, options.tap, &captured, tapping ? TapBuffer::receive : nullptr});
     using Frame = decltype(reader->lengthInSamples);
     Frame toSkip = latency, written = 0;
     juce::AudioBuffer<float> audio(channels, options.blockSize), keyAudio(keyChannels, options.blockSize);
@@ -236,9 +276,12 @@ void render(const Options& options)
                        sidechain ? keyAudio.getArrayOfReadPointers() : nullptr, keyChannels);
         const int skip = static_cast<int>(std::min<Frame>(toSkip, count));
         toSkip -= skip;
-        if (count > skip && !writer->writeFromAudioSampleBuffer(audio, skip, count-skip))
+        if (captured.overflow) throw std::runtime_error("Spectral tap exceeded its block capacity");
+        const int emit = tapping ? static_cast<int>(std::min<Frame>(captured.used, frames-written)) : count-skip;
+        if (emit && !writer->writeFromAudioSampleBuffer(tapping ? captured.audio : audio, tapping ? 0 : skip, emit))
             throw std::runtime_error("Failed to write output WAV data");
-        written += count-skip;
+        written += emit;
+        captured.used = 0;
         offset += count;
     }
     if (written != frames || !writer->flush()) throw std::runtime_error("Failed to finalise the output WAV");

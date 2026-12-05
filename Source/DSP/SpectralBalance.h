@@ -11,14 +11,34 @@ namespace loudness::dsp
 class SpectralBalance
 {
 public:
+#if defined(LOUDNESS_CLI_DIAGNOSTICS)
+    enum class Tap { output, bass, treble, generated, preEq, postEq, match, airSend, eq4k, eq11k, evidence11k };
+    struct Diagnostics
+    {
+        double targetOverride = -1.0;
+        Tap tap = Tap::output;
+        void* context = nullptr;
+        void (*emit)(void*, Stereo) noexcept = nullptr;
+    };
+    void setDiagnostics(Diagnostics d) noexcept { diagnostics = d; }
+#endif
     using Weighted = std::array<double, 2>;
     void prepare(double rate, int channels, int hop, const std::array<BiquadCoefficients, 2>&);
     void reset() noexcept;
     void setParameters(const parameters::Values&) noexcept;
-    bool isActive() const noexcept { return running; }
+    bool isActive() const noexcept
+    {
+#if defined(LOUDNESS_CLI_DIAGNOSTICS)
+        if (diagnostics.emit) return true;
+#endif
+        return running;
+    }
     void process(Stereo* programme, Weighted* weighted, int count) noexcept;
 
 private:
+#if defined(LOUDNESS_CLI_DIAGNOSTICS)
+    Diagnostics diagnostics;
+#endif
     static constexpr int bandsPerOctave = 6, maxBands = 10 * bandsPerOctave + 1;
     static constexpr int peakSpacing = 3; // half-octave audio EQ
     static constexpr int maxDecimations = 13, maxPeaks = (maxBands + peakSpacing-1) / peakSpacing;
@@ -53,8 +73,16 @@ private:
     };
     struct Profile
     {
+#if defined(LOUDNESS_CLI_DIAGNOSTICS)
+        double upperEvidence = 0.0;
+#endif
         Bands noise {}, minimum {}, previousMinimum {}, shape {}, previousShare {}, evidenceTime {};
         PeakValues tonalDb {}, onsetDb {}, fluxPower {}, previousPower {}, opportunity {};
+        PeakValues liftEvidence {};
+        struct Change { double background = 0.0, anchor = 0.0, remaining = 0.0, acquire = 0.0; };
+        std::array<Change, maxPeaks> changes {};
+        std::array<double, 6> envelope {}; // local octave shares, including the body below the first donor
+        double acquisition = 0.0;
         double recent = 0.0, mass = 0.0, quietTime = 0.0;
         double fastMid = 0.0, slowMid = 0.0, modulation = 0.0;
         double lowSend = 0.0, fluxDry = 0.0;
@@ -106,6 +134,6 @@ private:
     int pitchTap = 0, pitchWindow = 0, shortestLag = 0, longestLag = 0;
     int minAge = 0, minLength = 1, pitchAge = 0, pitchInterval = 1;
     double dt = 0.003, sampleSeconds = 0.0, amount = 0.0, independence = 0.0, speed = 0.5, gatePower = 0.0;
-    bool running = false, generatorWanted = true, generatorWasActive = false;
+    bool running = false, generatorWanted = true, generatorWasActive = false, separateReady = false;
 };
 }

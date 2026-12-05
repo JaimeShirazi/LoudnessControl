@@ -13,6 +13,9 @@ namespace loudness::dsp
 class LoudnessLeveller
 {
 public:
+#if defined(LOUDNESS_CLI_DIAGNOSTICS)
+    void setSpectralDiagnostics(SpectralBalance::Diagnostics d) noexcept { balance.setDiagnostics(d); }
+#endif
     void prepare(double rate, int channels, int hopSamples);
     void reset() noexcept;
     void setParameters(const parameters::Values&, bool initialise) noexcept;
