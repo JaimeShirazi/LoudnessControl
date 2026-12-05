@@ -7,7 +7,7 @@ import tempfile
 import numpy as np
 import soundfile as sf
 
-from compare_bass import CLI, ROOT, SOURCES, db, render, rms
+from compare_bass import CLI, ROOT, PHASE2_SOURCES, SOURCES, db, render, rms
 
 TARGET = ROOT / "Result/BWE_Phase2C_Bass"
 MODES = ("adaptive", "revised", "transient-aware")
@@ -21,10 +21,10 @@ def audition(cli, name, source, dest, **kwargs):
     return render(cli, "adaptive-revised", source, dest, extra=extra, **kwargs)
 
 
-def batch(cli, target):
+def batch(cli, target, sources=PHASE2_SOURCES):
     results = {}
     maximum_error = max_peak = 0.
-    for name in SOURCES:
+    for name in sources:
         source = ROOT / "Raw" / (name + ".wav")
         folder = target / name
         dry, rate = sf.read(source, always_2d=True)
@@ -130,12 +130,16 @@ if __name__=="__main__":
     parser.add_argument("--cli",type=Path,default=CLI)
     parser.add_argument("--output",type=Path,default=TARGET)
     parser.add_argument("--only",choices=("probes","batch"))
+    parser.add_argument("--regular",action="store_true",help="Use the updated eleven-recording collection")
     args=parser.parse_args()
+    if args.regular and args.output.resolve()==TARGET.resolve():
+        parser.error("--regular requires a new --output folder")
     args.output.mkdir(parents=True,exist_ok=True)
     if args.only!="batch":
         with tempfile.TemporaryDirectory(dir=args.output) as folder:
             result=probes(args.cli,Path(folder))
         (args.output/"probes.json").write_text(json.dumps(result,indent=2)+"\n")
     if args.only!="probes":
-        (args.output/"listening.json").write_text(json.dumps(batch(args.cli,args.output),indent=2)+"\n")
+        sources=SOURCES if args.regular else PHASE2_SOURCES
+        (args.output/"listening.json").write_text(json.dumps(batch(args.cli,args.output,sources),indent=2)+"\n")
     print(args.output)

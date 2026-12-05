@@ -13,7 +13,8 @@ ROOT = Path(__file__).resolve().parent
 CLI = ROOT.parent / "build/cmake/windows/DSPTests/Release/LoudnessControlCLI.exe"
 BATCH = ROOT / "Result/BWE_Phase2B_Bass"
 MODES = ("manual", "adaptive", "difference", "octave")
-SOURCES = ("lowbrass", "highbrass", "voice_masc_1", "voice_fem_2", "piano", "vintage_3", "music_13")
+PHASE2_SOURCES = ("lowbrass", "highbrass", "voice_masc_1", "voice_fem_2", "piano", "vintage_3", "music_13")
+SOURCES = (*PHASE2_SOURCES, "voice_masc_2", "voice_masc_3", "music_7", "music_8")
 # Fixed across recordings. Solos carry the same wet level as their corresponding mixes.
 GAINS = dict(manual=0, adaptive=0, difference=6, octave=0)
 
@@ -35,9 +36,9 @@ def db(x):
     return round(float(20 * np.log10(max(1.e-12, x))), 1)
 
 
-def batch(cli, target):
+def batch(cli, target, sources=PHASE2_SOURCES):
     ratios, null = {}, 0.0
-    for name in SOURCES:
+    for name in sources:
         source = ROOT / "Raw" / (name + ".wav")
         dry, rate = sf.read(source, always_2d=True)
         ratios[name] = {}
@@ -141,10 +142,14 @@ if __name__ == "__main__":
     parser.add_argument("--cli",type=Path,default=CLI)
     parser.add_argument("--output",type=Path,default=BATCH)
     parser.add_argument("--only",choices=("batch","probes"))
+    parser.add_argument("--regular",action="store_true",help="Use the updated eleven-recording collection")
     args=parser.parse_args()
+    if args.regular and args.output.resolve()==BATCH.resolve():
+        parser.error("--regular requires a new --output folder")
     args.output.mkdir(parents=True,exist_ok=True)
     if args.only != "probes":
-        (args.output/"listening.json").write_text(json.dumps(batch(args.cli,args.output),indent=2)+"\n")
+        sources=SOURCES if args.regular else PHASE2_SOURCES
+        (args.output/"listening.json").write_text(json.dumps(batch(args.cli,args.output,sources),indent=2)+"\n")
     if args.only != "batch":
         with tempfile.TemporaryDirectory(dir=args.output) as folder:
             summary=probes(args.cli, Path(folder))

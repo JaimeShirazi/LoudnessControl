@@ -76,6 +76,7 @@ public:
     }
 
     const TonalActivity::Frame& frame() const { return activity.frame(); }
+    const TonalActivity& analysis() const { return activity; }
     const auto& evidence() const { return branches; }
     const auto& receiving() const { return receiveTarget; }
 

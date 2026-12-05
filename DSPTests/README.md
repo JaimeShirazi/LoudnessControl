@@ -131,3 +131,5 @@ Reference delta problems are reported as warnings and existing reference deltas 
 The CLI's standalone `bass` command renders manual rectification, adaptive rectification, selective differences and band-limited octave-down audio directly from Raw recordings. See [Phase 2B commands, listening order and controlled results](BassPrototypes.md).
 
 Phase 2C adds `--mode adaptive-revised` with selectable pre/post suppression, tonal and estimated percussive monitors, and optional evidence CSV. See [Phase 2C commands, listening order and controlled results](AdaptiveBass.md).
+
+The percussive comparison adds `--mode percussion-resonator` and `--mode percussion-nonlinear`, plus the estimated donor and combined bass auditions. From this phase, the representative list also includes `voice_masc_2`, `voice_masc_3`, `music_7` and `music_8`. The percussive runner adds `music_1` as a targeted case. [Percussive CLI and listening files](PercussiveBass.md)

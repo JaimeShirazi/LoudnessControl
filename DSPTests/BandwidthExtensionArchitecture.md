@@ -49,6 +49,8 @@ The current acquisition hop is about 1.5 ms, the spectral control hop about 3 ms
 
 ## 4. Percussive bass synthesis
 
+The diagnostic phase implemented a source-driven resonator and a waveform-derived nonlinear comparator. They share `TonalActivity` with the provisionally accepted harmonic generator in the combined audition. Kick/body discrimination, decay and phase compatibility are listening checkpoints before deciding how to allocate energy between the branches. [Percussive interface, results and batch](PercussiveBass.md)
+
 - **Start with a short, source-driven damped resonator.** Confirm the body's frequency and decay from early low-band energy or a short pitch trajectory after the strike. Drive one or two per-channel-compatible resonators from the observed attack, with bounded decay and damping. Where a clipped but pitched kick exposes consistent upper partials, use them as supporting evidence for the missing body. A click or broadband attack without a reliable body should yield little or zero low-frequency output.
 - **Fallback for unstable resonance estimates.** Reinforce a confirmed percussive residual through one or two fixed-width bands weighted by the event's observed spectrum, with a short event envelope. This exploits weak existing body and cannot reconstruct a completely missing band. Reserve more elaborate transient and spectral synthesis for a specific failure of the resonator. Shier et al. motivate a separate onset model and body model in drum synthesis. Their learned model supplies architectural guidance for an analytical implementation. [Shier et al., 2023](https://arxiv.org/abs/2309.06649)
 
