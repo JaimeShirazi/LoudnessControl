@@ -14,7 +14,7 @@ CLI = ROOT.parent / "build/cmake/windows/DSPTests/Release/LoudnessControlCLI.exe
 BATCH = ROOT / "Result/BWE_Phase2B_Bass"
 MODES = ("manual", "adaptive", "difference", "octave")
 PHASE2_SOURCES = ("lowbrass", "highbrass", "voice_masc_1", "voice_fem_2", "piano", "vintage_3", "music_13")
-SOURCES = (*PHASE2_SOURCES, "voice_masc_2", "voice_masc_3", "music_7", "music_8")
+SOURCES = (*PHASE2_SOURCES, "voice_masc_2", "voice_masc_3", "music_1", "music_7", "music_8")
 # Fixed across recordings. Solos carry the same wet level as their corresponding mixes.
 GAINS = dict(manual=0, adaptive=0, difference=6, octave=0)
 
@@ -142,7 +142,7 @@ if __name__ == "__main__":
     parser.add_argument("--cli",type=Path,default=CLI)
     parser.add_argument("--output",type=Path,default=BATCH)
     parser.add_argument("--only",choices=("batch","probes"))
-    parser.add_argument("--regular",action="store_true",help="Use the updated eleven-recording collection")
+    parser.add_argument("--regular",action="store_true",help="Use the regular twelve-recording collection")
     args=parser.parse_args()
     if args.regular and args.output.resolve()==BATCH.resolve():
         parser.error("--regular requires a new --output folder")

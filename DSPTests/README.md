@@ -132,4 +132,8 @@ The CLI's standalone `bass` command renders manual rectification, adaptive recti
 
 Phase 2C adds `--mode adaptive-revised` with selectable pre/post suppression, tonal and estimated percussive monitors, and optional evidence CSV. See [Phase 2C commands, listening order and controlled results](AdaptiveBass.md).
 
-The percussive comparison adds `--mode percussion-resonator` and `--mode percussion-nonlinear`, plus the estimated donor and combined bass auditions. From this phase, the representative list also includes `voice_masc_2`, `voice_masc_3`, `music_7` and `music_8`. The percussive runner adds `music_1` as a targeted case. [Percussive CLI and listening files](PercussiveBass.md)
+The percussive comparison adds `--mode percussion-resonator` and `--mode percussion-nonlinear`, plus the estimated donor and combined bass auditions. The regular twelve-recording collection includes `voice_masc_2`, `voice_masc_3`, `music_1`, `music_7` and `music_8`. [Percussive CLI and listening files](PercussiveBass.md)
+
+The autonomous session adds `adaptive-closeout`, `treble-saturation`, `treble-detail` and `combined` diagnostic modes. The uniform batch runner is `compare_bandwidth.py`. [Current candidates, CLI commands and listening batches](BWE_AutonomousSession.md)
+
+The [generic treble prototype](ProfileTreble.md) compares `treble-lift` and `treble-extend` on the original recordings, deliberately restricted bandwidth and a brass–strings mixture. Build the CLI and run `compare_bandwidth.py treble-profile` to reproduce the audio.

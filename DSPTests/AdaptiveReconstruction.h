@@ -16,23 +16,25 @@ public:
         double quick=0, sustained=0, target=0, gain=0, preLow=1, preHigh=1;
     };
 
-    AdaptiveReconstruction(double rate,int channels,Suppression suppression,Monitor monitor)
-      : channels(channels), suppression(suppression), monitor(monitor),
+    AdaptiveReconstruction(double rate,int channels,Suppression suppression,Monitor monitor,bool closeout=false)
+      : channels(channels), suppression(suppression), monitor(monitor), closeout(closeout),
         rise(-std::expm1(-1/(0.007*rate))), fall(-std::expm1(-1/(0.018*rate)))
     {
         activity.prepare(rate,channels);
+        if (closeout) ranges[3][0]=575;
         for (int i=0; i<branchCount; ++i)
         {
             auto& b=donors[i];
             b.hp.set(ranges[i][0],rate,true);
             b.split.set(ranges[i][1],rate,false);
             b.lp.set(ranges[i][2],rate,false);
-            b.dc.set(i==3 ? 255 : 38,rate,true);
+            b.dc.set(i==3 ? (closeout ? 235 : 255) : 38,rate,true);
         }
         sub.set(90,rate,false);
-        bass.set(235,rate,false); bass2.set(235,rate,false);
+        bass.set(closeout ? 255 : 235,rate,false); bass2.set(closeout ? 255 : 235,rate,false);
         body.set(630,rate,false); body2.set(630,rate,false);
         kickMonitor.set(125,rate,false);
+        subFollow=-std::expm1(-tau*88/rate);
     }
 
     bool push(Stereo x,Stereo& y)
@@ -41,6 +43,7 @@ public:
         if (published) update();
         if (monitor==Monitor::percussive) kickAudition+=rise*(activity.frame().lowOpportunity-kickAudition);
         for (int j=0; j<3; ++j) receiveGain[j]+=rise*(receiveTarget[j]-receiveGain[j]);
+        if (closeout) subCut+=rise*(subTarget-subCut);
         std::array<double,2> low {}, high {}, tonal {}, percussion {};
         for (int i=0; i<branchCount; ++i)
         {
@@ -68,6 +71,11 @@ public:
             const double subAudio=sub.run(c,bassAudio);
             const double bodyAudio=body2.run(c,body.run(c,high[c]));
             double out=receiveGain[0]*subAudio+receiveGain[1]*(bassAudio-subAudio)+receiveGain[2]*bodyAudio;
+            if (closeout)
+            {
+                subEstimate[c]+=subFollow*(out-subEstimate[c]);
+                out-=subCut*subEstimate[c];
+            }
             if (monitor==Monitor::tonal) out=tonal[c];
             if (monitor==Monitor::percussive) out=percussion[c]+kickAudition*kickMonitor.run(c,x[c]);
             y[c]=loudness::dsp::finiteFloat(out);
@@ -91,13 +99,14 @@ private:
         std::array<double,branchCount> branch {};
         std::array<double,TonalActivity::bandCount> participating {};
         std::array<double,3> destination {};
+        double sub=0;
     };
-    static constexpr std::array<std::array<double,3>,branchCount> ranges {{
+    std::array<std::array<double,3>,branchCount> ranges {{
         {115,245,535}, {260,475,920}, {570,930,1630}, {740,1320,2490}
     }};
     static double unit(double x) { return std::clamp(x,0.0,1.0); }
 
-    static Support measure(const TonalActivity::Spectrum& s)
+    Support measure(const TonalActivity::Spectrum& s) const
     {
         Support result;
         std::array<double,branchCount> total {};
@@ -142,7 +151,8 @@ private:
                     if (lo.hz<ranges[b][0] || hi.hz>ranges[b][2]) continue;
                     // Reward significant local partials. Destinations below a
                     // branch's useful receiving band cannot open that branch.
-                    const double range=b==3 ? unit((spacing-255)/125) : unit((330-spacing)/95);
+                    const double range=b==3 ? (closeout ? unit((spacing-205)/145) : unit((spacing-255)/125))
+                                             : (closeout ? unit((348-spacing)/93) : unit((330-spacing)/95));
                     const double support=range*agreement*unit(2.5*std::sqrt(pairPower/total[b]));
                     result.branch[b]=std::max(result.branch[b],support);
                     if (b==3) result.destination[2]=std::max(result.destination[2],support);
@@ -150,6 +160,8 @@ private:
                     {
                         result.destination[0]=std::max(result.destination[0],support*unit((135-spacing)/52));
                         result.destination[1]=std::max(result.destination[1],support*unit((spacing-57)/55));
+                        if (closeout)
+                            result.sub=std::max(result.sub,support*unit((105-spacing)/17)*(order==1 ? 1.0 : witness));
                     }
                     participation[i]=std::max(participation[i],support);
                     participation[j]=std::max(participation[j],support);
@@ -224,11 +236,14 @@ private:
             const double support=unit(1.7*std::max(0.85*quick.destination[j],confirmed.destination[j]));
             receiveTarget[j]=post ? (j==0 ? 0.10+0.90*support : 0.25+0.75*support) : 1;
         }
+        if (closeout)
+            subTarget=0.85*(1-unit(2.5*std::max(quick.sub,confirmed.sub)));
     }
 
     int channels;
     Suppression suppression;
     Monitor monitor;
+    bool closeout;
     double rise,fall;
     TonalActivity activity;
     std::array<Donor,branchCount> donors {};
@@ -237,6 +252,8 @@ private:
     Support confirmed {};
     std::int64_t confirmedAt=-1;
     double kickAudition=0;
+    double subFollow=0, subCut=0, subTarget=0;
+    std::array<double,2> subEstimate {};
     Filter sub,bass,bass2,body,body2,kickMonitor;
 };
 }

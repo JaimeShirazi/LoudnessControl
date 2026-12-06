@@ -130,7 +130,7 @@ if __name__=="__main__":
     parser.add_argument("--cli",type=Path,default=CLI)
     parser.add_argument("--output",type=Path,default=TARGET)
     parser.add_argument("--only",choices=("probes","batch"))
-    parser.add_argument("--regular",action="store_true",help="Use the updated eleven-recording collection")
+    parser.add_argument("--regular",action="store_true",help="Use the regular twelve-recording collection")
     args=parser.parse_args()
     if args.regular and args.output.resolve()==TARGET.resolve():
         parser.error("--regular requires a new --output folder")

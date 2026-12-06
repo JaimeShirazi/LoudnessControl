@@ -12,7 +12,13 @@ copyright_music_2:
 copyright_music_3:
 - Already bright and bassy; mainly reinforce bass instruments with sub-bass.
 
-highbrass, lowbrass:
+highbrass:
+- Current reference is iZotope Plasma, Brass - High. Flux Saturate 5/10, attack 30 ms, release 250 ms, Overdrive 2.0, action region 100 Hz–19.9 kHz. Listen for the relationship between body, upper partials and articulation. See DSPTests/PlasmaBrassProfile.md.
+
+highbrass_nooverdrive, lowbrass, music_7, piano, voice_masc_1:
+- Current Plasma comparisons use the highbrass settings above with these profile/Overdrive pairs: Brass - High / 0 (same highbrass Raw), Brass - Low / 2, Strings - High / 0, Piano - Acoustic / 2, Vocals - Balanced / 2. Overdrive 2 on strings produced objectionable high-mid distortion in listening. Piano attacks can sound clipped with transient/sustain separation off. See DSPTests/PlasmaProfileComparison.md.
+
+Earlier brass references (historical):
 - GOOD: added body and mixing flexibility; light sparkle without harsh brass clipping.
 - Negative Recti-Fi gave the best body here, but waveform asymmetry is undesirable (positive mode has the same issue; other modes sounded worse). Not an implementation prescription.
 - Dry signal was also altered, contaminating the delta; do not treat it as isolated generated content.
@@ -28,7 +34,7 @@ music_6:
 - Much louder than other references; ignore absolute loudness matching.
 - GOOD: well-shaped synth zap. BAD: bass generation slightly too windy.
 
-music_7, music_8:
+music_8 (also the earlier music_7 reference):
 - Priority harshness/artefact benchmarks; investigate context-sensitive suppression.
 - Added body is useful, but bass generation misses the important fundamentals of bass instruments.
 
@@ -42,11 +48,11 @@ music_13:
 - BAD: kick contaminates the bass-generation input, reinforcing dissonance instead of bass pitches.
 - Saturation mediocre/neutral as a reference.
 
-piano:
+Earlier piano reference (historical):
 - Priority harmonic-support and saturation-harshness benchmark.
 - BAD: bass generation mostly boosts transients with muddy broadband energy and momentary dissonance. Avoid excessive treble saturation.
 
-voice_crowd_1, voice_fem_1, voice_fem_2, voice_fem_3, voice_masc_1, voice_masc_2, voice_masc_3, voice_masc_4, voice_masc_5:
+voice_crowd_1, voice_fem_1, voice_fem_2, voice_fem_3, voice_masc_2, voice_masc_3, voice_masc_4, voice_masc_5 (also the earlier voice_masc_1 reference):
 - Higher-weight behavioural references than the preceding examples: bass generation generally works; air/breathiness enhancement is useful.
 - Main flaw: generated bass and treble can sound detached from the original voice.
 

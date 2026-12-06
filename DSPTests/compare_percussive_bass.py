@@ -19,7 +19,7 @@ VARIANTS = ("music_1", "music_13", "piano", "voice_masc_1")
 
 def batch(cli, target):
     result, max_error, max_peak = {}, 0., 0.
-    for name in (*SOURCES, "music_1"):
+    for name in SOURCES:
         source = ROOT/"Raw"/f"{name}.wav"
         folder = target/name
         dry, rate = sf.read(source, always_2d=True)
@@ -116,7 +116,9 @@ def probes(cli, folder):
             result[key][mode]={"body_35_105_dbfs":body_db(y,.25,.36),"late_wet_rms_dbfs":db(rms(y[int(.54*RATE):])),
                               "window_wet_peak_rms_dbfs":db(np.max(np.sqrt(np.mean(y.reshape(-1,240)**2,axis=1)))),
                               "onset_ms":onset,"median_frequency_hz":frequency,"event_onsets_ms":events,
-                              "dry_plus_wet_body_35_105_dbfs":body_db(x+y,.25,.36)}
+                              "dry_plus_wet_body_35_105_dbfs":body_db(x+y,.25,.36),
+                              "body_at_fixed_wet_gain_dbfs":{str(g):body_db(x+y*10**(g/20),.25,.36)
+                                                           for g in (0,6,12)}}
     music,rate=sf.read(ROOT/"Raw/music_13.wav",always_2d=True)
     sf.write(source,np.tile(music,(6,1)),rate,subtype="FLOAT")
     result["desktop_processing_ms_per_audio_second"]={}
@@ -128,7 +130,7 @@ def probes(cli, folder):
     return result
 
 
-def register_sweep(cli, folder):
+def register_sweep(cli, folder, modes=("adaptive","adaptive-revised")):
     t=np.arange(RATE)/RATE
     source,out=(folder/s for s in ("register-input.wav","register-output.wav"))
     fundamentals=(45,60,80,105,140,185,220,260,300,350,420,510,610,680)
@@ -143,7 +145,7 @@ def register_sweep(cli, folder):
                 x+=.12*w*np.sin(2*np.pi*k*f*t)
             sf.write(source,x,RATE,subtype="FLOAT")
             row={}
-            for mode in ("adaptive","adaptive-revised"):
+            for mode in modes:
                 render(cli,mode,source,out)
                 y,_=sf.read(out)
                 mid=(t>=.25)&(t<.85)

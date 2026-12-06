@@ -1,6 +1,9 @@
 #include "../Source/DSP/AudioEngine.h"
 #include "AdaptiveReconstruction.h"
 #include "PercussiveReconstruction.h"
+#include "TrebleReconstruction.h"
+#include "SourceTreble.h"
+#include "ProfileTreble.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <chrono>
 #include <cmath>
@@ -228,8 +231,9 @@ void renderBass(const juce::StringArray& args)
     if (args.size()==2 && args[1]=="--help")
     {
         std::cout << "LoudnessControlCLI bass --mode MODE --input WAV --output WAV\n"
-                  << "  Modes: manual, adaptive, adaptive-revised, difference, octave, dry,\n"
-                  << "         percussion-nonlinear, percussion-resonator\n"
+                  << "  Modes: manual, adaptive, adaptive-revised, adaptive-closeout, difference, octave, dry,\n"
+                  << "         percussion-nonlinear, percussion-resonator, treble-saturation, treble-detail,\n"
+                  << "         treble-contour, treble-grain, treble-lift, treble-extend, combined\n"
                   << "  --mix true|false     Add unity dry to the generated signal (default false)\n"
                   << "  --gain-db -30..30    Fixed generated gain (default 0)\n"
                   << "  --donor-low Hz --donor-high Hz    Manual rectifier cutoffs (default 155, 920)\n"
@@ -237,6 +241,9 @@ void renderBass(const juce::StringArray& args)
                   << "  --suppression off|pre|post|both   Revised path only (default both)\n"
                   << "  --monitor tonal|percussive for adaptive-revised, donor for percussion\n"
                   << "  --with-harmonic true   Add the Phase 2C harmonic output at unity to percussion\n"
+                  << "  Combined: --harmonic-db / --percussion-db / --treble-db  -30..30 or off (default 0)\n"
+                  << "            --percussion-kind nonlinear|resonator, --treble-kind saturation|detail\n"
+                  << "  --block-size N      Streaming render block size (default 512)\n"
                   << "  --evidence PATH     Optional adaptive-revised/percussion analysis CSV\n"
                   << "  --timing true|false  Print block processing ms per audio second, excluding WAV I/O\n";
         return;
@@ -244,9 +251,14 @@ void renderBass(const juce::StringArray& args)
     using Mode=bass_test::Mode;
     using Revised=bass_test::AdaptiveReconstruction;
     using Percussion=bass_test::PercussiveReconstruction;
+    using Treble=bass_test::TrebleReconstruction;
     juce::String input, output, name, evidencePath, suppressionName, monitorName;
-    bool mix=false, donorSet=false, receiveSet=false, timing=false, withHarmonic=false;
+    juce::String percussionKind="resonator",trebleKind="saturation";
+    bool mix=false, donorSet=false, receiveSet=false, timing=false, withHarmonic=false, combinedOption=false;
+    int blockSize=defaultBlockSize;
     double gain=1, low=155, high=920, receive=220;
+    std::array<double,3> combinedGain {1,1,1};
+    const std::array<std::string,3> gainFlags {"--harmonic-db","--percussion-db","--treble-db"};
     for (int i=1; i<args.size(); i+=2)
     {
         const auto flag=args[i].toStdString();
@@ -258,6 +270,15 @@ void renderBass(const juce::StringArray& args)
         else if (flag=="--mix") mix=readBool(flag,v);
         else if (flag=="--timing") timing=readBool(flag,v);
         else if (flag=="--with-harmonic") withHarmonic=readBool(flag,v);
+        else if (flag=="--block-size") blockSize=readNumber(flag,v,1,maxBlockSize);
+        else if (flag=="--percussion-kind") { percussionKind=v; combinedOption=true; }
+        else if (flag=="--treble-kind") { trebleKind=v; combinedOption=true; }
+        else if (const auto f=std::find(gainFlags.begin(),gainFlags.end(),flag); f!=gainFlags.end())
+        {
+            combinedGain[static_cast<std::size_t>(f-gainFlags.begin())]=
+                v=="off" ? 0.0 : dsp::fromDb(readNumber(flag,v,-30.0,30.0));
+            combinedOption=true;
+        }
         else if (flag=="--suppression") suppressionName=v;
         else if (flag=="--monitor") monitorName=v;
         else if (flag=="--evidence") evidencePath=v;
@@ -267,17 +288,28 @@ void renderBass(const juce::StringArray& args)
         else if (flag=="--receive-high") { receive=readNumber(flag,v,40.0,600.0); receiveSet=true; }
         else argumentError("Unknown bass option "+flag);
     }
-    const bool revised=name=="adaptive-revised";
-    const bool percussion=name=="percussion-nonlinear" || name=="percussion-resonator";
+    const bool closeout=name=="adaptive-closeout";
+    const bool revised=name=="adaptive-revised" || closeout;
+    const bool combined=name=="combined";
+    const bool harmonic=combined && combinedGain[0]>0;
+    const bool percussion=name=="percussion-nonlinear" || name=="percussion-resonator" || (combined && combinedGain[1]>0);
+    const bool treble=name=="treble-saturation" || name=="treble-detail" || (combined && combinedGain[2]>0);
+    const bool profileTreble=name=="treble-lift" || name=="treble-extend";
+    const bool sourceTreble=profileTreble || name=="treble-contour" || name=="treble-grain";
     const bool donorMonitor=percussion && monitorName=="donor";
     const std::pair<const char*,Mode> modes[]={{"dry",Mode::dry},{"manual",Mode::manual},{"adaptive",Mode::adaptive},
                                                {"difference",Mode::difference},{"octave",Mode::octave}};
     const auto found=std::find_if(std::begin(modes),std::end(modes),[&](auto m){return name==m.first;});
-    if ((!revised && !percussion && found==std::end(modes)) || input.isEmpty() || output.isEmpty())
+    if ((!revised && !percussion && !treble && !sourceTreble && !combined && found==std::end(modes)) || input.isEmpty() || output.isEmpty())
         argumentError("Expected --mode, --input and --output");
     const Mode mode=found==std::end(modes) ? Mode::adaptive : found->second;
+    if (combinedOption && !combined) argumentError("Independent gains and candidate kinds require combined mode");
+    if (percussionKind!="resonator" && percussionKind!="nonlinear") argumentError("Unknown percussion kind");
+    if (trebleKind!="saturation" && trebleKind!="detail") argumentError("Unknown treble kind");
+    if (combined && (gain!=1 || monitorName.isNotEmpty() || evidencePath.isNotEmpty() || withHarmonic || receiveSet))
+        argumentError("Choose independent gains in combined mode");
     if (low>=high || (donorSet && mode!=Mode::manual)) argumentError("Choose ordered donor cutoffs in manual mode");
-    if (receiveSet && (revised || percussion || (mode!=Mode::manual && mode!=Mode::adaptive)))
+    if (receiveSet && (revised || percussion || treble || sourceTreble || (mode!=Mode::manual && mode!=Mode::adaptive)))
         argumentError("--receive-high requires manual or original adaptive mode");
     if (!revised && suppressionName.isNotEmpty()) argumentError("--suppression requires adaptive-revised");
     if (!revised && !percussion && (monitorName.isNotEmpty() || evidencePath.isNotEmpty()))
@@ -339,26 +371,46 @@ void renderBass(const juce::StringArray& args)
     juce::ScopedNoDenormals noDenormals;
     std::optional<bass_test::Processor> processor;
     std::optional<Revised> reconstruction;
-    std::optional<bass_test::TonalActivity> percussionAnalysis;
+    std::optional<bass_test::TonalActivity> sharedAnalysis;
     std::optional<Percussion> percussionProcessor;
-    if (revised || withHarmonic) reconstruction.emplace(reader->sampleRate,channels,suppression,monitor);
+    std::optional<Treble> trebleProcessor;
+    std::optional<bass_test::SourceTreble> sourceProcessor;
+    std::optional<bass_test::ProfileTreble> profileProcessor;
+    if (profileTreble)
+        profileProcessor.emplace(reader->sampleRate,channels,name=="treble-extend");
+    else if (sourceTreble)
+    {
+        using SourceMode=bass_test::SourceTreble::Mode;
+        sourceProcessor.emplace(reader->sampleRate,channels,name=="treble-grain" ? SourceMode::grain : SourceMode::contour);
+    }
+    if (revised || withHarmonic || harmonic) reconstruction.emplace(reader->sampleRate,channels,suppression,monitor,closeout);
     if (percussion)
     {
-        const auto candidate=name=="percussion-resonator" ? Percussion::Mode::resonator : Percussion::Mode::nonlinear;
+        const bool resonator=combined ? percussionKind=="resonator" : name=="percussion-resonator";
+        const auto candidate=resonator ? Percussion::Mode::resonator : Percussion::Mode::nonlinear;
         percussionProcessor.emplace(reader->sampleRate,channels,candidate,donorMonitor);
-        if (!withHarmonic) percussionAnalysis.emplace().prepare(reader->sampleRate,channels);
     }
-    else if (!revised) processor.emplace(mode,reader->sampleRate,channels,low,high,receive);
-    const int latency=processor ? processor->latency() : 0;
+    if (treble)
+    {
+        const bool detail=combined ? trebleKind=="detail" : name=="treble-detail";
+        const auto candidate=detail ? Treble::Mode::detail : Treble::Mode::saturation;
+        trebleProcessor.emplace(reader->sampleRate,channels,candidate);
+    }
+    if (!reconstruction && (percussion || treble)) sharedAnalysis.emplace().prepare(reader->sampleRate,channels);
+    if (!percussion && !treble && !sourceTreble && !revised && !combined) processor.emplace(mode,reader->sampleRate,channels,low,high,receive);
+    const int latency=profileProcessor ? profileProcessor->latency() : sourceProcessor ? sourceProcessor->latency()
+        : treble ? Treble::latency : processor ? processor->latency() : 0;
     std::vector<dsp::Stereo> dry(latency+1);
+    std::array<dsp::Stereo,Treble::latency> bassDelay {};
+    int bassCursor=0;
     int cursor=0;
-    juce::AudioBuffer<float> block(channels,defaultBlockSize);
+    juce::AudioBuffer<float> block(channels,blockSize);
     const auto length=reader->lengthInSamples;
     using Clock=std::chrono::steady_clock;
     Clock::duration elapsed {};
     for (juce::int64 pos=0; pos<length+latency;)
     {
-        const int count=static_cast<int>(std::min<juce::int64>(defaultBlockSize,length+latency-pos));
+        const int count=static_cast<int>(std::min<juce::int64>(blockSize,length+latency-pos));
         const int available=static_cast<int>(std::clamp<juce::int64>(length-pos,0,count));
         block.clear();
         if (available && !reader->read(&block,0,available,pos,true,true)) throw std::runtime_error("Bass input read failed");
@@ -369,16 +421,31 @@ void renderBass(const juce::StringArray& args)
             dsp::Stereo y {};
             bool published=false;
             if (reconstruction) published=reconstruction->push(x,y);
-            if (percussionAnalysis) published=percussionAnalysis->push(x);
+            if (harmonic)
+                for (int c=0; c<channels; ++c) y[c]=dsp::finiteFloat(combinedGain[0]*y[c]);
+            if (sharedAnalysis) published=sharedAnalysis->push(x);
             if (percussionProcessor)
             {
-                const auto& analysis=reconstruction ? reconstruction->analysis() : *percussionAnalysis;
+                const auto& analysis=reconstruction ? reconstruction->analysis() : *sharedAnalysis;
                 const auto wet=percussionProcessor->push(x,analysis,published);
-                for (int c=0; c<channels; ++c) y[c]=dsp::finiteFloat(y[c]+gain*wet[c]);
+                const double trim=combined ? combinedGain[1] : gain;
+                for (int c=0; c<channels; ++c) y[c]=dsp::finiteFloat(y[c]+trim*wet[c]);
+            }
+            if (trebleProcessor)
+            {
+                const auto& analysis=reconstruction ? reconstruction->analysis() : *sharedAnalysis;
+                const auto wet=trebleProcessor->push(x,published ? &analysis.frame() : nullptr);
+                if (combined)
+                {
+                    std::swap(y,bassDelay[bassCursor]);
+                    bassCursor=(bassCursor+1)%Treble::latency;
+                    for (int c=0; c<channels; ++c) y[c]=dsp::finiteFloat(y[c]+combinedGain[2]*wet[c]);
+                }
+                else y=wet;
             }
             if (published && evidenceTemp)
             {
-                const auto& f=reconstruction ? reconstruction->frame() : percussionAnalysis->frame();
+                const auto& f=reconstruction ? reconstruction->frame() : sharedAnalysis->frame();
                 evidence << f.sample << ',' << f.transient << ',' << f.percussive << ',' << f.tonal << ','
                          << f.noise << ',' << f.lowOpportunity << ',' << f.lowAttack;
                 for (const auto& b:f.bands)
@@ -399,13 +466,15 @@ void renderBass(const juce::StringArray& args)
                 evidence << '\n';
             }
             if (processor) y=processor->push(x);
+            if (sourceProcessor) y=sourceProcessor->push(x);
+            if (profileProcessor) y=profileProcessor->push(x);
             if (mix)
             {
                 dry[cursor]=x;
                 if (++cursor>latency) cursor=0;
             }
             for (int c=0; c<channels; ++c)
-                block.setSample(c,j,dsp::finiteFloat((percussion ? 1.0 : gain)*y[c]+(mix ? dry[cursor][c] : 0.0)));
+                block.setSample(c,j,dsp::finiteFloat((percussion || combined ? 1.0 : gain)*y[c]+(mix ? dry[cursor][c] : 0.0)));
         }
         if (timing) elapsed+=Clock::now()-start;
         const int skip=static_cast<int>(std::clamp<juce::int64>(latency-pos,0,count));
