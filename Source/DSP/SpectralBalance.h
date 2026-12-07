@@ -87,7 +87,7 @@ private:
         double upperEvidence = 0.0;
 #endif
         Bands noise {}, minimum {}, previousMinimum {}, shape {}, previousShare {}, evidenceTime {};
-        PeakValues tonalDb {}, onsetDb {}, fluxPower {}, previousPower {}, opportunity {};
+        PeakValues tonalDb {}, onsetDb {}, directDb {}, fluxPower {}, previousPower {}, opportunity {};
         PeakValues liftEvidence {};
         struct Change { double background = 0.0, anchor = 0.0, remaining = 0.0, acquire = 0.0; };
         std::array<Change, maxPeaks> changes {};
@@ -121,6 +121,7 @@ private:
     void estimate(Profile&, const Bands&, const Bands& attack, double dry, double periodicity) noexcept;
     void updateSends(Profile&, const Bands&, const Bands& reliable, double voice, double activity, double slow) noexcept;
     void configure(int channel, const Profile& linked, const Profile& separate, double mix) noexcept;
+    double requestedDb(const Profile&, int peak) const noexcept;
     void shape(Stereo&, Weighted&, double wet, double generated, SpectrumTaps*) noexcept;
     void render(Stereo*, Weighted*, int count) noexcept;
     double matchLevel(Match&, Energy, double seconds) noexcept;
@@ -144,6 +145,7 @@ private:
     int pitchTap = 0, pitchWindow = 0, shortestLag = 0, longestLag = 0;
     int minAge = 0, minLength = 1, pitchAge = 0, pitchInterval = 1;
     double dt = 0.003, sampleSeconds = 0.0, amount = 0.0, independence = 0.0, speed = 0.5, gatePower = 0.0;
+    double directWeight = 0.0;
     bool running = false, generatorWanted = true, generatorWasActive = false, separateReady = false;
 };
 }

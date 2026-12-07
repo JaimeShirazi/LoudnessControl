@@ -266,6 +266,7 @@ void SpectralBalance::setParameters(const parameters::Values& p) noexcept
     if (amount > 0.0) eqTail = 2*interval;
     independence = std::clamp(p.stereoIndependence * 0.01, 0.0, 1.0);
     speed = std::clamp(p.spectralSpeed() * 0.01, 0.0, 1.0);
+    directWeight = smooth((amount - 0.75)/0.25) * smooth((speed - 0.75)/0.25);
     if constexpr (tuning::enableBandwidthExtension)
     {
         generatorWanted = p.bandwidthExtension;
@@ -417,7 +418,11 @@ void SpectralBalance::shape(Stereo& programme, Weighted& weighted, double wet, d
                 case Tap::eq11k:
                 {
                     const int i = std::min(diagnostics.tap == Tap::eq4k ? 14 : 17, peaks-1);
-                    tapped[ch] = finiteFloat(amount*blend(profiles[0].tonalDb[i], profiles[ch+1].tonalDb[i],
+                    const auto sustained = [this, i](const Profile& profile)
+                    {
+                        return blend(profile.tonalDb[i], profile.directDb[i], directWeight);
+                    };
+                    tapped[ch] = finiteFloat(amount*blend(sustained(profiles[0]), sustained(profiles[ch+1]),
                                                           channels == 2 ? independence : 0.0));
                     break;
                 }
@@ -444,8 +449,8 @@ double SpectralBalance::matchLevel(Match& m, Energy e, double seconds) noexcept
         average.dry += follow*(e.dry-average.dry);
         average.wet += follow*(e.wet-average.wet);
     };
-    integrate(m.fast, 0.012);
-    integrate(m.slow, 0.040);
+    integrate(m.fast, blend(0.012, 0.006, directWeight));
+    integrate(m.slow, blend(0.040, 0.022, directWeight));
     if (m.fast.dry < 0.04*gatePower || m.fast.wet < tiny)
     {
         m.db *= std::exp(-seconds/0.25);
@@ -455,7 +460,7 @@ double SpectralBalance::matchLevel(Match& m, Energy e, double seconds) noexcept
     const double slow = ratio(m.slow);
     const double target = std::clamp(slow + 0.75*std::clamp(ratio(m.fast)-slow, -4.0, 4.0), -16.0, 16.0);
     const double error = target-m.db;
-    const double move = std::min(200.0*seconds, std::max(0.0, std::abs(error)-0.06));
+    const double move = std::min(blend(200.0, 340.0, directWeight)*seconds, std::max(0.0, std::abs(error)-0.06));
     m.db += std::copysign(move, error);
     return m.db;
 }
@@ -746,6 +751,24 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, const Bands& a
         const double onset = cut < 0.0 ? opportunity*specific*(0.35 + 0.65*speed)
                                        * std::min(0.0, cut-p.tonalDb[i]) : 0.0;
         p.onsetDb[i] += (onset < p.onsetDb[i] ? onsetAttack : onsetRelease)*(onset - p.onsetDb[i]);
+
+        if (directWeight > 0.0)
+        {
+            // At the fast corner, measure the error against the current
+            // spectrum. The faster first section can lead a local cut, but
+            // gains on weak bands still need reliable current occupancy.
+            const double currentDb = powerDb(reference/std::max(tiny, immediate));
+            const double cutDb = std::min(currentDb, blend(currentDb, fastDb, 0.45));
+            const double attenuation = std::clamp(cutDb + 0.30, -18.0, 0.0);
+            const double occupied = signalQuality*smooth(immediate/(0.16*reference+tiny));
+            const double boost = attenuation < 0.0 ? 0.0 : occupied*std::clamp(currentDb - 0.55, 0.0, 14.0);
+            const double request = edge*activity*(attenuation + boost);
+            auto& direct = p.directDb[i];
+            const double time = request < direct ? 0.006 : 0.016;
+            direct += alpha(dt, std::max(time, 0.8/hz))*(request - direct);
+        }
+        else
+            p.directDb[i] = p.tonalDb[i] + p.onsetDb[i];
     }
     if constexpr (tuning::enableBandwidthExtension)
         if (generatorWanted) updateSends(p, fast, reliable, voice, activity, slow);
@@ -774,7 +797,7 @@ void SpectralBalance::updateSends(Profile& p, const Bands& fast, const Bands& re
             // Use the broad EQ curve commanded on this
             // tick. Both paths read dry measurements, avoiding feedback.
             const int i = j/peakSpacing, next = std::min(i+1, peaks-1);
-            const double eqDb = blend(p.tonalDb[i]+p.onsetDb[i], p.tonalDb[next]+p.onsetDb[next],
+            const double eqDb = blend(requestedDb(p, i), requestedDb(p, next),
                                       double(j%peakSpacing)/peakSpacing);
             corrected[region] += share*(amount > 0.0 ? fromDb(2.0*amount*eqDb) : 1.0);
         }
@@ -833,14 +856,18 @@ void SpectralBalance::updateSends(Profile& p, const Bands& fast, const Bands& re
     }
 }
 
+double SpectralBalance::requestedDb(const Profile& profile, int peak) const noexcept
+{
+    return blend(profile.tonalDb[peak] + profile.onsetDb[peak], profile.directDb[peak], directWeight);
+}
+
 void SpectralBalance::configure(int channel, const Profile& linked, const Profile& separate, double mix) noexcept
 {
     auto& eq = equalisers[channel];
     PeakValues requested {}, shares {};
     for (int i = 0; i < peaks; ++i)
     {
-        requested[i] = amount*blend(linked.tonalDb[i] + linked.onsetDb[i],
-                                    separate.tonalDb[i] + separate.onsetDb[i], mix);
+        requested[i] = amount*blend(requestedDb(linked, i), requestedDb(separate, i), mix);
         shares[i] = requested[i]*peakWeight[i];
     }
     for (int i = 0; i < peaks; ++i)
