@@ -15,6 +15,7 @@ class LoudnessLeveller
 {
 public:
     void setSpectrumQueue(SpectrumQueue* queue, std::uint32_t stream) noexcept { balance.setSpectrumQueue(queue, stream); }
+    void setImagingQueue(ImagingQueue* queue, std::uint32_t stream) noexcept { spatial.setImagingQueue(queue, stream); }
 #if defined(LOUDNESS_CLI_DIAGNOSTICS)
     void setSpectralDiagnostics(SpectralBalance::Diagnostics d) noexcept { balance.setDiagnostics(d); }
 #endif

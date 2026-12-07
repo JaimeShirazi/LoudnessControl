@@ -1,6 +1,7 @@
 #pragma once
 
 #include "UiCommon.h"
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -41,7 +42,78 @@ protected:
         paintFrameLighting(g, bounds, radiusFor(bounds), rimFor(bounds));
     }
 
+    template <std::size_t points>
+    static void fillChange(juce::Graphics& g, const std::array<juce::Point<float>, points>& from,
+                           const std::array<juce::Point<float>, points>& to, juce::Colour colour)
+    {
+        juce::Path area;
+        area.setUsingNonZeroWinding(false);
+        for (std::size_t i = 1; i < points; ++i)
+        {
+            if (from[i-1].x == to[i-1].x && from[i].x == to[i].x) continue;
+            area.startNewSubPath(from[i-1]);
+            area.lineTo(from[i]);
+            area.lineTo(to[i]);
+            area.lineTo(to[i-1]);
+            area.closeSubPath();
+        }
+        g.setColour(colour.withAlpha(0.48f));
+        g.fillPath(area);
+    }
+
+    static void drawShadowedAxisLabel(juce::Graphics& g, const juce::Font& font,
+                                      const juce::String& text, juce::Rectangle<float> bounds,
+                                      juce::Colour colour,
+                                      juce::Justification alignment = juce::Justification::centredRight)
+    {
+        if (bounds.isEmpty()) return;
+        juce::GlyphArrangement glyphs;
+        glyphs.addFittedText(font, text, bounds.getX(), bounds.getY(), bounds.getWidth(),
+                             bounds.getHeight(), alignment, 1, 1.0f);
+        const auto ink = glyphs.getBoundingBox(0, -1, false);
+        if (ink.isEmpty()) return;
+
+        // One feathered ellipse per label, sized to its actual glyphs. Scale a
+        // unit radial gradient into an ellipse instead of rasterising a blur.
+        const auto shadow = ink.expanded(labelShadowPaddingX, labelShadowPaddingY)
+                               .translated(0.0f, labelShadowOffsetY);
+        {
+            juce::Graphics::ScopedSaveState state(g);
+            g.addTransform(juce::AffineTransform::scale(shadow.getWidth() * 0.5f, shadow.getHeight() * 0.5f)
+                               .translated(shadow.getCentreX(), shadow.getCentreY()));
+            const auto dark = juce::Colours::black.withAlpha(labelShadowOpacity);
+            juce::ColourGradient gradient(dark, juce::Point<float>(0.0f, 0.0f),
+                                          juce::Colours::transparentBlack, juce::Point<float>(1.0f, 0.0f), true);
+            gradient.addColour(0.20, dark.withMultipliedAlpha(0.92f));
+            gradient.addColour(0.40, dark.withMultipliedAlpha(0.65f));
+            gradient.addColour(0.60, dark.withMultipliedAlpha(0.30f));
+            gradient.addColour(0.80, dark.withMultipliedAlpha(0.08f));
+            g.setGradientFill(gradient);
+            g.fillEllipse(-1.0f, -1.0f, 2.0f, 2.0f);
+        }
+        g.setColour(colour);
+        glyphs.draw(g);
+    }
+
+    static void paintEdgeLabels(juce::Graphics& g, const juce::Font& font, const juce::Path& clip,
+                                const juce::String& upper, const juce::String& lower, bool onRight)
+    {
+        juce::Graphics::ScopedSaveState state(g);
+        if (!g.reduceClipRegion(clip)) return;
+        const auto bounds = clip.getBounds().reduced(7.0f, 4.0f);
+        const float height = juce::jmin(16.0f, bounds.getHeight() * 0.5f);
+        const auto align = onRight ? juce::Justification::centredRight : juce::Justification::centredLeft;
+        const auto colour = colours::text.withAlpha(0.85f);
+        drawShadowedAxisLabel(g, font, upper, bounds.withHeight(height), colour, align);
+        drawShadowedAxisLabel(g, font, lower, bounds.withTop(bounds.getBottom()-height), colour, align);
+    }
+
 private:
+    static constexpr float labelShadowPaddingX = 14.0f;
+    static constexpr float labelShadowPaddingY = 10.0f;
+    static constexpr float labelShadowOffsetY = 1.0f;
+    static constexpr float labelShadowOpacity = 0.40f;
+
     static float radiusFor(juce::Rectangle<float> bounds)
     {
         return juce::jmin(frameCornerRadius, 0.5f * juce::jmin(bounds.getWidth(), bounds.getHeight()));
@@ -225,5 +297,4 @@ private:
     juce::Image frameLighting;
 };
 
-class ImagingView final : public DisplayFrame {};
 }

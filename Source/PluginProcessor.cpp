@@ -202,6 +202,7 @@ void LoudnessControlAudioProcessor::prepareToPlay (double sampleRate, int sample
 {
     transportPlaying = havePosition = false;
     engine.prepare(sampleRate, samplesPerBlock, getMainBusNumOutputChannels());
+    if (sampleRate > 0.0) historyQueue.setSampleRate(static_cast<unsigned>(std::lround(sampleRate)));
     historyQueue.setPlayback(loudness::dsp::Playback::unknown);
     historyQueue.beginStream();
     setLatencySamples(engine.getLatencySamples());

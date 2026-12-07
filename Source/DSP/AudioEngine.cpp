@@ -56,8 +56,12 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
     const auto latency = static_cast<unsigned>(getLatencySamples());
     limiter.beginBlock(samples);
     auto& spectrum = history.spectrum();
+    auto& imaging = history.imaging();
     const bool showSpectrum = spectrum.isListening();
-    leveller.setSpectrumQueue(showSpectrum ? &spectrum : nullptr, showSpectrum ? history.currentStream() : 0);
+    const bool showImaging = imaging.isListening();
+    const auto stream = showSpectrum || showImaging ? history.currentStream() : 0;
+    leveller.setSpectrumQueue(showSpectrum ? &spectrum : nullptr, showSpectrum ? stream : 0);
+    leveller.setImagingQueue(showImaging ? &imaging : nullptr, showImaging ? stream : 0);
     leveller.setDetectorChannels(keys, firstBlock);
     leveller.setParameters(p, firstBlock);
     bypass.set(bypassed ? 1.0 : 0.0, fadeSamples, firstBlock);

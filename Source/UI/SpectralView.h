@@ -8,13 +8,14 @@ namespace loudness::ui
 class SpectralView final : public DisplayFrame, private juce::Timer
 {
 public:
-    explicit SpectralView(dsp::HistoryQueue& historyToUse) : history(historyToUse)
+    SpectralView(const Fonts& fonts, dsp::HistoryQueue& historyToUse)
+        : history(historyToUse), labelFont(fonts.make(15.0f))
     {
         auto& queue = history.spectrum();
         dsp::SpectrumQueue::Frame stale;
         for (unsigned i = 0; i < dsp::SpectrumQueue::capacity && queue.pop(stale); ++i) {}
         queue.setListening(true);
-        startTimerHz(dsp::SpectrumQueue::framesPerSecond);
+        startTimerHz(dsp::SpectrumFrame::framesPerSecond);
     }
 
     ~SpectralView() override
@@ -34,14 +35,27 @@ public:
                 paintSpectrum(g, clip.getBounds().reduced(1.0f));
         }
         paintDisplayLighting(g);
+        paintEdgeLabels(g, labelFont, clip, highLabel, lowLabel, true);
     }
 
 private:
     using Queue = dsp::SpectrumQueue;
-    using Curve = std::array<juce::Point<float>, Queue::bands>;
+    using Frame = Queue::Frame;
+    using Curve = std::array<juce::Point<float>, Frame::bands>;
 
     void timerCallback() override
     {
+        const auto rate = history.getSampleRate();
+        if (rate != labelRate)
+        {
+            labelRate = rate;
+            const double nyquist = rate * 0.5;
+            const auto khz = juce::String(nyquist / 1000.0, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".");
+            highLabel = khz + " kHz";
+            // The bottom band is the low-pass remainder of the octave tree.
+            lowLabel = juce::String(juce::roundToInt(nyquist / (1 << (Frame::bands-1)))) + " Hz";
+            repaint();
+        }
         const auto stream = history.currentStream();
         Queue::Frame frame;
         bool received = false;
@@ -65,43 +79,26 @@ private:
         }
     }
 
-    static Curve makeCurve(const Queue::Powers& power, juce::Rectangle<float> plot)
+    static Curve makeCurve(const Frame::Powers& power, juce::Rectangle<float> plot)
     {
         Curve curve;
-        for (int i = 0; i < Queue::bands; ++i)
+        for (int i = 0; i < Frame::bands; ++i)
         {
             constexpr float floorDb = -72.0f, ceilingDb = 3.0f;
             const float level = 10.0f * std::log10(std::max(1.0e-8f, power[i]));
             const float fraction = juce::jlimit(0.0f, 1.0f, (level-floorDb)/(ceilingDb-floorDb));
             curve[i] = { plot.getX() + fraction * plot.getWidth(),
-                         plot.getY() + plot.getHeight() * i / (Queue::bands-1) };
+                         plot.getY() + plot.getHeight() * i / (Frame::bands-1) };
         }
         return curve;
-    }
-
-    static void fillChange(juce::Graphics& g, const Curve& from, const Curve& to, juce::Colour colour)
-    {
-        juce::Path area;
-        area.setUsingNonZeroWinding(false);
-        for (int i = 1; i < Queue::bands; ++i)
-        {
-            if (from[i-1].x == to[i-1].x && from[i].x == to[i].x) continue;
-            area.startNewSubPath(from[i-1]);
-            area.lineTo(from[i]);
-            area.lineTo(to[i]);
-            area.lineTo(to[i-1]);
-            area.closeSubPath();
-        }
-        g.setColour(colour.withAlpha(0.48f));
-        g.fillPath(area);
     }
 
     void paintSpectrum(juce::Graphics& g, juce::Rectangle<float> plot) const
     {
         if (plot.isEmpty()) return;
-        const auto input = makeCurve(latest.power[Queue::input], plot);
-        const auto tonal = makeCurve(latest.power[Queue::tonal], plot);
-        const auto output = makeCurve(latest.power[Queue::output], plot);
+        const auto input = makeCurve(latest.power[Frame::input], plot);
+        const auto tonal = makeCurve(latest.power[Frame::tonal], plot);
+        const auto output = makeCurve(latest.power[Frame::output], plot);
         fillChange(g, input, tonal, colours::tonal);
         fillChange(g, tonal, output, colours::bandwidth);
 
@@ -114,6 +111,9 @@ private:
     }
 
     dsp::HistoryQueue& history;
+    juce::Font labelFont;
+    juce::String highLabel, lowLabel;
+    unsigned labelRate = 0;
     Queue::Frame latest;
     int idle = 0;
     bool hasFrame = false;

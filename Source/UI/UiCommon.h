@@ -15,6 +15,7 @@ namespace colours
     inline const juce::Colour text       { 0xffe1e8ef };
     inline const juce::Colour target     { 0xff40c9f5 };
     inline const juce::Colour tonal      { 0xffbd87ee };
+    inline const juce::Colour spatial    { 0xfff58dcb };
     inline const juce::Colour bandwidth  { 0xff528bff };
     inline const juce::Colour trace      { 0xff9aa0a8 };
     inline const juce::Colour downward   { 0xffff667d };

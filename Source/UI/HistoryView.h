@@ -251,44 +251,7 @@ private:
         }
     }
 
-    static void drawShadowedAxisLabel(juce::Graphics& g, const juce::Font& font,
-                                      const juce::String& text, juce::Rectangle<float> bounds,
-                                      juce::Colour colour)
-    {
-        if (bounds.isEmpty()) return;
-        juce::GlyphArrangement glyphs;
-        glyphs.addFittedText(font, text, bounds.getX(), bounds.getY(), bounds.getWidth(),
-                             bounds.getHeight(), juce::Justification::centredRight, 1, 1.0f);
-        const auto ink = glyphs.getBoundingBox(0, -1, false);
-        if (ink.isEmpty()) return;
-
-        // One feathered ellipse per label, sized to its actual glyphs. Scale a
-        // unit radial gradient into an ellipse instead of rasterising a blur.
-        const auto shadow = ink.expanded(labelShadowPaddingX, labelShadowPaddingY)
-                               .translated(0.0f, labelShadowOffsetY);
-        {
-            juce::Graphics::ScopedSaveState state(g);
-            g.addTransform(juce::AffineTransform::scale(shadow.getWidth() * 0.5f, shadow.getHeight() * 0.5f)
-                               .translated(shadow.getCentreX(), shadow.getCentreY()));
-            const auto dark = juce::Colours::black.withAlpha(labelShadowOpacity);
-            juce::ColourGradient gradient(dark, juce::Point<float>(0.0f, 0.0f),
-                                          juce::Colours::transparentBlack, juce::Point<float>(1.0f, 0.0f), true);
-            gradient.addColour(0.20, dark.withMultipliedAlpha(0.92f));
-            gradient.addColour(0.40, dark.withMultipliedAlpha(0.65f));
-            gradient.addColour(0.60, dark.withMultipliedAlpha(0.30f));
-            gradient.addColour(0.80, dark.withMultipliedAlpha(0.08f));
-            g.setGradientFill(gradient);
-            g.fillEllipse(-1.0f, -1.0f, 2.0f, 2.0f);
-        }
-        g.setColour(colour);
-        glyphs.draw(g);
-    }
-
     static constexpr float labelPadding = 8.0f;
-    static constexpr float labelShadowPaddingX = 14.0f;
-    static constexpr float labelShadowPaddingY = 10.0f;
-    static constexpr float labelShadowOffsetY = 1.0f;
-    static constexpr float labelShadowOpacity = 0.40f;
 
     static constexpr float gridVignetteWidth = 108.0f;
     static constexpr float gridVignetteFraction = 0.33f;

@@ -6,6 +6,7 @@
 #include "TitleGroup.h"
 #include "HistoryView.h"
 #include "SpectralView.h"
+#include "ImagingView.h"
 #include "LayoutScale.h"
 #include "SettingsOverlay.h"
 #include "ValueDial.h"
@@ -48,7 +49,7 @@ public:
           pregain(fonts, "Pregain", dialStyle(DialId::pregain, ValueDial::Shape::vertical, colours::pregain)),
           limiterTarget(fonts, "Limit", dialStyle(DialId::limiterTarget, ValueDial::Shape::vertical, colours::limiter)),
           silenceCompress(fonts, "Compress", dialStyle(DialId::silenceCompress, ValueDial::Shape::vertical, colours::silence)),
-          stereoIndependence(fonts, "Spatial", dialStyle(DialId::stereoIndependence, ValueDial::Shape::vertical, colours::neutral)),
+          stereoIndependence(fonts, "Spatial", dialStyle(DialId::stereoIndependence, ValueDial::Shape::vertical, colours::spatial)),
           spectralIndependence(fonts, "Tonal", dialStyle(DialId::spectralIndependence, ValueDial::Shape::vertical, colours::tonal)),
           titleBar(fonts, "LOUDNESS control", std::move(version), titleStyle(), loudness::ui::Fonts::Style::headerBold, loudness::ui::Fonts::Style::headerVersion),
           algorithm(fonts, "Algorithm", verticalStyle()),
@@ -56,7 +57,8 @@ public:
           independence(fonts, "Balance", independenceStyle()),
           silenceGroup(fonts, "Silence", silenceStyle()),
           limit(fonts, "I/O", limiterStyle()),
-          history(fonts, state, historyQueue), spectral(historyQueue), settings(fonts), help(*this, fonts)
+          history(fonts, state, historyQueue), imaging(fonts, historyQueue), spectral(fonts, historyQueue),
+          settings(fonts), help(*this, fonts)
     {
         sidechainButton = &target.addHeaderButton({ "SC", {}, GroupBase::ButtonMode::latching,
                                                    false, colours::neutral });

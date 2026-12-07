@@ -2,6 +2,7 @@
 
 #include "DspSupport.h"
 #include "DspTuning.h"
+#include "ImagingMeter.h"
 
 namespace loudness::dsp
 {
@@ -20,14 +21,18 @@ public:
         highFollow = follow(1.0/rate, 1.0/(twoPi*2300.0));
         recentDecay = std::exp(-step/1.1);
         lastSpeed = -1.0;
+        imaging.prepare(rate, stereo);
         reset();
     }
 
     void reset() noexcept
     {
         clear();
+        imaging.setQueue(nullptr, 0);
         amount.set(0.0, 1, true);
     }
+
+    void setImagingQueue(ImagingQueue* queue, std::uint32_t stream) noexcept { imaging.setQueue(queue, stream); }
 
     void setParameters(double strength, double speed, bool initialise) noexcept
     {
@@ -47,6 +52,7 @@ public:
         if (strength == 0.0)
         {
             if (running) clear();
+            imaging.push(input, input);
             return input;
         }
         running = true;
@@ -74,7 +80,10 @@ public:
         }
 
         if (++position == interval) update();
-        return { finiteFloat(input[0] + strength*delta[0]), finiteFloat(input[1] + strength*delta[1]) };
+        const Stereo output { finiteFloat(input[0] + strength*delta[0]),
+                              finiteFloat(input[1] + strength*delta[1]) };
+        imaging.push(input, output);
+        return output;
     }
 
 private:
@@ -211,6 +220,7 @@ private:
     }
 
     std::array<Band, 3> bands {};
+    ImagingMeter imaging;
     std::array<double, 2> low {}, belowHigh {};
     Ramp amount;
     double step = 0.008, recent = 0.0, recentDecay = 0.0;
