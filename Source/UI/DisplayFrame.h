@@ -226,5 +226,4 @@ private:
 };
 
 class ImagingView final : public DisplayFrame {};
-class SpectralView final : public DisplayFrame {};
 }

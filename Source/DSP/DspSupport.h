@@ -28,7 +28,7 @@ struct HalfBandDecimator
     std::array<double, 16> delay {};
     int write = 0;
 
-    bool push(double& x) noexcept
+    bool push(double& x, double* high = nullptr) noexcept
     {
         const int newest = write;
         delay[newest] = x;
@@ -37,7 +37,9 @@ struct HalfBandDecimator
         double sum = 0.0;
         for (int i = 0; i < 4; ++i)
             sum += sides[i] * (delay[(newest + 16 - 2*i) & 15] + delay[(newest + 2 + 2*i) & 15]);
-        x = 0.5 * delay[(newest + 9) & 15] + sum;
+        const double centre = delay[(newest + 9) & 15];
+        x = 0.5 * centre + sum;
+        if (high != nullptr) *high = centre - x;
         return true;
     }
 };

@@ -400,7 +400,7 @@ private:
         }
     };
 
-    static juce::Colour rawColour() { return juce::Colour(0xff9aa0a8); }
+    static juce::Colour rawColour() { return colours::trace; }
 
     // Join adjacent trapezoids into a single strip. Preserve discontinuities,
     // correction crossings, and the original geometry; avoid one closed

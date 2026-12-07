@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PerformanceTrace.h"
+#include "SpectrumMeter.h"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -53,6 +54,7 @@ public:
 
     void setPlayback(Playback value) noexcept { transport.store(value, std::memory_order_release); }
     Playback playback() const noexcept { return transport.load(std::memory_order_acquire); }
+    SpectrumQueue& spectrum() noexcept { return spectrumFrames; }
 
     // A false return means the visualization dropped a frame, not an audio error.
     bool publish(HistorySample sample) noexcept
@@ -97,6 +99,7 @@ private:
     static_assert(std::atomic<std::uint32_t>::is_always_lock_free,
                   "History transport requires lock-free 32-bit atomics");
     std::atomic<Playback> transport { Playback::unknown };
+    SpectrumQueue spectrumFrames;
     bool droppedSincePublish = false;  // producer only
     std::array<Frame, storageSize> frames {};
     std::atomic<std::uint32_t> readIndex { 0 }, writeIndex { 0 }, stream { 0 };

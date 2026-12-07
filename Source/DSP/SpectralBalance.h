@@ -2,7 +2,9 @@
 
 #include "BandwidthExtension.h"
 #include "DspTuning.h"
+#include "SpectrumMeter.h"
 #include "../Parameters.h"
+#include <vector>
 #if defined(LOUDNESS_CLI_DIAGNOSTICS)
 #include "HarmonicTracker.h"
 #endif
@@ -34,17 +36,21 @@ public:
     using Weighted = std::array<double, 2>;
     void prepare(double rate, int channels, int hop, const std::array<BiquadCoefficients, 2>&);
     void reset() noexcept;
+    void setSpectrumQueue(SpectrumQueue* queue, std::uint32_t stream) noexcept { spectrum.setQueue(queue, stream); }
     void setParameters(const parameters::Values&) noexcept;
     bool isActive() const noexcept
     {
 #if defined(LOUDNESS_CLI_DIAGNOSTICS)
         if (diagnostics.emit || diagnostics.pitchFrame) return true;
 #endif
-        return running;
+        return running || spectrum.isActive();
     }
     void process(Stereo* programme, Weighted* weighted, int count) noexcept;
 
 private:
+    struct SpectrumTaps { Stereo input {}, tonal {}; bool extension = false; };
+    SpectrumMeter spectrum;
+    std::vector<SpectrumTaps> spectrumTaps;
 #if defined(LOUDNESS_CLI_DIAGNOSTICS)
     Diagnostics diagnostics;
     HarmonicTracker harmonicTracker;
@@ -115,7 +121,7 @@ private:
     void estimate(Profile&, const Bands&, const Bands& attack, double dry, double periodicity) noexcept;
     void updateSends(Profile&, const Bands&, const Bands& reliable, double voice, double activity, double slow) noexcept;
     void configure(int channel, const Profile& linked, const Profile& separate, double mix) noexcept;
-    void shape(Stereo&, Weighted&, double wet, double generated) noexcept;
+    void shape(Stereo&, Weighted&, double wet, double generated, SpectrumTaps*) noexcept;
     void render(Stereo*, Weighted*, int count) noexcept;
     double matchLevel(Match&, Energy, double seconds) noexcept;
     double pooled(const Bands&, int centre) const noexcept;

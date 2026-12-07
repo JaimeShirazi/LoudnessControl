@@ -90,6 +90,8 @@ void SpectralBalance::prepare(double rate, int channelCount, int hop, const std:
     kWeight = coefficients;
     interval = 2*hop;
     sampleSeconds = 1.0/rate;
+    spectrum.prepare(rate, channelCount);
+    spectrumTaps.resize(static_cast<std::size_t>(hop));
     fadeSamples = std::max(1, static_cast<int>(std::lround(tuning::automationSeconds * rate)));
     dt = interval / rate;
     minLength = std::max(2, static_cast<int>(std::lround(0.48 / dt)));
@@ -321,6 +323,9 @@ void SpectralBalance::process(Stereo* programme, Weighted* weighted, int count) 
         render(programme, weighted, n);
         programme += n; weighted += n; count -= n;
     }
+    if (spectrum.isActive())
+        for (int i = 0; i < count; ++i)
+            spectrum.push(programme[i], programme[i], programme[i]);
 #if defined(LOUDNESS_CLI_DIAGNOSTICS)
     if (diagnostics.emit)
         for (int i = 0; i < count; ++i)
@@ -332,7 +337,8 @@ void SpectralBalance::process(Stereo* programme, Weighted* weighted, int count) 
 #endif
 }
 
-void SpectralBalance::shape(Stereo& programme, Weighted& weighted, double wet, double generated) noexcept
+void SpectralBalance::shape(Stereo& programme, Weighted& weighted, double wet, double generated,
+                            SpectrumTaps* taps) noexcept
 {
     if constexpr (tuning::enableBandwidthExtension)
     {
@@ -372,6 +378,7 @@ void SpectralBalance::shape(Stereo& programme, Weighted& weighted, double wet, d
             x += peak.output.next() * drive;
         }
         BandwidthExtension::Generated parts {};
+        if (taps != nullptr) taps->tonal[ch] = finiteFloat(input + wet*(x-input));
 #if defined(LOUDNESS_CLI_DIAGNOSTICS)
         double airSend = 0.0;
         const double eqOutput = input + wet*(x-input);
@@ -462,7 +469,14 @@ void SpectralBalance::render(Stereo* programme, Weighted* weighted, int count) n
     {
         for (int ch = 0; ch < channels; ++ch) measured[ch].dry += weighted[i][ch]*weighted[i][ch];
         wet = enable.next();
-        shape(programme[i], weighted[i], wet, tuning::enableBandwidthExtension ? generatorMix.next() : 0.0);
+        const double generated = tuning::enableBandwidthExtension ? generatorMix.next() : 0.0;
+        auto* taps = spectrum.isActive() ? &spectrumTaps[i] : nullptr;
+        if (taps != nullptr)
+        {
+            taps->input = programme[i];
+            taps->extension = wet*generated > 0.0;
+        }
+        shape(programme[i], weighted[i], wet, generated, taps);
         for (int ch = 0; ch < channels; ++ch) measured[ch].wet += weighted[i][ch]*weighted[i][ch];
     }
     const double seconds = count*sampleSeconds;
@@ -501,6 +515,12 @@ void SpectralBalance::render(Stereo* programme, Weighted* weighted, int count) n
 #if defined(LOUDNESS_CLI_DIAGNOSTICS)
         if (diagnostics.emit && diagnostics.tap == Tap::match) diagnostics.emit(diagnostics.context, trim);
 #endif
+        if (spectrum.isActive())
+        {
+            const auto& taps = spectrumTaps[i];
+            // The final shared trim belongs to the last active stage in the plot.
+            spectrum.push(taps.input, taps.extension ? taps.tonal : programme[i], programme[i]);
+        }
     }
     if (amount == 0.0 && !(tuning::enableBandwidthExtension && generatorWanted) && wet == 0.0) reset();
 }

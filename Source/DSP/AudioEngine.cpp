@@ -55,6 +55,9 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
     const auto playback = history.playback();
     const auto latency = static_cast<unsigned>(getLatencySamples());
     limiter.beginBlock(samples);
+    auto& spectrum = history.spectrum();
+    const bool showSpectrum = spectrum.isListening();
+    leveller.setSpectrumQueue(showSpectrum ? &spectrum : nullptr, showSpectrum ? history.currentStream() : 0);
     leveller.setDetectorChannels(keys, firstBlock);
     leveller.setParameters(p, firstBlock);
     bypass.set(bypassed ? 1.0 : 0.0, fadeSamples, firstBlock);

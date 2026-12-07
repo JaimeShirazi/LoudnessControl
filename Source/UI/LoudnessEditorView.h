@@ -5,6 +5,7 @@
 #include "ControlHelp.h"
 #include "TitleGroup.h"
 #include "HistoryView.h"
+#include "SpectralView.h"
 #include "LayoutScale.h"
 #include "SettingsOverlay.h"
 #include "ValueDial.h"
@@ -48,14 +49,14 @@ public:
           limiterTarget(fonts, "Limit", dialStyle(DialId::limiterTarget, ValueDial::Shape::vertical, colours::limiter)),
           silenceCompress(fonts, "Compress", dialStyle(DialId::silenceCompress, ValueDial::Shape::vertical, colours::silence)),
           stereoIndependence(fonts, "Spatial", dialStyle(DialId::stereoIndependence, ValueDial::Shape::vertical, colours::neutral)),
-          spectralIndependence(fonts, "Tonal", dialStyle(DialId::spectralIndependence, ValueDial::Shape::vertical, colours::neutral)),
+          spectralIndependence(fonts, "Tonal", dialStyle(DialId::spectralIndependence, ValueDial::Shape::vertical, colours::tonal)),
           titleBar(fonts, "LOUDNESS control", std::move(version), titleStyle(), loudness::ui::Fonts::Style::headerBold, loudness::ui::Fonts::Style::headerVersion),
           algorithm(fonts, "Algorithm", verticalStyle()),
           compress(fonts, "Compress", verticalStyle()),
           independence(fonts, "Balance", independenceStyle()),
           silenceGroup(fonts, "Silence", silenceStyle()),
           limit(fonts, "I/O", limiterStyle()),
-          history(fonts, state, historyQueue), settings(fonts), help(*this, fonts)
+          history(fonts, state, historyQueue), spectral(historyQueue), settings(fonts), help(*this, fonts)
     {
         sidechainButton = &target.addHeaderButton({ "SC", {}, GroupBase::ButtonMode::latching,
                                                    false, colours::neutral });
@@ -502,7 +503,7 @@ private:
     {
         auto s = horizontalStyle();
         s.rightButton = ControlGroup::ButtonStyle { "Generate missing bandwidth", icons::wand(),
-            ControlGroup::ButtonMode::latching, true, colours::neutral };
+            ControlGroup::ButtonMode::latching, true, colours::bandwidth };
         return s;
     }
     static ControlGroup::Style silenceStyle()
