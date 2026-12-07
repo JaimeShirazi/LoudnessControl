@@ -4,6 +4,7 @@
 #include "TrebleReconstruction.h"
 #include "SourceTreble.h"
 #include "ProfileTreble.h"
+#include "AdaptiveExtensionMixer.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <chrono>
 #include <cmath>
@@ -176,6 +177,7 @@ void printHelp()
     std::cout << std::boolalpha
               << "Usage: LoudnessControlCLI --input PATH --output PATH [options]\n"
               << "       LoudnessControlCLI bass --help   Standalone raw-source bass comparisons\n"
+              << "       LoudnessControlCLI mixer --help  Adaptive extension and post-BWE SI\n"
               << "  --sidechain-input PATH    External key WAV for --sidechain true\n"
               << "  --bwe-target-influence %  Generator target weight, 0..100 (default follows spectral independence)\n"
               << "  --spectral-tap NAME      Write output (default), bass, treble, generated, pre-eq, post-eq,\n"
@@ -636,7 +638,9 @@ struct PitchAudition
     }
 };
 
-void render(const Options& options)
+using ExtensionMixer=bass_test::AdaptiveExtensionMixer;
+
+void render(const Options& options,const ExtensionMixer::Settings* mixerSettings=nullptr)
 {
     const auto working = juce::File::getCurrentWorkingDirectory();
     const auto input = working.getChildFile(options.input), output = working.getChildFile(options.output);
@@ -675,10 +679,16 @@ void render(const Options& options)
     juce::ScopedNoDenormals noDenormals;
     dsp::AudioEngine engine;
     dsp::HistoryQueue history;
-    engine.prepare(rate, options.blockSize, channels);
-    engine.playbackStarted();
+    std::unique_ptr<ExtensionMixer> mixer;
+    if (mixerSettings) mixer=std::make_unique<ExtensionMixer>(rate,channels,*mixerSettings);
+    const bool useEngine=!mixer || (mixerSettings->tap==ExtensionMixer::Tap::final && values.spectralIndependence>0);
+    if (useEngine)
+    {
+        engine.prepare(rate, options.blockSize, channels);
+        engine.playbackStarted();
+    }
     history.setPlayback(dsp::Playback::stopped); // Suppresses visualization only.
-    const auto latency = engine.getLatencySamples();
+    const auto latency = useEngine ? engine.getLatencySamples() : 0;
     TapBuffer captured;
     const bool pitchTapping = options.pitchTap != PitchTap::none;
     const bool tapping = options.tap != Tap::output || pitchTapping;
@@ -708,22 +718,38 @@ void render(const Options& options)
     using Frame = decltype(reader->lengthInSamples);
     Frame toSkip = latency, written = 0;
     juce::AudioBuffer<float> audio(channels, options.blockSize), keyAudio(keyChannels, options.blockSize);
+    const int advance=mixer ? mixer->latency() : 0;
+    if (advance)
+    {
+        juce::AudioBuffer<float> prime(channels,advance);
+        prime.clear();
+        const int n=static_cast<int>(std::min<Frame>(frames,advance));
+        if (n && !reader->read(&prime,0,n,0,true,true)) throw std::runtime_error("Mixer prefill failed");
+        for (int i=0;i<advance;++i)
+            mixer->push({prime.getSample(0,i),channels==2 ? prime.getSample(1,i) : 0.f});
+    }
     // Each DSP input frame consumes one output-clock tick. Feed latency frames
     // of silence, then discard the same number of initial output frames.
     for (Frame offset = 0, total = frames + latency; offset < total;)
     {
         const int count = static_cast<int>(std::min<Frame>(options.blockSize, total-offset));
-        const int available = static_cast<int>(std::clamp<Frame>(frames-offset, 0, count));
+        const int available = static_cast<int>(std::clamp<Frame>(frames-offset-advance, 0, count));
         if (available < count)
         {
             audio.clear(available, count-available);
             if (sidechain) keyAudio.clear(available, count-available);
         }
         if (available > 0 &&
-            (!reader->read(&audio, 0, available, offset, true, true) ||
+            (!reader->read(&audio, 0, available, offset+advance, true, true) ||
              (sidechain && !sidechain->read(&keyAudio, 0, available, offset, true, true))))
             throw std::runtime_error("Failed to read WAV data at frame " + std::to_string(offset));
-        engine.process(audio.getArrayOfWritePointers(), channels, count, values, history, false,
+        if (mixer)
+            for (int i=0;i<count && offset+i<frames;++i)
+            {
+                const auto out=mixer->push({audio.getSample(0,i),channels==2 ? audio.getSample(1,i) : 0.f});
+                for (int c=0;c<channels;++c) audio.setSample(c,i,out[c]);
+            }
+        if (useEngine) engine.process(audio.getArrayOfWritePointers(), channels, count, values, history, false,
                        sidechain ? keyAudio.getArrayOfReadPointers() : nullptr, keyChannels);
         const int skip = static_cast<int>(std::min<Frame>(toSkip, count));
         toSkip -= skip;
@@ -750,6 +776,53 @@ void render(const Options& options)
     }
 }
 
+void renderMixer(const juce::StringArray& args)
+{
+    if (args.size()==2 && args[1]=="--help")
+    {
+        std::cout<<"mixer --input WAV --output WAV --si 0..100 --speed 0..100\n"
+                 <<"  --tap final|pre-si|generated|harmonic|percussion|lift (default final)\n"
+                 <<"  --harmonic-db / --percussion-db / --lift-db auto|off|-60..48 (absolute wet gain)\n"
+                 <<"  --bwe true|false (default true), --block-size 1..65536\n";
+        return;
+    }
+    Options options;
+    ExtensionMixer::Settings s;
+    using M=ExtensionMixer::Tap;
+    const std::pair<const char*,M> taps[]={{"final",M::final},{"pre-si",M::preSI},{"generated",M::generated},
+        {"harmonic",M::harmonic},{"percussion",M::percussion},{"lift",M::lift}};
+    const std::array<std::string,3> flags {"--harmonic-db","--percussion-db","--lift-db"};
+    for (int i=1;i<args.size();i+=2)
+    {
+        const auto flag=args[i].toStdString();
+        if (i+1==args.size() || args[i+1].startsWith("--")) argumentError("Missing value for "+flag);
+        const auto& v=args[i+1];
+        if (flag=="--input") options.input=v;
+        else if (flag=="--output") options.output=v;
+        else if (flag=="--si") s.si=.01*readNumber(flag,v,0.,100.);
+        else if (flag=="--speed") s.speed=.01*readNumber(flag,v,0.,100.);
+        else if (flag=="--bwe") s.enabled=readBool(flag,v);
+        else if (flag=="--block-size") options.blockSize=readNumber(flag,v,1,maxBlockSize);
+        else if (flag=="--tap")
+        {
+            const auto t=std::find_if(std::begin(taps),std::end(taps),[&](auto item){return v==item.first;});
+            if (t==std::end(taps)) argumentError("Unknown mixer tap");
+            s.tap=t->second;
+        }
+        else if (const auto f=std::find(flags.begin(),flags.end(),flag);f!=flags.end())
+            s.fixed[f-flags.begin()]=v=="auto" ? -1 : v=="off" ? 0 : dsp::fromDb(readNumber(flag,v,-60.,48.));
+        else argumentError("Unknown mixer option "+flag);
+    }
+    if (options.input.isEmpty() || options.output.isEmpty()) argumentError("Expected --input and --output");
+    options.dials[static_cast<size_t>(params::DialId::speed)]=static_cast<float>(100*s.speed);
+    options.dials[static_cast<size_t>(params::DialId::spectralIndependence)]=static_cast<float>(100*s.si);
+    options.dials[static_cast<size_t>(params::DialId::upward)]=0;
+    options.dials[static_cast<size_t>(params::DialId::downward)]=0;
+    for (auto toggle:{params::ToggleId::bandwidthExtension,params::ToggleId::silenceEnabled,params::ToggleId::limiterEnabled})
+        options.toggles[static_cast<size_t>(toggle)]=false;
+    render(options,&s);
+}
+
 int run(const juce::StringArray& arguments)
 {
     if (arguments.size() == 1 && (arguments[0] == "--help" || arguments[0] == "-h"))
@@ -760,6 +833,7 @@ int run(const juce::StringArray& arguments)
     try
     {
         if (arguments[0]=="bass") renderBass(arguments);
+        else if (arguments[0]=="mixer") renderMixer(arguments);
         else render(parse(arguments));
     }
     catch (const std::invalid_argument& error)

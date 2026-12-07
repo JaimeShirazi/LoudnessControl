@@ -137,3 +137,5 @@ The percussive comparison adds `--mode percussion-resonator` and `--mode percuss
 The autonomous session adds `adaptive-closeout`, `treble-saturation`, `treble-detail` and `combined` diagnostic modes. The uniform batch runner is `compare_bandwidth.py`. [Current candidates, CLI commands and listening batches](BWE_AutonomousSession.md)
 
 The [generic treble prototype](ProfileTreble.md) compares `treble-lift` and `treble-extend` on the original recordings, deliberately restricted bandwidth and a brass–strings mixture. Build the CLI and run `compare_bandwidth.py treble-profile` to reproduce the audio.
+
+The standalone `mixer` command combines the accepted harmonic bass, percussive resonator and Lift before production SI. See the [mixer settings and CLI](AdaptiveExtensionMixer.md) and the [four-corner listening batch](Result/BWE_AdaptiveMixer/README.md).

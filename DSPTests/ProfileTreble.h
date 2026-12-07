@@ -43,6 +43,7 @@ public:
     }
 
     int latency() const { return usable ? delay : 0; }
+    double currentLiftGain() const { return lift; }
 
     Stereo push(Stereo x)
     {
