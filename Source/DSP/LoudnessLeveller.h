@@ -2,6 +2,7 @@
 
 #include "SpectralLoudness.h"
 #include "SpectralBalance.h"
+#include "SpatialBalance.h"
 #include "DspTuning.h"
 #include "PerformanceTrace.h"
 #include "../Parameters.h"
@@ -84,6 +85,7 @@ private:
 
     SpectralLoudness spectral;
     SpectralBalance balance;
+    SpatialBalance spatial;
     parameters::Values balanceParameters {};
     bool balanceDirty = true;
     std::vector<SpectralBalance::Weighted> programmeK;
@@ -93,7 +95,7 @@ private:
     KWeighting adjustedMeter, keyMeter;
     std::array<Hop, slots> timeline;
     std::vector<AudioPoint> ready;
-    Ramp pregain, ceiling, limiterSpeed, limiterIndependence, target, cutSpeed, liftSpeed, downward, upward, threshold, silence, independence;
+    Ramp pregain, ceiling, limiterSpeed, target, cutSpeed, liftSpeed, downward, upward, threshold, silence;
     double rate = 0.0, hopSeconds = 0.0, edgeRatio = 1.0, floorPower = 0.0;
     std::array<GainMemory, 3> memory {};
     double onsetHops = 1.0;

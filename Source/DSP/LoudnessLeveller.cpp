@@ -88,6 +88,7 @@ void LoudnessLeveller::prepare(double sampleRate, int channelCount, int hopSampl
     coefficients[1] = { 1.0, -2.0, 1.0, 2.0 * (h*h - 1.0) / norm, (1.0 - damp + h*h) / norm };
     spectral.prepare(rate, channels, hop, coefficients);
     balance.prepare(rate, channels, hop, coefficients);
+    spatial.prepare(rate, channels == 2);
     programmeK.resize(static_cast<std::size_t>(hop));
     for (auto& item : timeline)
     {
@@ -105,6 +106,7 @@ void LoudnessLeveller::reset() noexcept
     keyChannels = transitionLeft = 0;
     spectral.reset();
     balance.reset();
+    spatial.reset();
     balanceDirty = true;
     for (auto& item : timeline)
     {
@@ -136,10 +138,9 @@ void LoudnessLeveller::setParameters(const parameters::Values& p, bool initialis
     upward.set(p.upward * 0.01, automationHops, initialise);
     threshold.set(p.silence, automationHops, initialise);
     silence.set(std::clamp(p.silenceCompress * 0.01, -1.0, 1.0), automationHops, initialise);
-    const double stereo = std::clamp(p.stereoIndependence * 0.01, 0.0, 1.0);
-    independence.set(stereo, automationHops, initialise);
-    limiterIndependence.set(stereo, automationSamples, initialise);
+    spatial.setParameters(p.stereoIndependence * 0.01, p.spectralSpeed() * 0.01, initialise);
     balanceParameters = p;
+    balanceParameters.stereoIndependence = 0.0f;
     balanceDirty = true;
     gate = p.silenceEnabled;
     limiterOn = p.limiterEnabled;
@@ -168,10 +169,11 @@ AudioPoint LoudnessLeveller::push(const Stereo& dry, const Stereo& key) noexcept
     s.history.pregainActive = trim != 1.0;
     s.audio = {};
     for (int ch = 0; ch < channels; ++ch) s.audio[ch] = finiteFloat(dry[ch] * trim);
+    s.audio = spatial.process(s.audio);
     const double bound = std::min(commandedCeiling, ceiling.next());
     s.ceiling = limiterOn ? static_cast<float>(bound) : 0.0f;
     s.limiterSpeed = static_cast<float>(limiterSpeed.next());
-    s.stereoIndependence = static_cast<float>(limiterIndependence.next());
+    s.stereoIndependence = 0.0f;
 
     if (pos == pendingStart && balanceDirty)
     {
@@ -191,7 +193,7 @@ AudioPoint LoudnessLeveller::push(const Stereo& dry, const Stereo& key) noexcept
     {
         const double aim = target.next();
         current.curve = { aim, cutSpeed.next(), liftSpeed.next(), downward.next(), upward.next(),
-                          std::min(aim, threshold.next()), silence.next(), independence.next(), gate };
+                          std::min(aim, threshold.next()), silence.next(), 0.0, gate };
     }
 
     if (++pos == hop)

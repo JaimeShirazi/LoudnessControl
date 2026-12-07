@@ -31,7 +31,7 @@ inline constexpr std::array<DialSpec, 12> dials {{
     { "limiterTarget", "Limiter Target",   "dB",    -12.0f,   0.0f,  -1.0f },
     { "limiterSpeed",  "Limiter Speed",    "%",      0.0f, 100.0f,  50.0f },
     { "silenceCompress", "Silence Compression", "%", -100.0f, 100.0f, 50.0f, 3 },
-    { "stereoIndependence", "Stereo Independence", "%", 0.0f, 100.0f, 0.0f, 3 },
+    { "stereoIndependence", "Spatial Balance", "%", 0.0f, 100.0f, 0.0f, 3 },
     { "spectralIndependence", "Spectral Independence", "%", 0.0f, 100.0f, 0.0f, 3 },
     { "dryMix", "Dry Mix", "%", 0.0f, 100.0f, 0.0f, 3 }
 }};

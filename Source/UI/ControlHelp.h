@@ -18,7 +18,7 @@ namespace helpText
         "Sets the peak ceiling for the processed signal before Dry Mix.", // Limiter Peak
         "Sets the limiter response. Unlink it to use a speed independent of the main Speed dial.", // Limiter Speed
         "Sets gain in the silence region. Positive values add a fixed boost. Negative values attenuate toward the quiet floor.", // Silence Compress
-        "Lets the left and right channels respond separately. At zero they share a gain curve.", // Stereo Independence
+        "Balances sustained left/right differences and adapts width. Higher values keep the bass more centred while bringing the stereo image toward a neutral spread.", // Spatial Balance
         "Adapts the tonal balance of the signal. Higher values correct more of the difference from the spectral target.", // Spectral Independence
         "Blends the original input into the processed output. At 100% you hear the original input." // Dry Mix
     }};
