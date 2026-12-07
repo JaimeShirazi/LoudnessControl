@@ -139,3 +139,7 @@ The autonomous session adds `adaptive-closeout`, `treble-saturation`, `treble-de
 The [generic treble prototype](ProfileTreble.md) compares `treble-lift` and `treble-extend` on the original recordings, deliberately restricted bandwidth and a brass–strings mixture. Build the CLI and run `compare_bandwidth.py treble-profile` to reproduce the audio.
 
 The standalone `mixer` command combines the accepted harmonic bass, percussive resonator and Lift before production SI. See the [mixer settings and CLI](AdaptiveExtensionMixer.md) and the [four-corner listening batch](Result/BWE_AdaptiveMixer/README.md).
+
+## Limiter auditions
+
+See [limiter response, before/after renders and IRC 2 comparisons](LimiterReferences.md) for the Speed mapping, matched input levels and listening examples.

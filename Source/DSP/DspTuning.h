@@ -48,14 +48,19 @@ inline constexpr int peakTaps = 128;
 inline constexpr int shortPeakTaps = 32;           // also cover shorter meter reconstructions
 inline constexpr double peakReserveDb = 0.50;
 inline constexpr int limiterPreviewTiles = 3;
-inline constexpr double slowLimiterReleaseSeconds = 0.240;
+// Speed endpoints correspond to the short (2) and sustained (7) reference responses.
+inline constexpr int limiterGroups = 8;           // control intervals per true-peak tile
+inline constexpr double crestRelease2 = 0.00045, crestRelease7 = 0.0035;
+inline constexpr double bodyAttack2 = 0.008, bodyAttack7 = 0.005;
+inline constexpr double bodyRelease2 = 0.024, bodyRelease7 = 0.055;
+inline constexpr double broadPreviewShare7 = 0.25;
+inline constexpr double guardRelease2 = 0.002, guardRelease7 = 0.032;
 inline constexpr double emergencyReleaseSeconds = 0.020; // unannounced output-time ceiling edits
-inline constexpr double clipBlendStart = 0.80;     // top fifth moves towards sample clipping
 
 static_assert(peakTaps >= shortPeakTaps && shortPeakTaps >= 2 && peakTaps % 2 == 0 && shortPeakTaps % 2 == 0);
 static_assert(peakPhases >= 2 && pastHops >= previewHops && previewHops >= 1 && meterHops >= 1 && limiterPreviewTiles >= 0);
 static_assert(auditoryBands >= 2 && spectrumSeconds > 0.0 && spectrumUpdateSeconds > 0.0);
 static_assert(spectralAttackSeconds > 0.0 && spectralReleaseSeconds > 0.0 && spectralReferenceSeconds > 0.0);
 static_assert(onsetStableLu > 0.0 && spectralLimitDb >= 0.0 && spectralDeadbandDb >= 0.0);
-static_assert(clipBlendStart >= 0.0 && clipBlendStart < 1.0 && peakReserveDb >= 0.0);
+static_assert(limiterPreviewTiles >= 1 && peakTaps >= limiterGroups && peakReserveDb >= 0.0);
 }

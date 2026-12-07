@@ -64,12 +64,26 @@ private:
     Filtered filter(const Shares*, const Phases* kernel, int length) const noexcept;
     void render(std::int64_t n) noexcept;
 
+    // One existing preview tile stages audio while adjacent short peak groups
+    // establish continuous gain anchors. Lane 2 follows the linked stereo peak.
+    static constexpr int groups = tuning::limiterGroups;
+    using Depth = std::array<double, 3>;
+    struct GroupPosition { int group; double fraction; bool last; };
+    struct Ballistics { double crest, attack, release; };
+    void observe(const AudioPoint&, int node, bool groupEnd) noexcept;
+    std::vector<GroupPosition> positions;
+    std::vector<AudioPoint> pending;
+    std::array<Depth, 2 * groups> depthAnchors {};
+    Pair demand {}, previousDemand {};
+    Depth crest {}, body {};
+    Ballistics shortResponse {}, longResponse {};
+
     std::array<Kernel, 2> kernels;
     std::array<Scan, 2> scans;
     std::array<Tile, count> tiles;
     std::vector<Output> ready;
-    Ramp clipEnabled;
-    double tileSeconds = 0.0, reserve = 1.0, lastCeiling = 1.0;
+    Ramp envelopeEnabled;
+    double tileSeconds = 0.0, reserve = 1.0;
     int size = 0, channels = 0, pos = 0, fadeSamples = 1;
     std::int64_t index = 0, bulkEnd = 0;
     bool bulk = false;

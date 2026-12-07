@@ -29,6 +29,17 @@ void PeakLimiter::prepare(double rate, int channelCount, int tileSamples)
     tileSeconds = size / rate;
     reserve = fromDb(-tuning::peakReserveDb);
     fadeSamples = std::max(1, static_cast<int>(std::lround(rate * tuning::automationSeconds)));
+    pending.resize(size);
+    positions.resize(size);
+    for (int group = 0; group < groups; ++group)
+    {
+        const int first = group * size / groups, end = (group + 1) * size / groups;
+        for (int i = first; i < end; ++i)
+            positions[i] = { group, static_cast<double>(i-first)/(end-first), i+1 == end };
+    }
+    const auto amount = [&](double seconds) { return -std::expm1(-tileSeconds / (groups * seconds)); };
+    shortResponse = { amount(tuning::crestRelease2), amount(tuning::bodyAttack2), amount(tuning::bodyRelease2) };
+    longResponse = { amount(tuning::crestRelease7), amount(tuning::bodyAttack7), amount(tuning::bodyRelease7) };
     // Fractional-delay, Blackman-windowed sinc. Each phase has unity DC gain.
     kernels[0].weights.resize(tuning::peakTaps);
     kernels[1].weights.resize(tuning::shortPeakTaps);
@@ -98,41 +109,72 @@ void PeakLimiter::reset() noexcept
         scan.skippedCross = scan.skippedInside = 0.0;
     }
     bulk = false;
-    bulkEnd = index = 0; pos = 0; lastCeiling = 1.0;
-    clipEnabled.set(0.0, 1, true);
+    bulkEnd = index = 0; pos = 0;
+    std::fill(pending.begin(), pending.end(), AudioPoint {});
+    depthAnchors = {};
+    demand = previousDemand = {};
+    crest = body = {};
+    envelopeEnabled.set(0.0, 1, true);
 }
 
-PeakLimiter::Output PeakLimiter::push(const AudioPoint& input) noexcept
+void PeakLimiter::observe(const AudioPoint& input, int node, bool groupEnd) noexcept
+{
+    if (input.ceiling > 0.0f)
+    {
+        const double ceiling = input.ceiling * reserve;
+        for (int ch = 0; ch < channels; ++ch)
+            demand[ch] = std::max(demand[ch], 1.0 - safeGain(std::abs(input.audio[ch]), ceiling));
+    }
+    if (!groupEnd) return;
+
+    // The two surrounding anchors see every crest in their common interval.
+    // Isolated excursions charge the fast envelope. Repeated ones build a
+    // slower floor and avoid recovering on every bass cycle or drum hit.
+    const double speed = input.limiterSpeed;
+    const auto blend = [speed](double a, double b) { return a + speed*(b-a); };
+    const double fall = blend(shortResponse.crest, longResponse.crest);
+    const double attack = blend(shortResponse.attack, longResponse.attack);
+    const double release = blend(shortResponse.release, longResponse.release);
+    const double left = std::max(previousDemand[0], demand[0]);
+    const double right = std::max(previousDemand[1], demand[1]);
+    const Depth required { left, right, std::max(left, right) };
+    for (int lane = 0; lane < 3; ++lane)
+    {
+        crest[lane] = std::max(required[lane], crest[lane]*(1.0-fall));
+        body[lane] += (crest[lane] > body[lane] ? attack : release)*(crest[lane]-body[lane]);
+        // Leave part of a long-response event to the broader preview ramp.
+        depthAnchors[node][lane] = (1.0-tuning::broadPreviewShare7*speed)*std::max(crest[lane], body[lane]);
+    }
+    previousDemand = demand;
+    demand = {};
+}
+
+PeakLimiter::Output PeakLimiter::push(const AudioPoint& incoming) noexcept
 {
     if (pos == 0) bulk = index < bulkEnd;
     const Output result = ready[pos];
     auto& t = at(index);
     auto& s = t.points[pos];
+    const auto& location = positions[pos];
+    const int node = static_cast<int>(index % 2)*groups + location.group;
+    observe(incoming, node, location.last);
+    const auto& leftDepth = depthAnchors[(node + groups) % (2*groups)];
+    const auto& rightDepth = depthAnchors[(node + groups + 1) % (2*groups)];
+    const auto& input = pending[pos];
     const bool enabled = input.ceiling > 0.0f;
-    if (enabled)
-    {
-        lastCeiling = input.ceiling * reserve;
-        t.ceiling = std::min(t.ceiling, lastCeiling);
-    }
-    clipEnabled.set(enabled ? 1.0 : 0.0, fadeSamples);
-    const double x = std::clamp((input.limiterSpeed - tuning::clipBlendStart)
-                              / (1.0 - tuning::clipBlendStart), 0.0, 1.0);
-    const double mix = clipEnabled.next() * x * x * (3.0 - 2.0*x);
-    const double peak = std::max(std::abs(input.audio[0]), std::abs(input.audio[1]));
+    if (enabled) t.ceiling = std::min(t.ceiling, input.ceiling * reserve);
+    envelopeEnabled.set(enabled ? 1.0 : 0.0, fadeSamples);
+    const double mix = envelopeEnabled.next();
     s.before = input.audio;
     s.history = input.history;
     s.independence = input.stereoIndependence;
-    const double linkedClip = mix > 0.0 ? safeGain(peak, lastCeiling) : 1.0;
     const double u = static_cast<double>(pos) / size;
     for (int ch = 0; ch < channels; ++ch)
     {
-        s.audio[ch] = input.audio[ch];
-        if (mix > 0.0)
-        {
-            const double separate = safeGain(std::abs(input.audio[ch]), lastCeiling);
-            const double clip = (1.0 - s.independence)*linkedClip + s.independence*separate;
-            s.audio[ch] = static_cast<float>(input.audio[ch] * ((1.0 - mix) + mix * clip));
-        }
+        const double left = leftDepth[2] + s.independence*(leftDepth[ch]-leftDepth[2]);
+        const double rightDepthCh = rightDepth[2] + s.independence*(rightDepth[ch]-rightDepth[2]);
+        const double depth = left + location.fraction*(rightDepthCh-left);
+        s.audio[ch] = static_cast<float>(input.audio[ch] * (1.0 - mix*depth));
         const double right = s.audio[ch] * u;
         t.parts[ch][pos] = { s.audio[ch] - right, right };
         if (pos > 0)
@@ -141,6 +183,7 @@ PeakLimiter::Output PeakLimiter::push(const AudioPoint& input) noexcept
         t.peak = std::max(t.peak, t.channelPeak[ch]);
     }
     t.speed += input.limiterSpeed;
+    pending[pos] = incoming;
     t.independence += s.independence;
     ++pos;
     if (pos == size || (!bulk && pos % tuning::limiterSliceSamples == 0))
@@ -372,21 +415,20 @@ void PeakLimiter::finishTile() noexcept
     auto& next = at(index + 1);
     next.bound.fill(1.0);
     applyBounds(at(index - 1), at(index), next);
-    // Future FIR support is now complete for index-1. The extra preview is
-    // exclusively for smoother limiting; it never changes reported latency.
-    const auto final = index - 1 - tuning::limiterPreviewTiles;
+    // One preview tile was already used to establish the short gain anchors.
+    constexpr int remainingPreview = tuning::limiterPreviewTiles - 1;
+    const auto final = index - 1 - remainingPreview;
     if (final < 0) return;
     auto& t = at(final);
-    const double slow = std::clamp(1.0 - t.speed, 0.0, 1.0);
     Pair allowed = t.bound;
-    const double span = 1.0 + tuning::limiterPreviewTiles * slow;
+    const double span = 1.0 + remainingPreview * t.speed;
     for (int ahead = 1; ahead < span; ++ahead)
     {
         const double influence = 1.0 - ahead / span;
         for (int ch = 0; ch < channels; ++ch)
             allowed[ch] = std::min(allowed[ch], 1.0 - influence * (1.0 - at(final + ahead).bound[ch]));
     }
-    double tau = tileSeconds * std::expm1(slow * std::log1p(tuning::slowLimiterReleaseSeconds / tileSeconds));
+    double tau = tuning::guardRelease2 + t.speed*(tuning::guardRelease7-tuning::guardRelease2);
     if (t.ceiling == infinity) tau = std::min(tau, tuning::automationSeconds / 3.0);
     const double recovery = tau > 0.0 ? -std::expm1(-tileSeconds / tau) : 1.0;
     const auto released = [recovery](double bound, double last)
