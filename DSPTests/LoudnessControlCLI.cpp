@@ -60,7 +60,7 @@ struct Options
     double pitchGain = 1.0;
     double bweTarget = -1.0;
     std::array<float, params::dials.size()> dials {};
-    std::array<bool, params::toggles.size()> toggles {};
+    std::array<float, params::toggles.size()> toggles {};
     std::array<float, params::speedControls.size()> speeds {};
 };
 
@@ -103,6 +103,11 @@ bool readBool(const std::string& flag, const juce::String& value)
 
 bool setParameter(Options& options, const std::string& flag, const juce::String& value)
 {
+    if (flag == "--dry-mix") // Legacy command line syntax.
+    {
+        options.dials[static_cast<std::size_t>(params::DialId::wetMix)] = 100.0f - static_cast<float>(readNumber(flag, value, 0.0, 100.0));
+        return true;
+    }
     for (std::size_t i = 0; i < params::dials.size(); ++i)
     {
         const auto& spec = params::dials[i];
@@ -113,7 +118,9 @@ bool setParameter(Options& options, const std::string& flag, const juce::String&
     for (std::size_t i = 0; i < params::toggles.size(); ++i)
     {
         if (flag != flagFor(params::toggles[i].id)) continue;
-        options.toggles[i] = readBool(flag, value);
+        const auto& spec = params::toggles[i];
+        options.toggles[i] = spec.isPercent && !value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false")
+            ? static_cast<float>(0.01*readNumber(flag, value, 0.0, 100.0)) : (readBool(flag, value) ? 1.0f : 0.0f);
         return true;
     }
     for (std::size_t i = 0; i < params::speedControls.size(); ++i)
@@ -194,7 +201,9 @@ void printHelp()
         std::cout << "  " << flagFor(spec.id) << " " << spec.minimum << ".." << spec.maximum << " "
                   << spec.units << " (default " << spec.defaultValue << ")\n";
     for (const auto& spec : params::toggles)
-        std::cout << "  " << flagFor(spec.id) << " BOOL (default " << spec.defaultValue << ")\n";
+        if (spec.isPercent)
+            std::cout << "  " << flagFor(spec.id) << " 0..100 % (default " << (spec.defaultValue ? 100 : 0) << ")\n";
+        else std::cout << "  " << flagFor(spec.id) << " BOOL (default " << spec.defaultValue << ")\n";
     for (const auto& spec : params::speedControls)
     {
         std::cout << "  " << flagFor(spec.id);

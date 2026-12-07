@@ -13,8 +13,6 @@ namespace
 {
 constexpr auto& sidechainSpec = loudness::parameters::spec(loudness::parameters::ToggleId::sidechain);
 
-constexpr auto& generatorSpec = loudness::parameters::spec(loudness::parameters::ToggleId::bandwidthExtension);
-
 std::unique_ptr<juce::RangedAudioParameter> makeSpeedParameter(const loudness::parameters::SpeedSpec& spec)
 {
     using namespace loudness::parameters;
@@ -64,7 +62,6 @@ LoudnessControlAudioProcessor::LoudnessControlAudioProcessor()
                 juce::ParameterID { spec.id, spec.versionHint }, spec.name, spec.defaultValue);
         };
         editorOnlySidechain = makePrivateToggle(sidechainSpec);
-        editorOnlyBandwidthExtension = makePrivateToggle(generatorSpec);
     }
     for (std::size_t i = 0; i < speedParameters.size(); ++i)
     {
@@ -103,7 +100,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout LoudnessControlAudioProcesso
         for (const auto& spec : loudness::parameters::toggles)
         {
             if ((spec.versionHint >= 3) != newGeneration) continue;
-            if (!publishOptionalToggles && (&spec == &sidechainSpec || &spec == &generatorSpec)) continue;
+            if (!publishOptionalToggles && &spec == &sidechainSpec) continue;
+            if (spec.isPercent)
+            {
+                layout.add(std::make_unique<juce::AudioParameterFloat>(
+                    juce::ParameterID { spec.id, spec.versionHint }, spec.name,
+                    juce::NormalisableRange<float> { 0.0f, 100.0f },
+                    spec.defaultValue ? 100.0f : 0.0f, juce::AudioParameterFloatAttributes().withLabel("%")));
+                continue;
+            }
             layout.add(std::make_unique<juce::AudioParameterBool>(
                 juce::ParameterID { spec.id, spec.versionHint },
                 spec.name, spec.defaultValue));
@@ -123,9 +128,9 @@ loudness::parameters::Values LoudnessControlAudioProcessor::getParameterValues()
     };
     const auto toggle = [this](ToggleId id) noexcept
     {
-        if (id == ToggleId::sidechain && editorOnlySidechain) return editorOnlySidechain->get();
-        if (id == ToggleId::bandwidthExtension && editorOnlyBandwidthExtension) return editorOnlyBandwidthExtension->get();
-        return rawToggles[static_cast<std::size_t>(id)]->load(std::memory_order_relaxed) >= 0.5f;
+        if (id == ToggleId::sidechain && editorOnlySidechain) return editorOnlySidechain->get() ? 1.0f : 0.0f;
+        const float value = rawToggles[static_cast<std::size_t>(id)]->load(std::memory_order_relaxed);
+        return spec(id).isPercent ? 0.01f*value : value;
     };
     const auto lane = [this](SpeedId id)
     {
@@ -332,7 +337,7 @@ void LoudnessControlAudioProcessor::getStateInformation (juce::MemoryBlock& dest
 {
     auto state = parameters.copyState();
     if (editorOnlySidechain) state.appendChild(toggleState(sidechainSpec, editorOnlySidechain->get()), nullptr);
-    if (editorOnlyBandwidthExtension) state.appendChild(toggleState(generatorSpec, editorOnlyBandwidthExtension->get()), nullptr);
+    state.setProperty("continuousControls", 1, nullptr);
     for (std::size_t i = 0; i < privateSpeed.size(); ++i)
         if (auto* p = privateSpeed[i].get())
         {
@@ -351,6 +356,24 @@ void LoudnessControlAudioProcessor::setStateInformation (const void* data, int s
         if (xml->hasTagName(parameters.state.getType().toString()))
         {
             auto saved = juce::ValueTree::fromXml(*xml);
+            if (!saved.hasProperty("continuousControls"))
+                for (const auto& spec : loudness::parameters::toggles)
+                    if (spec.isPercent)
+                    {
+                        auto child = saved.getChildWithProperty("id", spec.id);
+                        if (child.isValid())
+                            child.setProperty("value", static_cast<float>(child.getProperty("value")) >= 0.5f ? 100.0f : 0.0f, nullptr);
+                    }
+            const auto& wet = loudness::parameters::spec(loudness::parameters::DialId::wetMix);
+            if (auto dry = saved.getChildWithProperty("id", "dryMix"); dry.isValid())
+            {
+                if (!saved.getChildWithProperty("id", wet.id).isValid())
+                {
+                    dry.setProperty("id", wet.id, nullptr);
+                    dry.setProperty("value", 100.0f-static_cast<float>(dry.getProperty("value")), nullptr);
+                }
+                else saved.removeChild(dry, nullptr);
+            }
             if (!saved.getChildWithProperty("id", sidechainSpec.id).isValid())
                 saved.appendChild(toggleState(sidechainSpec, sidechainSpec.defaultValue), nullptr);
             // Older sessions have no nodes for the new lanes. Restore their
@@ -364,7 +387,18 @@ void LoudnessControlAudioProcessor::setStateInformation (const void* data, int s
                 saved.appendChild(node, nullptr);
             };
             for (const auto& spec : loudness::parameters::dials) ensureDefault(spec);
-            for (const auto& spec : loudness::parameters::toggles) ensureDefault(spec);
+            for (const auto& spec : loudness::parameters::toggles)
+            {
+                const bool missing = !saved.getChildWithProperty("id", spec.id).isValid();
+                if (missing && spec.isPercent)
+                {
+                    auto node = toggleState(spec, spec.defaultValue);
+                    node.setProperty("value", spec.defaultValue ? 100.0f : 0.0f, nullptr);
+                    saved.appendChild(node, nullptr);
+                }
+                else ensureDefault(spec);
+            }
+            saved.setProperty("continuousControls", 1, nullptr);
             const auto restorePrivateToggle = [&saved](const auto& spec, auto* parameter)
             {
                 if (parameter == nullptr) return;
@@ -373,7 +407,6 @@ void LoudnessControlAudioProcessor::setStateInformation (const void* data, int s
                 saved.removeChild(child, nullptr);
             };
             restorePrivateToggle(sidechainSpec, editorOnlySidechain.get());
-            restorePrivateToggle(generatorSpec, editorOnlyBandwidthExtension.get());
             for (std::size_t i = 0; i < speedParameters.size(); ++i)
             {
                 auto& p = *speedParameters[i];

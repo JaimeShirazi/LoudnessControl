@@ -100,7 +100,7 @@ protected:
         rightButtons.push_back({ createButton(buttonStyle), width });
     }
 
-    juce::Button* getHeaderLeftButton(std::size_t index = 0) const
+    HeaderButton* getHeaderLeftButton(std::size_t index = 0) const
     {
         return index < leftButtons.size() ? leftButtons[index].get() : nullptr;
     }
@@ -269,6 +269,52 @@ public:
                 setToggleState(s.initiallyOn, juce::dontSendNotification);
         }
 
+        ~HeaderButton() override
+        {
+            endAmountDrag();
+            if (amountEditor) amountEditor->onFocusLost = nullptr;
+        }
+
+        void bindAmount(juce::RangedAudioParameter& parameter, std::function<void()> changed = {})
+        {
+            setClickingTogglesState(false);
+            setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
+            amountAttachment = std::make_unique<juce::ParameterAttachment>(parameter,
+                [this, changed = std::move(changed)](float value)
+                {
+                    amount = juce::jlimit(0.0f, 100.0f, value);
+                    setToggleState(amount > 0.0f, juce::dontSendNotification);
+                    if (auto* parent = getParentComponent()) parent->repaint(getBounds().expanded(9));
+                    repaint();
+                    if (changed) changed();
+                }, nullptr);
+            onClick = [this] { amountAttachment->setValueAsCompleteGesture(amount > 0.0f ? 0.0f : 100.0f); };
+            amountAttachment->sendInitialUpdate();
+
+            amountEditor = std::make_unique<juce::TextEditor>();
+            amountEditor->setName(style.name + " amount");
+            amountEditor->setTitle(style.name + " amount");
+            amountEditor->setFont(fonts.make(14.0f));
+            amountEditor->setJustification(juce::Justification::centred);
+            amountEditor->setIndents(1, 0);
+            amountEditor->setBorder(juce::BorderSize<int>(1));
+            amountEditor->setInputRestrictions(8, "0123456789.");
+            amountEditor->setKeyboardType(juce::TextInputTarget::decimalKeyboard);
+            amountEditor->setColour(juce::TextEditor::backgroundColourId, colours::plot);
+            amountEditor->setColour(juce::TextEditor::textColourId, style.accent);
+            amountEditor->setColour(juce::TextEditor::focusedOutlineColourId, style.accent);
+            amountEditor->onReturnKey = [this] { finishAmountEdit(true); };
+            amountEditor->onEscapeKey = [this] { finishAmountEdit(false); };
+            amountEditor->onFocusLost = [this] { finishAmountEdit(true); };
+            addChildComponent(*amountEditor);
+            resized();
+        }
+
+        void resized() override
+        {
+            if (amountEditor) amountEditor->setBounds(getFaceBounds().toNearestInt());
+        }
+
         void setAccent(juce::Colour colour)
         {
             if (style.accent == colour) return;
@@ -292,18 +338,54 @@ public:
         {
             if (!isEnabled() || pressSource || (e.source.isMouse() && !e.mods.isLeftButtonDown())) return;
             pressSource = e.source;
+            if (amountAttachment)
+            {
+                if (e.getNumberOfClicks() == 1) amountBeforeClick.reset();
+                amountAtPress = amount;
+                grabKeyboardFocus();
+                repaint();
+                return;
+            }
             juce::Button::mouseDown(e);
         }
 
         void mouseDrag(const juce::MouseEvent& e) override
         {
-            if (pressSource && *pressSource == e.source) juce::Button::mouseDrag(e);
+            if (!pressSource || *pressSource != e.source) return;
+            if (!amountAttachment) { juce::Button::mouseDrag(e); return; }
+            if (amountEditor->isVisible()) return;
+            const float distance = static_cast<float>(e.getDistanceFromDragStartY());
+            if (!amountDragging && std::abs(distance) >= 3.0f)
+            {
+                amountBeforeClick.reset();
+                amountDragging = true;
+                amountAttachment->beginGesture();
+            }
+            if (amountDragging)
+                amountAttachment->setValueAsPartOfGesture(juce::jlimit(0.0f, 100.0f, amountAtPress - distance));
         }
 
         void mouseUp(const juce::MouseEvent& e) override
         {
             if (!pressSource || *pressSource != e.source) return;
             pressSource.reset();
+            if (amountAttachment)
+            {
+                const bool dragged = amountDragging;
+                endAmountDrag();
+                repaint();
+                if (!dragged && getLocalBounds().toFloat().contains(e.position))
+                {
+                    if (e.getNumberOfClicks() >= 2) editAmount();
+                    else
+                    {
+                        // Keep the original amount in case the next click opens the editor.
+                        amountBeforeClick = amount;
+                        onClick();
+                    }
+                }
+                return;
+            }
             // Preserve native click/toggle dispatch; cancel a release outside the hit area.
             if (!getLocalBounds().toFloat().contains(e.position)) juce::Button::mouseDrag(e);
             juce::Button::mouseUp(e);
@@ -311,7 +393,9 @@ public:
 
         void enablementChanged() override
         {
-            if (!isEnabled()) pressSource.reset();
+            if (!isEnabled()) { pressSource.reset(); amountBeforeClick.reset(); endAmountDrag(); finishAmountEdit(false); }
+            setMouseCursor(isEnabled() && amountAttachment ? juce::MouseCursor::UpDownResizeCursor
+                                                          : juce::MouseCursor::NormalCursor);
             juce::Button::enablementChanged();
         }
 
@@ -333,40 +417,52 @@ public:
             const auto area = getFaceBounds();
             if (area.isEmpty()) return;
             const auto radius = getFaceRadius(area);
-            const bool active = style.mode == ButtonMode::latching && getToggleState();
-            const auto fill = active ? style.accent.withAlpha(down ? 0.35f : highlighted ? 0.24f : 0.16f)
-                                     : colours::background.withAlpha(down ? 0.95f : highlighted ? 0.65f : 0.35f);
-            const auto outline = active ? style.accent.withAlpha(0.45f)
-                                        : colours::border.withAlpha(0.50f);
+            const float fillAmount = getFillAmount();
+            down |= amountAttachment != nullptr && pressSource.has_value();
 
             // A gently lit surface, with the same overhead light as the panel.
-            const auto top = fill.interpolatedWith(juce::Colours::white.withAlpha(fill.getFloatAlpha()),
-                                                   buttonFaceLight);
-            const juce::ColourGradient face(top, area.getCentreX(), area.getY(),
-                                            fill.darker(buttonFaceShade), area.getCentreX(), area.getBottom(), false);
-            g.setGradientFill(face);
-            g.fillRoundedRectangle(area, radius);
-            g.setColour(outline);
-            g.drawRoundedRectangle(area.reduced(0.5f), juce::jmax(0.0f, radius - 0.5f), 1.0f);
+            const auto paintFace = [&](juce::Colour fill, juce::Colour outline)
+            {
+                const auto top = fill.interpolatedWith(juce::Colours::white.withAlpha(fill.getFloatAlpha()),
+                                                       buttonFaceLight);
+                g.setGradientFill({ top, area.getCentreX(), area.getY(),
+                                    fill.darker(buttonFaceShade), area.getCentreX(), area.getBottom(), false });
+                g.fillRoundedRectangle(area, radius);
+                g.setColour(outline);
+                g.drawRoundedRectangle(area.reduced(0.5f), juce::jmax(0.0f, radius - 0.5f), 1.0f);
+            };
+            if (fillAmount < 1.0f)
+                paintFace(colours::background.withAlpha(down ? 0.95f : highlighted ? 0.65f : 0.35f),
+                          colours::border.withAlpha(0.50f));
+            if (fillAmount > 0.0f)
+            {
+                juce::Graphics::ScopedSaveState save(g);
+                if (fillAmount < 1.0f)
+                {
+                    juce::Path clip;
+                    clip.addRectangle(area.withTop(area.getBottom()-fillAmount*area.getHeight()));
+                    g.reduceClipRegion(clip);
+                }
+                paintFace(style.accent.withAlpha(down ? 0.35f : highlighted ? 0.24f : 0.16f),
+                          style.accent.withAlpha(0.45f));
+            }
 
             // The bevel and inward scatter share the button's reflection colour.
             // The outward scatter is painted independently by the group.
             if (ensureLightingMasks(g))
             {
-                const auto reflection = active
-                    ? juce::Colours::white.interpolatedWith(style.accent, buttonActiveReflectionTint)
-                    : juce::Colours::white;
+                const auto reflection = juce::Colours::white.interpolatedWith(style.accent, fillAmount*buttonActiveReflectionTint);
                 g.setColour(reflection);
                 g.drawImage(bevelMask, lightingBounds, juce::RectanglePlacement::stretchToFit, true);
             }
             if (hasKeyboardFocus(false))
             {
-                g.setColour(active ? style.accent.withAlpha(0.90f) : colours::text.withAlpha(0.95f));
+                g.setColour(colours::text.withAlpha(0.95f).interpolatedWith(style.accent.withAlpha(0.90f), fillAmount));
                 g.drawRoundedRectangle(area.reduced(0.5f), juce::jmax(0.0f, radius - 0.5f), 1.0f);
             }
-            g.setColour(active ? style.accent : colours::text.withAlpha(
-                style.mode == ButtonMode::latching ? (style.icon.isEmpty() ? 0.80f : 0.55f) : 1.0f));
-            const auto& icon = active && !activeIcon.isEmpty() ? activeIcon : style.icon;
+            g.setColour(colours::text.withAlpha(style.mode == ButtonMode::latching
+                ? (style.icon.isEmpty() ? 0.80f : 0.55f) : 1.0f).interpolatedWith(style.accent, fillAmount));
+            const auto& icon = fillAmount > 0.0f && !activeIcon.isEmpty() ? activeIcon : style.icon;
             if (!icon.isEmpty())
                 g.fillPath(icon, icon.getTransformToScaleToFit(area.reduced(8.0f), true));
             else
@@ -380,14 +476,43 @@ public:
         void paintExteriorLighting(juce::Graphics& g)
         {
             if (!isVisible() || !ensureLightingMasks(g)) return;
-            const bool active = style.mode == ButtonMode::latching && getToggleState();
-            g.setColour(active
-                ? juce::Colours::white.interpolatedWith(style.accent, buttonActiveExteriorTint)
-                : juce::Colours::white);
+            g.setColour(juce::Colours::white.interpolatedWith(style.accent, getFillAmount()*buttonActiveExteriorTint));
             g.drawImage(exteriorMask, lightingBounds, juce::RectanglePlacement::stretchToFit, true);
         }
 
     private:
+        float getFillAmount() const noexcept
+        {
+            return amountAttachment ? amount*0.01f : (style.mode == ButtonMode::latching && getToggleState() ? 1.0f : 0.0f);
+        }
+
+        void endAmountDrag()
+        {
+            if (!amountDragging) return;
+            amountDragging = false;
+            amountAttachment->endGesture();
+        }
+
+        void editAmount()
+        {
+            const auto prior = std::exchange(amountBeforeClick, std::nullopt);
+            const float editValue = prior.value_or(amount);
+            if (prior) amountAttachment->setValueAsCompleteGesture(editValue);
+            amountEditor->setText(juce::String(editValue, 1), false);
+            amountEditor->setVisible(true);
+            amountEditor->grabKeyboardFocus();
+            amountEditor->selectAll();
+        }
+
+        void finishAmountEdit(bool commit)
+        {
+            if (!amountEditor || !amountEditor->isVisible()) return;
+            const auto text = amountEditor->getText().trim();
+            amountEditor->setVisible(false);
+            if (commit && text.containsAnyOf("0123456789"))
+                amountAttachment->setValueAsCompleteGesture(juce::jlimit(0.0f, 100.0f, text.getFloatValue()));
+        }
+
         juce::Rectangle<float> getFaceBounds() const { return getLocalBounds().toFloat().reduced(3.0f); }
 
         static float getFaceRadius(juce::Rectangle<float> area)
@@ -523,6 +648,11 @@ public:
         juce::Path activeIcon;
         const Fonts& fonts;
         std::optional<juce::MouseInputSource> pressSource;
+        std::unique_ptr<juce::ParameterAttachment> amountAttachment;
+        std::unique_ptr<juce::TextEditor> amountEditor;
+        float amount = 0.0f, amountAtPress = 0.0f;
+        std::optional<float> amountBeforeClick;
+        bool amountDragging = false;
         bool lastExteriorActive = false;
     };
 

@@ -269,14 +269,14 @@ void SpectralBalance::setParameters(const parameters::Values& p) noexcept
     directWeight = smooth((amount - 0.75)/0.25) * smooth((speed - 0.75)/0.25);
     if constexpr (tuning::enableBandwidthExtension)
     {
-        generatorWanted = p.bandwidthExtension;
-        generatorMix.set(generatorWanted ? 1.0 : 0.0, fadeSamples, !running);
+        generatorWanted = p.bandwidthExtension > 0.0f;
+        generatorMix.set(std::clamp(static_cast<double>(p.bandwidthExtension), 0.0, 1.0), fadeSamples, !running);
     }
     const bool active = amount > 0.0 || (tuning::enableBandwidthExtension && generatorWanted);
     if (active) running = true;
     if (!running) return;
     // With the gate disabled, use a conservative target-relative floor for learning EQ.
-    const double threshold = p.silenceEnabled ? std::min(p.silence, p.target) : std::max(-95.0, p.target - 52.0);
+    const double threshold = blend(std::max(-95.0, p.target - 52.0), std::min(p.silence, p.target), p.silenceAmount);
     gatePower = std::pow(10.0, (threshold + 0.691) / 10.0);
     enable.set(active ? 1.0 : 0.0, fadeSamples);
 }

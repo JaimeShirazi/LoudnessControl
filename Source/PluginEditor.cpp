@@ -50,8 +50,6 @@ LoudnessControlAudioProcessorEditor::LoudnessControlAudioProcessorEditor (Loudne
 {
     if (auto* localSidechain = p.getEditorOnlySidechain())
         view.bindEditorOnlySidechain(*localSidechain);
-    if (auto* generator = p.getEditorOnlyBandwidthExtension())
-        view.bindEditorOnlyBandwidthExtension(*generator);
     view.bindSpeedControls(p.getSpeedParameters());
     auto& delta = view.getDeltaButton();
     delta.setToggleState(p.isDeltaMonitoringEnabled(), juce::dontSendNotification);

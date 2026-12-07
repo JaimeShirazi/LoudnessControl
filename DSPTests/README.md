@@ -19,7 +19,7 @@ $cli = ".\build\cmake\windows\DSPTests\Release\LoudnessControlCLI.exe"
     --silence-enabled false --limiter-enabled false --bandwidth-extension false
 ```
 
-Pass each option and value as separate arguments. Quote paths containing spaces. Parameter names use the plugin IDs in kebab-case. Use plain numbers in the units shown by `--help`, booleans as `true` or `false` (or `1` or `0`), and `shared` or `-1` for an inherited directional speed. Omitted parameters use plugin defaults, including link settings. For example, set `--limiter-speed-linked false` to use an independent `--limiter-speed` value.
+Pass each option and value as separate arguments. Quote paths containing spaces. Parameter names use the plugin IDs in kebab-case. Use plain numbers in the units shown by `--help`, booleans as `true` or `false` (or `1` or `0`), and `shared` or `-1` for an inherited directional speed. Omitted parameters use plugin defaults, including link settings. Wet Mix, Limit, BWE and Silence take 0–100 percentages. The former toggles still accept `true` and `false` as endpoints. The legacy `--dry-mix` CLI option sets the complement of `--wet-mix`.
 
 An external key requires `--sidechain true --sidechain-input "path/to/key.wav"`. The key can be mono or stereo and must match the input sample rate and frame count. Use `--delta-monitoring true` to render the plugin's delta audition. The default block size is 512 frames. A successful render is silent and returns 0. Argument errors return 2, and file or processing errors return 1.
 

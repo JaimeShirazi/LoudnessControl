@@ -89,7 +89,7 @@ public:
 
         for (std::size_t i = 0; i < parameters::dials.size(); ++i)
         {
-            if (i == static_cast<size_t>(DialId::dryMix) || i == static_cast<size_t>(DialId::limiterSpeed)) continue;
+            if (i == static_cast<size_t>(DialId::wetMix) || i == static_cast<size_t>(DialId::limiterSpeed)) continue;
             const auto& spec = parameters::dials[i];
             auto& dial = getDial(static_cast<DialId>(i));
             ControlHelp::describe(dial, helpText::dials[i]);
@@ -98,23 +98,18 @@ public:
             dialAttachments[i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
                 state, spec.id, dial.getSlider());
         }
-        attachToggle(state, parameters::ToggleId::silenceEnabled, getSilenceButton());
+        const auto refresh = [this] { refreshDependentControls(); };
+        getSilenceButton().bindAmount(*state.getParameter(parameters::spec(parameters::ToggleId::silenceEnabled).id), refresh);
         attachToggle(state, parameters::ToggleId::silenceCompressLinked, getSilenceLinkButton());
-        dryMixAttachment = std::make_unique<juce::ParameterAttachment>(
-            *state.getParameter(parameters::spec(DialId::dryMix).id), [this](float v)
-            { getPowerButton().setToggleState(v < 50.0f, juce::dontSendNotification); }, nullptr);
-        dryMixAttachment->sendInitialUpdate();
-        getPowerButton().onClick = [this]
-        { dryMixAttachment->setValueAsCompleteGesture(getPowerButton().getToggleState() ? 0.0f : 100.0f); };
-        attachToggle(state, parameters::ToggleId::limiterEnabled, getLimiterButton());
+        getPowerButton().bindAmount(*state.getParameter(parameters::spec(DialId::wetMix).id));
+        getLimiterButton().bindAmount(*state.getParameter(parameters::spec(parameters::ToggleId::limiterEnabled).id), refresh);
 
         if (state.getParameter(parameters::spec(parameters::ToggleId::sidechain).id) != nullptr)
             attachToggle(state, parameters::ToggleId::sidechain, *sidechainButton);
         auto& wand = *independence.getRightButton();
         if constexpr (dsp::tuning::enableBandwidthExtension)
         {
-            if (state.getParameter(parameters::spec(parameters::ToggleId::bandwidthExtension).id))
-                attachToggle(state, parameters::ToggleId::bandwidthExtension, wand);
+            wand.bindAmount(*state.getParameter(parameters::spec(parameters::ToggleId::bandwidthExtension).id));
         }
         else
         {
@@ -175,9 +170,7 @@ public:
         upward.onValueChange = [this] { refreshLinkedSilenceDisplay(); };
 
         getSettingsButton().onClick = [this] { showSettings(true); };
-        getSilenceButton().onClick = [this] { refreshDependentControls(); };
         getSilenceLinkButton().onClick = [this] { refreshDependentControls(); };
-        getLimiterButton().onClick = [this] { refreshDependentControls(); };
        #if LOUDNESS_PROFILE
         settings.setTimingExport([&historyQueue] { copyTimings(historyQueue.timings); });
        #endif
@@ -225,12 +218,6 @@ public:
         localSidechainAttachment = bindLocalToggle(parameter, *sidechainButton);
     }
 
-    void bindEditorOnlyBandwidthExtension(juce::AudioParameterBool& parameter)
-    {
-        if constexpr (dsp::tuning::enableBandwidthExtension)
-            localBandwidthAttachment = bindLocalToggle(parameter, *independence.getRightButton());
-    }
-
     ValueDial& getDial(DialId id)
     {
         switch (id)
@@ -246,16 +233,16 @@ public:
             case DialId::silenceCompress: return silenceCompress;
             case DialId::stereoIndependence: return stereoIndependence;
             case DialId::spectralIndependence: return spectralIndependence;
-            case DialId::dryMix: break;
+            case DialId::wetMix: break;
         }
         jassertfalse;
         return target;
     }
 
-    juce::Button& getSilenceButton()    { return *silenceGroup.getLeftButton(); }
+    GroupBase::HeaderButton& getSilenceButton()    { return *silenceGroup.getLeftButton(); }
     juce::Button& getSilenceLinkButton(){ return *silenceGroup.getRightButton(); }
-    juce::Button& getLimiterButton()    { return *limit.getRightButton(); }
-    juce::Button& getPowerButton()      { return *titleBar.getLeftButton(powerButtonIndex); }
+    GroupBase::HeaderButton& getLimiterButton()    { return *limit.getRightButton(); }
+    GroupBase::HeaderButton& getPowerButton()      { return *titleBar.getLeftButton(powerButtonIndex); }
     juce::Button& getDeltaButton()      { return *titleBar.getLeftButton(deltaButtonIndex); }
     juce::Button& getHelpButton()       { return *titleBar.getRightButton(helpButtonIndex); }
     juce::Button& getSettingsButton()   { return *titleBar.getRightButton(settingsButtonIndex); }
@@ -545,7 +532,7 @@ private:
     bool speedSplit = false;
     std::unique_ptr<SpeedBinding> cutBinding, liftBinding;
     std::unique_ptr<SpeedParameter> splitAttachment;
-    std::unique_ptr<juce::ParameterAttachment> localSidechainAttachment, localBandwidthAttachment, dryMixAttachment;
+    std::unique_ptr<juce::ParameterAttachment> localSidechainAttachment;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,
                parameters::dials.size()> dialAttachments;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>,

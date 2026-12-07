@@ -20,7 +20,7 @@ namespace helpText
         "Sets gain in the silence region. Positive values add a fixed boost. Negative values attenuate toward the quiet floor.", // Silence Compress
         "Balances sustained left/right differences and adapts width. Higher values keep the bass more centred while bringing the stereo image toward a neutral spread.", // Spatial Balance
         "Adapts the tonal balance of the signal. Higher values correct more of the difference from the spectral target.", // Spectral Independence
-        "Blends the original input into the processed output. At 100% you hear the original input." // Dry Mix
+        "Blends in the processed signal. At 100% you hear the fully processed output." // Dry Mix
     }};
     inline constexpr auto delta = "Auditions the difference between the final output and the original input, including spectral and stereo changes.";
     inline constexpr auto help = "Shows help for the control you hover, tap or select. Tap again to turn help off.";

@@ -27,7 +27,7 @@ public:
     }
 
     int getPreferredHeight() const override { return headerHeight + 2 * titleBarPadding; }
-    juce::Button* getLeftButton(std::size_t index) const { return getHeaderLeftButton(index); }
+    HeaderButton* getLeftButton(std::size_t index) const { return getHeaderLeftButton(index); }
     juce::Button* getRightButton(std::size_t index) const { return getHeaderRightButton(index); }
 
 private:

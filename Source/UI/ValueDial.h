@@ -307,8 +307,7 @@ public:
     void mouseMove(const juce::MouseEvent& e) override
     {
         if (e.source.canHover())
-            setMouseCursor(isEnabled() && isOverValue(e.position)
-                ? juce::MouseCursor::IBeamCursor : juce::MouseCursor::NormalCursor);
+            setMouseCursor(isEnabled() && !split ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
     }
     void mouseExit(const juce::MouseEvent&) override
     {

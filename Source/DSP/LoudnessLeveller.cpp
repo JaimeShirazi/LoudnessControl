@@ -142,8 +142,8 @@ void LoudnessLeveller::setParameters(const parameters::Values& p, bool initialis
     balanceParameters = p;
     balanceParameters.stereoIndependence = 0.0f;
     balanceDirty = true;
-    gate = p.silenceEnabled;
-    limiterOn = p.limiterEnabled;
+    silenceAmount.set(std::clamp(static_cast<double>(p.silenceAmount), 0.0, 1.0), automationHops, initialise);
+    limiterOn = p.limiterAmount > 0.0f;
 }
 
 void LoudnessLeveller::setDetectorChannels(int count, bool initialise) noexcept
@@ -193,7 +193,7 @@ AudioPoint LoudnessLeveller::push(const Stereo& dry, const Stereo& key) noexcept
     {
         const double aim = target.next();
         current.curve = { aim, cutSpeed.next(), liftSpeed.next(), downward.next(), upward.next(),
-                          std::min(aim, threshold.next()), silence.next(), 0.0, gate };
+                          std::min(aim, threshold.next()), silence.next(), 0.0, silenceAmount.next() };
     }
 
     if (++pos == hop)
@@ -373,7 +373,7 @@ void LoudnessLeveller::finishHop() noexcept
 double LoudnessLeveller::Curve::gainFor(double level) const noexcept
 {
     return level > target ? down * (target - level)
-                          : up * (target - (gate ? std::max(level, threshold) : level));
+                          : up * (target - level - gate*std::max(0.0, threshold-level));
 }
 
 double LoudnessLeveller::Curve::quietGain(double level, double& blend) const noexcept
@@ -517,9 +517,20 @@ void LoudnessLeveller::estimate(std::int64_t n, int lane) noexcept
         if (level.peak == 0.0 && state.quietHops >= staleHops) state.valid = false;
         if (level.excluded)
         {
-            desired = p.quietGain(lufs(stabilisedPower(level, localPower(n, lane, 1, 1, false)), floorPower), quietBlend);
+            const double quietLevel = lufs(stabilisedPower(level, localPower(n, lane, 1, 1, false)), floorPower);
+            desired = p.quietGain(quietLevel, quietBlend);
             // The knee crossfades the normal threshold boost and the signed silence gain.
             quietContribution = desired - (1.0-quietBlend)*p.up*(p.target-p.threshold);
+            if (p.gate < 1.0)
+            {
+                const double ungated = p.up*(p.target-quietLevel);
+                const double dryGain = fromDb(ungated), wetGain = fromDb(desired);
+                const double combined = (1.0-p.gate)*dryGain + p.gate*wetGain;
+                const double regular = (1.0-p.gate)*dryGain + p.gate*fromDb(desired-quietContribution);
+                desired = 20.0*std::log10(combined);
+                quietContribution = 20.0*std::log10(combined/regular);
+                quietBlend *= p.gate;
+            }
         }
         else if (!state.valid) desired = quietContribution = 0.0;
     }
@@ -536,7 +547,16 @@ void LoudnessLeveller::estimate(std::int64_t n, int lane) noexcept
     state.silenceMix += follow * (quietBlend - state.silenceMix);
     level.silenceMix = p.gate ? state.silenceMix : 0.0;
     state.correctionDb = seed ? desired : state.correctionDb + follow * (desired - state.correctionDb);
-    if (p.gate && !level.excluded) liftBound = std::min(liftBound, p.up * (p.target - p.threshold));
+    if (p.gate > 0.0 && !level.excluded)
+    {
+        const double cap = p.up * (p.target - p.threshold);
+        if (p.gate == 1.0) liftBound = std::min(liftBound, cap);
+        else if (liftBound > cap)
+        {
+            const double unrestricted = std::min(liftBound, p.up*(p.target-tuning::estimatorFloorLufs));
+            liftBound = unrestricted + p.gate*(cap-unrestricted);
+        }
+    }
     state.silenceDb += follow * (quietContribution - state.silenceDb);
     const double regular = std::min(state.correctionDb - state.silenceDb, liftBound);
     state.correctionDb = std::min(state.correctionDb, liftBound);

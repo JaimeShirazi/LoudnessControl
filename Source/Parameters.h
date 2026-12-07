@@ -9,7 +9,7 @@ namespace loudness::parameters
 // Keep IDs, order, version hints and ranges stable once a plugin is released.
 // These are actual parameter units, not normalised host values.
 enum class DialId { target, speed, downward, upward, silence, pregain, limiterTarget, limiterSpeed,
-                    silenceCompress, stereoIndependence, spectralIndependence, dryMix };
+                    silenceCompress, stereoIndependence, spectralIndependence, wetMix };
 enum class ToggleId { silenceEnabled, limiterEnabled, limiterSpeedLinked, sidechain, silenceCompressLinked, bandwidthExtension };
 
 struct DialSpec
@@ -33,7 +33,7 @@ inline constexpr std::array<DialSpec, 12> dials {{
     { "silenceCompress", "Silence Compression", "%", -100.0f, 100.0f, 50.0f, 3 },
     { "stereoIndependence", "Spatial Balance", "%", 0.0f, 100.0f, 0.0f, 3 },
     { "spectralIndependence", "Spectral Independence", "%", 0.0f, 100.0f, 0.0f, 3 },
-    { "dryMix", "Dry Mix", "%", 0.0f, 100.0f, 0.0f, 3 }
+    { "wetMix", "Wet Mix", "%", 0.0f, 100.0f, 100.0f, 3 }
 }};
 
 struct ToggleSpec
@@ -42,15 +42,16 @@ struct ToggleSpec
     const char* name;
     bool defaultValue;
     int versionHint = 1;
+    bool isPercent = false;
 };
 
 inline constexpr std::array<ToggleSpec, 6> toggles {{
-    { "silenceEnabled",    "Silence Threshold Enabled", true },
-    { "limiterEnabled",    "Limiter Enabled",           true },
+    { "silenceEnabled",    "Silence Threshold Amount", true, 1, true },
+    { "limiterEnabled",    "Limiter Amount",            true, 1, true },
     { "limiterSpeedLinked", "Limiter Speed Linked",     true },
     { "sidechain",         "Sidechain",                 false, 2 },
     { "silenceCompressLinked", "Silence Compression Linked", true, 3 },
-    { "bandwidthExtension", "Generate Missing Bandwidth", true, 4 }
+    { "bandwidthExtension", "Generate Missing Bandwidth", true, 4, true }
 }};
 
 constexpr const DialSpec& spec(DialId id) noexcept { return dials[static_cast<std::size_t>(id)]; }
@@ -91,14 +92,15 @@ constexpr T effectiveSilenceCompress(T independent, T upward, bool linked) noexc
 struct Values
 {
     float target, speed, downward, upward, silence, pregain, limiterTarget, limiterSpeed;
-    bool silenceEnabled, limiterEnabled, limiterSpeedLinked;
+    float silenceAmount, limiterAmount; // 0..1
+    bool limiterSpeedLinked;
     bool sidechain = false;
     // Percentages, not normalised fractions. Silence compression is signed.
     float silenceCompress = 50.0f;
-    float stereoIndependence = 0.0f, spectralIndependence = 0.0f, dryMix = 0.0f;
+    float stereoIndependence = 0.0f, spectralIndependence = 0.0f, wetMix = 100.0f;
     bool silenceCompressLinked = true;
     bool deltaMonitoring = false;
-    bool bandwidthExtension = true;
+    float bandwidthExtension = 1.0f; // 0..1
     bool splitSpeed = false;
     float downwardSpeed = 50.0f, upwardSpeed = 50.0f;
 
@@ -118,15 +120,15 @@ Values resolveValues(ReadDial dial, ReadToggle toggle, ReadSpeed lane, bool delt
     const float lift = directionalSpeed(lane(SpeedId::lift), speed);
     const float limiterSpeed = 0.4f * (100.0f - speed);
     const float upward = dial(DialId::upward);
-    const bool silenceLinked = toggle(ToggleId::silenceCompressLinked);
+    const bool silenceLinked = toggle(ToggleId::silenceCompressLinked) >= 0.5f;
     return { target, speed, dial(DialId::downward), upward,
              effectiveSilence(dial(DialId::silence), target), dial(DialId::pregain),
              dial(DialId::limiterTarget), limiterSpeed,
              toggle(ToggleId::silenceEnabled), toggle(ToggleId::limiterEnabled), true,
-             toggle(ToggleId::sidechain),
+             toggle(ToggleId::sidechain) >= 0.5f,
              effectiveSilenceCompress(dial(DialId::silenceCompress), upward, silenceLinked),
              dial(DialId::stereoIndependence), dial(DialId::spectralIndependence),
-             dial(DialId::dryMix), silenceLinked, deltaMonitoring, toggle(ToggleId::bandwidthExtension),
+             dial(DialId::wetMix), silenceLinked, deltaMonitoring, toggle(ToggleId::bandwidthExtension),
              split, cut, lift };
 }
 }

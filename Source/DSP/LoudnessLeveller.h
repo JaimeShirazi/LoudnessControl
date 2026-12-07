@@ -44,7 +44,7 @@ private:
     struct Curve
     {
         double target, cutSpeed, liftSpeed, down, up, threshold, silence, independence;
-        bool gate;
+        double gate; // Silence amount, 0..1.
         double gainFor(double level) const noexcept;
         double quietGain(double level, double& blend) const noexcept;
     };
@@ -111,7 +111,8 @@ private:
     int keyChannels = 0, transitionLeft = 0;
     int channels = 0, hop = 0, pos = 0, automationSamples = 1, automationHops = 1;
     int staleHops = 1, acquisitionHops = 1;
-    bool gate = true, limiterOn = true;
+    Ramp silenceAmount;
+    bool limiterOn = true;
     std::int64_t index = 0;
 };
 }

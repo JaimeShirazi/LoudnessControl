@@ -65,8 +65,8 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
     leveller.setDetectorChannels(keys, firstBlock);
     leveller.setParameters(p, firstBlock);
     bypass.set(bypassed ? 1.0 : 0.0, fadeSamples, firstBlock);
-    dryMix.set(std::clamp(static_cast<double>(p.dryMix) * 0.01, 0.0, 1.0),
-               fadeSamples, firstBlock);
+    wetMix.set(std::clamp(static_cast<double>(p.wetMix) * 0.01, 0.0, 1.0), fadeSamples, firstBlock);
+    limiterMix.set(std::clamp(static_cast<double>(p.limiterAmount), 0.0, 1.0), fadeSamples, firstBlock);
     deltaMix.set(p.deltaMonitoring && !bypassed ? 1.0 : 0.0, fadeSamples, firstBlock);
     firstBlock = false;
 
@@ -99,13 +99,14 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
         for (int ch = 0; ch < channels; ++ch)
         {
             recentPeak[ch] = std::max(static_cast<double>(std::abs(wet[ch])), recentPeak[ch]*emergencyDecay);
-            const double allowed = !bypassed && p.limiterEnabled && recentPeak[ch] > guardedCeiling
+            const double allowed = !bypassed && p.limiterAmount > 0.0f && recentPeak[ch] > guardedCeiling
                                  ? guardedCeiling / recentPeak[ch] : 1.0;
             emergencyGain[ch] = std::min(allowed, 1.0 - (1.0 - emergencyGain[ch])*emergencyDecay);
             if (allowed == 1.0 && 1.0 - emergencyGain[ch] < 1.0e-12) emergencyGain[ch] = 1.0;
         }
         const double shared = std::min(emergencyGain[0], emergencyGain[1]);
-        const double dryAmount = dryMix.next();
+        const double dryAmount = 1.0 - wetMix.next();
+        const double limitAmount = limiterMix.next();
         const double monitor = deltaMix.next();
         Stereo programmeOutput {};
         double limiterGain = 1.0;
@@ -113,15 +114,18 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
         {
             const double guard = (1.0-limited.independence)*shared + limited.independence*emergencyGain[ch];
             const double gain = bypassed ? mix + (1.0 - mix)*guard : guard;
+            const double unlimited = (1.0-mix)*limited.before[ch] + mix*dry[ch];
+            const double programme = (1.0-limitAmount)*unlimited + limitAmount*wet[ch]*gain;
             if (dryAmount == 1.0) audio[ch][i] = dry[ch];
-            else if (dryAmount == 0.0) audio[ch][i] = static_cast<float>(wet[ch] * gain);
-            else audio[ch][i] = static_cast<float>((1.0 - dryAmount)*wet[ch]*gain + dryAmount*dry[ch]);
+            else audio[ch][i] = finiteFloat((1.0-dryAmount)*programme + dryAmount*dry[ch]);
 
             // Weight attenuation by the audible wet contribution. Spectral EQ
             // can change phase; dry/wet cancellation alone is not limiter activity.
             const double dryRef = std::abs(dry[ch]), before = std::abs(limited.before[ch]);
             const double reference = (1.0-dryAmount)*((1.0-mix)*before + mix*dryRef) + dryAmount*dryRef;
-            const double actual = (1.0-dryAmount)*((1.0-mix)*std::abs(limited.audio[ch]) + mix*dryRef)*gain + dryAmount*dryRef;
+            const double limitedLevel = ((1.0-mix)*std::abs(limited.audio[ch]) + mix*dryRef)*gain;
+            const double actual = (1.0-limitAmount)*reference
+                                  + limitAmount*((1.0-dryAmount)*limitedLevel + dryAmount*dryRef);
             if (actual < limiterGain * reference) limiterGain = actual / reference;
 
             // The residual includes the whole signal path and final mix. Keep

@@ -45,7 +45,7 @@ private:
     LoudnessLeveller leveller;
     PeakLimiter limiter;
     std::vector<Stereo> dryDelay;
-    Ramp bypass, dryMix, deltaMix;
+    Ramp bypass, wetMix, limiterMix, deltaMix;
     int delayPos = 0, channels = 0, fadeSamples = 1;
     std::array<double, 2> recentPeak {}, emergencyGain {1.0, 1.0};
     double emergencyDecay = 0.0, reserve = 1.0;

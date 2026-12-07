@@ -65,7 +65,6 @@ public:
     void setDeltaMonitoringEnabled(bool enabled) noexcept { deltaMonitoring.store(enabled, std::memory_order_relaxed); }
     bool isDeltaMonitoringEnabled() const noexcept { return deltaMonitoring.load(std::memory_order_relaxed); }
     juce::AudioParameterBool* getEditorOnlySidechain() noexcept { return editorOnlySidechain.get(); }
-    juce::AudioParameterBool* getEditorOnlyBandwidthExtension() noexcept { return editorOnlyBandwidthExtension.get(); }
     const auto& getSpeedParameters() const noexcept { return speedParameters; }
     loudness::dsp::HistoryQueue& getHistoryQueue() noexcept { return historyQueue; }
 
@@ -78,7 +77,7 @@ private:
     std::atomic<bool> deltaMonitoring { false };
     loudness::dsp::AudioEngine engine;
     loudness::dsp::HistoryQueue historyQueue;
-    std::unique_ptr<juce::AudioParameterBool> editorOnlySidechain, editorOnlyBandwidthExtension;
+    std::unique_ptr<juce::AudioParameterBool> editorOnlySidechain;
     std::array<std::unique_ptr<juce::RangedAudioParameter>, loudness::parameters::speedControls.size()> privateSpeed;
     std::array<juce::RangedAudioParameter*, loudness::parameters::speedControls.size()> speedParameters {};
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout(bool publishOptionalToggles);
