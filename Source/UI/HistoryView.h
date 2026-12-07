@@ -116,36 +116,9 @@ private:
         limiterArea.path.clear();
         for (auto* trace : { &audibleLine, &upwardLine, &downwardLine, &limiterLine, &quietCutLine, &quietLiftLine }) trace->clear();
         const float top = plot.getY() + 1.0f, bottom = plot.getBottom() - 1.0f;
-        juce::ColourGradient ink(rawColour(), plot.getX(), 0.0f, rawColour(), plot.getRight(), 0.0f, false);
-        juce::Colour lastColour = rawColour();
-        double lastPosition = -1.0;
-        bool varied = false;
-        const auto stop = [&](double position, juce::Colour colour)
-        {
-            if (position <= 0.0) ink.setColour(0, colour);
-            else if (position >= 1.0) ink.setColour(ink.getNumColours()-1, colour);
-            else ink.addColour(position, colour);
-        };
-        const auto colourAt = [&](float x, const history::Sample& point)
-        {
-            const double at = std::clamp(static_cast<double>((x-plot.getX()) / plot.getWidth()), 0.0, 1.0);
-            const auto colour = rawColour().interpolatedWith(colours::pregain, point.pregainMix)
-                                           .interpolatedWith(colours::silence, point.silenceMix);
-            if (lastPosition < 0.0) ink.setColour(0, colour);
-            else if (lastColour != colour)
-            {
-                varied = true;
-                stop(lastPosition, lastColour);
-                stop(at, colour);
-            }
-            lastColour = colour;
-            lastPosition = at;
-        };
         history::visibleSegments(timeline.samples, timeline.clock.time, [&](const auto& a, const auto& b, float reduction)
         {
             const float left = xForTime(a.time), right = xForTime(b.time);
-            colourAt(left, a);
-            colourAt(right, b);
             audibleLine.add({ left, juce::jlimit(top, bottom, yForLUFS(a.output)) },
                             { right, juce::jlimit(top, bottom, yForLUFS(b.output)) });
 
@@ -205,12 +178,7 @@ private:
         stroke(g, quietLiftLine.path, colours::silence);
         if (audibleLine.started)
         {
-            if (varied)
-            {
-                ink.setColour(ink.getNumColours()-1, lastColour);
-                g.setGradientFill(ink);
-            }
-            else g.setColour(lastColour);
+            g.setColour(colours::trace);
             g.strokePath(audibleLine.path, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved,
                                                                juce::PathStrokeType::rounded));
         }
@@ -400,7 +368,6 @@ private:
         }
     };
 
-    static juce::Colour rawColour() { return colours::trace; }
 
     // Join adjacent trapezoids into a single strip. Preserve discontinuities,
     // correction crossings, and the original geometry; avoid one closed

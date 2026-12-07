@@ -14,12 +14,12 @@ namespace colours
     inline const juce::Colour track      { 0xff364653 };
     inline const juce::Colour text       { 0xffe1e8ef };
     inline const juce::Colour target     { 0xff40c9f5 };
-    inline const juce::Colour tonal      { 0xffb08bff };
+    inline const juce::Colour tonal      { 0xffbd87ee };
     inline const juce::Colour bandwidth  { 0xff528bff };
     inline const juce::Colour trace      { 0xff9aa0a8 };
     inline const juce::Colour downward   { 0xffff667d };
     inline const juce::Colour upward     { 0xff60df92 };
-    inline const juce::Colour pregain    { 0xffbd87ee };
+    inline const juce::Colour pregain    { 0xffffffff };
     inline const juce::Colour silence    { 0xffe8c75a };
     inline const juce::Colour limiter    { 0xffffa064 };
     inline const juce::Colour neutral    { 0xffbdcbd9 };
