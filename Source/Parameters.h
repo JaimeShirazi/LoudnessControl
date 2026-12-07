@@ -116,14 +116,13 @@ Values resolveValues(ReadDial dial, ReadToggle toggle, ReadSpeed lane, bool delt
     const bool split = lane(SpeedId::split) >= 0.5f;
     const float cut = directionalSpeed(lane(SpeedId::cut), speed);
     const float lift = directionalSpeed(lane(SpeedId::lift), speed);
-    const float linkSource = split ? (lane(SpeedId::linkUp) >= 0.5f ? lift : cut) : speed;
-    const bool linked = toggle(ToggleId::limiterSpeedLinked);
+    const float limiterSpeed = 0.4f * (100.0f - speed);
     const float upward = dial(DialId::upward);
     const bool silenceLinked = toggle(ToggleId::silenceCompressLinked);
     return { target, speed, dial(DialId::downward), upward,
              effectiveSilence(dial(DialId::silence), target), dial(DialId::pregain),
-             dial(DialId::limiterTarget), effectiveLimiterSpeed(dial(DialId::limiterSpeed), linkSource, linked),
-             toggle(ToggleId::silenceEnabled), toggle(ToggleId::limiterEnabled), linked,
+             dial(DialId::limiterTarget), limiterSpeed,
+             toggle(ToggleId::silenceEnabled), toggle(ToggleId::limiterEnabled), true,
              toggle(ToggleId::sidechain),
              effectiveSilenceCompress(dial(DialId::silenceCompress), upward, silenceLinked),
              dial(DialId::stereoIndependence), dial(DialId::spectralIndependence),

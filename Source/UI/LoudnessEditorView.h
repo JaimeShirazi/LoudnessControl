@@ -45,19 +45,16 @@ public:
           upward(fonts, "Upward", dialStyle(DialId::upward, ValueDial::Shape::radial, colours::upward)),
           silence(fonts, "Threshold", dialStyle(DialId::silence, ValueDial::Shape::vertical, colours::silence)),
           pregain(fonts, "Pregain", dialStyle(DialId::pregain, ValueDial::Shape::vertical, colours::pregain)),
-          limiterTarget(fonts, "Peak", dialStyle(DialId::limiterTarget, ValueDial::Shape::vertical, colours::limiter)),
-          limiterSpeed(fonts, "Speed", dialStyle(DialId::limiterSpeed, ValueDial::Shape::vertical, colours::limiter)),
+          limiterTarget(fonts, "Limit", dialStyle(DialId::limiterTarget, ValueDial::Shape::vertical, colours::limiter)),
           silenceCompress(fonts, "Compress", dialStyle(DialId::silenceCompress, ValueDial::Shape::vertical, colours::silence)),
-          stereoIndependence(fonts, "Stereo", dialStyle(DialId::stereoIndependence, ValueDial::Shape::vertical, colours::neutral)),
-          spectralIndependence(fonts, "Spectral", dialStyle(DialId::spectralIndependence, ValueDial::Shape::vertical, colours::neutral)),
-          dryMix(fonts, "Dry Mix", dialStyle(DialId::dryMix, ValueDial::Shape::vertical, colours::neutral)),
-          titleBar(fonts, "LOUDNESS Control", std::move(version), titleStyle(), loudness::ui::Fonts::Style::headerBold, loudness::ui::Fonts::Style::headerVersion),
+          stereoIndependence(fonts, "Spatial", dialStyle(DialId::stereoIndependence, ValueDial::Shape::vertical, colours::neutral)),
+          spectralIndependence(fonts, "Tonal", dialStyle(DialId::spectralIndependence, ValueDial::Shape::vertical, colours::neutral)),
+          titleBar(fonts, "LOUDNESS control", std::move(version), titleStyle(), loudness::ui::Fonts::Style::headerBold, loudness::ui::Fonts::Style::headerVersion),
           algorithm(fonts, "Algorithm", verticalStyle()),
           compress(fonts, "Compress", verticalStyle()),
-          independence(fonts, "Independence", independenceStyle()),
-          utilities(fonts, "I/O", horizontalStyle()),
+          independence(fonts, "Balance", independenceStyle()),
           silenceGroup(fonts, "Silence", silenceStyle()),
-          limit(fonts, "Limit", limiterStyle()),
+          limit(fonts, "I/O", limiterStyle()),
           history(fonts, state, historyQueue), settings(fonts), help(*this, fonts)
     {
         speed.enableSplitOption("Downward speed", colours::downward, "Upward speed", colours::upward);
@@ -66,8 +63,10 @@ public:
         ControlHelp::describe(speed.half(false), helpText::liftSpeed);
         setOpaque(true);
         addAndMakeVisible(root);
-        for (auto* component : std::array<juce::Component*, 8> {
-                 &titleBar, &algorithm, &compress, &independence, &utilities, &silenceGroup, &limit, &history })
+        juce::Component* const panels[] {
+            &titleBar, &algorithm, &compress, &independence, &silenceGroup, &limit, &history
+        };
+        for (auto* component : panels)
             root.addAndMakeVisible(*component);
         addChildComponent(settings); // Above the root, initially hidden.
         addChildComponent(help);
@@ -78,15 +77,14 @@ public:
         compress.addControl(upward, layout.largeDialHeight);
         independence.addControl(stereoIndependence, layout.smallDialHeight);
         independence.addControl(spectralIndependence, layout.smallDialHeight);
-        utilities.addControl(pregain, layout.smallDialHeight);
-        utilities.addControl(dryMix, layout.smallDialHeight);
         silenceGroup.addControl(silence, layout.smallDialHeight);
         silenceGroup.addControl(silenceCompress, layout.smallDialHeight);
+        limit.addControl(pregain, layout.smallDialHeight);
         limit.addControl(limiterTarget, layout.smallDialHeight);
-        limit.addControl(limiterSpeed, layout.smallDialHeight);
 
         for (std::size_t i = 0; i < parameters::dials.size(); ++i)
         {
+            if (i == static_cast<size_t>(DialId::dryMix) || i == static_cast<size_t>(DialId::limiterSpeed)) continue;
             const auto& spec = parameters::dials[i];
             auto& dial = getDial(static_cast<DialId>(i));
             ControlHelp::describe(dial, helpText::dials[i]);
@@ -97,6 +95,12 @@ public:
         }
         attachToggle(state, parameters::ToggleId::silenceEnabled, getSilenceButton());
         attachToggle(state, parameters::ToggleId::silenceCompressLinked, getSilenceLinkButton());
+        dryMixAttachment = std::make_unique<juce::ParameterAttachment>(
+            *state.getParameter(parameters::spec(DialId::dryMix).id), [this](float v)
+            { getBypassButton().setToggleState(v >= 50.0f, juce::dontSendNotification); }, nullptr);
+        dryMixAttachment->sendInitialUpdate();
+        getBypassButton().onClick = [this]
+        { dryMixAttachment->setValueAsCompleteGesture(getBypassButton().getToggleState() ? 100.0f : 0.0f); };
         attachToggle(state, parameters::ToggleId::limiterEnabled, getLimiterButton());
 
         if (state.getParameter(parameters::spec(parameters::ToggleId::sidechain).id) != nullptr)
@@ -120,7 +124,7 @@ public:
         ControlHelp::describe(getSilenceButton(), helpText::silence);
         ControlHelp::describe(getSilenceLinkButton(), helpText::silenceLink);
         ControlHelp::describe(getLimiterButton(), helpText::limiter);
-        ControlHelp::describe(getLimiterLinkButton(), helpText::limiterLink);
+        ControlHelp::describe(getBypassButton(), "Bypass processing and output the dry signal.");
         ControlHelp::describe(history, helpText::history);
         getHelpButton().onClick = [this] { help.enableHelp(getHelpButton().getToggleState(), getHelpButton()); };
 
@@ -162,7 +166,6 @@ public:
         {
             if (cutBinding) cutBinding->refresh();
             if (liftBinding) liftBinding->refresh();
-            refreshLinkedSpeedDisplay();
         };
         upward.onValueChange = [this] { refreshLinkedSilenceDisplay(); };
 
@@ -184,16 +187,15 @@ public:
         speed.half(true).endInteraction();
         speed.half(false).endInteraction();
         for (std::size_t i = 0; i < parameters::dials.size(); ++i)
-            getDial(static_cast<DialId>(i)).endInteraction();
+            if (dialAttachments[i]) getDial(static_cast<DialId>(i)).endInteraction();
     }
 
-    void bindSpeedControls(const std::array<juce::RangedAudioParameter*, parameters::speedControls.size()>& controls,
-                           juce::RangedAudioParameter& link)
+    void bindSpeedControls(const std::array<juce::RangedAudioParameter*, parameters::speedControls.size()>& controls)
     {
         const auto param = [&](parameters::SpeedId id) -> juce::RangedAudioParameter&
         { return *controls[static_cast<std::size_t>(id)]; };
-        cutBinding = std::make_unique<SpeedBinding>(param(parameters::SpeedId::cut), speed.half(true), speed, [this] { refreshLinkedSpeedDisplay(); });
-        liftBinding = std::make_unique<SpeedBinding>(param(parameters::SpeedId::lift), speed.half(false), speed, [this] { refreshLinkedSpeedDisplay(); });
+        cutBinding = std::make_unique<SpeedBinding>(param(parameters::SpeedId::cut), speed.half(true), speed);
+        liftBinding = std::make_unique<SpeedBinding>(param(parameters::SpeedId::lift), speed.half(false), speed);
         const auto observe = [&](juce::RangedAudioParameter& p, bool& flag)
         {
             auto result = std::make_unique<SpeedParameter>(p, [this, &flag](float v)
@@ -205,25 +207,10 @@ public:
             return result;
         };
         splitAttachment = observe(param(parameters::SpeedId::split), speedSplit);
-        linkAttachment = observe(link, speedLinked);
-        linkUpAttachment = observe(param(parameters::SpeedId::linkUp), linkUp);
         speed.getSplitButton().onClick = [this]
         {
             if (!speedSplit) { cutBinding->captureShared(); liftBinding->captureShared(); }
             splitAttachment->set(speedSplit ? 0.0f : 1.0f);
-        };
-        auto& button = getLimiterLinkButton();
-        button.setClickingTogglesState(false);
-        button.onClick = [this]
-        {
-            if (!speedSplit) linkAttachment->set(speedLinked ? 0.0f : 1.0f);
-            else if (!speedLinked)
-            {
-                linkUpAttachment->set(0.0f);
-                linkAttachment->set(1.0f);
-            }
-            else if (!linkUp) linkUpAttachment->set(1.0f);
-            else linkAttachment->set(0.0f);
         };
         refreshSpeedMode();
     }
@@ -250,11 +237,11 @@ public:
             case DialId::silence:       return silence;
             case DialId::pregain:       return pregain;
             case DialId::limiterTarget: return limiterTarget;
-            case DialId::limiterSpeed:  return limiterSpeed;
+            case DialId::limiterSpeed: break;
             case DialId::silenceCompress: return silenceCompress;
             case DialId::stereoIndependence: return stereoIndependence;
             case DialId::spectralIndependence: return spectralIndependence;
-            case DialId::dryMix: return dryMix;
+            case DialId::dryMix: break;
         }
         jassertfalse;
         return target;
@@ -262,8 +249,8 @@ public:
 
     juce::Button& getSilenceButton()    { return *silenceGroup.getLeftButton(); }
     juce::Button& getSilenceLinkButton(){ return *silenceGroup.getRightButton(); }
-    juce::Button& getLimiterButton()    { return *limit.getLeftButton(); }
-    GroupBase::HeaderButton& getLimiterLinkButton(){ return *limit.getRightButton(); }
+    juce::Button& getLimiterButton()    { return *limit.getRightButton(); }
+    juce::Button& getBypassButton()     { return *titleBar.getRightButton(bypassButtonIndex); }
     juce::Button& getDeltaButton()      { return *titleBar.getRightButton(deltaButtonIndex); }
     juce::Button& getHelpButton()       { return *titleBar.getRightButton(helpButtonIndex); }
     juce::Button& getSettingsButton()   { return *titleBar.getRightButton(settingsButtonIndex); }
@@ -273,12 +260,9 @@ public:
         const bool silenceOn = getSilenceButton().getToggleState();
         const bool silenceCompressEditable = silenceOn && !getSilenceLinkButton().getToggleState();
         const bool limiterOn = getLimiterButton().getToggleState();
-        const bool linked = getLimiterLinkButton().getToggleState();
-        const bool speedEditable = limiterOn && !linked;
 
         // Never push an effective value into an unrelated automation parameter.
         silence.setUserMaximum(target.getValue());
-        refreshLinkedSpeedDisplay();
         silence.setEnabled(silenceOn);
         silence.setAlpha(silenceOn ? 1.0f : 0.45f);
         refreshLinkedSilenceDisplay();
@@ -286,8 +270,6 @@ public:
         silenceCompress.setAlpha(silenceCompressEditable ? 1.0f : 0.45f);
         limiterTarget.setEnabled(limiterOn);
         limiterTarget.setAlpha(limiterOn ? 1.0f : 0.45f);
-        limiterSpeed.setEnabled(speedEditable);
-        limiterSpeed.setAlpha(speedEditable ? 1.0f : 0.45f);
     }
 
     double getBaseScale() const { return baseScale; }
@@ -303,7 +285,7 @@ public:
     juce::Point<int> getMinimumLogicalSize() const
     {
         const int leftHeight = algorithm.getPreferredHeight() + independence.getPreferredHeight()
-                             + utilities.getPreferredHeight() + 2 * layout.gap;
+                             + limit.getPreferredHeight() + 2 * layout.gap;
         const int rightHeight = compress.getPreferredHeight() + silenceGroup.getPreferredHeight()
                               + limit.getPreferredHeight() + 2 * layout.gap;
         return { 2 * layout.padding + 2 * layout.sideWidth + 2 * layout.gap + layout.centreMinWidth,
@@ -337,7 +319,6 @@ public:
         left.removeFromTop(layout.gap);
         independence.setBounds(left.removeFromTop(independence.getPreferredHeight()));
         left.removeFromTop(layout.gap);
-        utilities.setBounds(left.removeFromTop(utilities.getPreferredHeight()));
         compress.setBounds(right.removeFromTop(compress.getPreferredHeight()));
         right.removeFromTop(layout.gap);
         silenceGroup.setBounds(right.removeFromTop(silenceGroup.getPreferredHeight()));
@@ -401,8 +382,8 @@ private:
     class SpeedBinding final : private juce::Slider::Listener
     {
     public:
-        SpeedBinding(juce::RangedAudioParameter& p, ValueDial& d, ValueDial& main, std::function<void()> changed)
-            : dial(d), shared(main), onChange(std::move(changed)), binding(p, [this](float v) { stored = v; refresh(); })
+        SpeedBinding(juce::RangedAudioParameter& p, ValueDial& d, ValueDial& main)
+            : dial(d), shared(main), binding(p, [this](float v) { stored = v; refresh(); })
         {
             dial.setRange(0.0, 100.0);
             dial.setDefaultValue(50.0);
@@ -414,7 +395,6 @@ private:
         {
             dial.setValue(parameters::directionalSpeed(stored, static_cast<float>(shared.getValue())), juce::dontSendNotification);
             shared.repaint();
-            onChange();
         }
         void captureShared() { if (stored < 0.0f) binding.set(static_cast<float>(shared.getValue())); }
     private:
@@ -427,7 +407,6 @@ private:
         }
         ValueDial& dial;
         ValueDial& shared;
-        std::function<void()> onChange;
         float stored = -1.0f;
         bool dragging = false;
         SpeedParameter binding;
@@ -436,16 +415,7 @@ private:
     void refreshSpeedMode()
     {
         speed.setSplit(speedSplit);
-        auto& link = getLimiterLinkButton();
-        link.setToggleState(speedLinked, juce::dontSendNotification);
-        link.setAccent(!speedSplit ? colours::neutral : linkUp ? colours::upward : colours::downward);
         refreshDependentControls();
-    }
-
-    void refreshLinkedSpeedDisplay()
-    {
-        const auto v = speedSplit ? speed.half(!linkUp).getValue() : speed.getValue();
-        limiterSpeed.setDisplayOverride(speedLinked ? std::optional<double>{ v } : std::nullopt);
     }
 
     double getSilenceGainSpan() const
@@ -500,11 +470,15 @@ private:
     }
 
     static ControlGroup::Style verticalStyle() { return {}; }
-    static constexpr std::size_t deltaButtonIndex = 0, helpButtonIndex = 1, sidechainButtonIndex = 2, settingsButtonIndex = 3;
+    enum TitleButtonIndex : std::size_t
+    {
+        bypassButtonIndex, deltaButtonIndex, sidechainButtonIndex, helpButtonIndex, settingsButtonIndex
+    };
     static TitleGroup::Style titleStyle()
     {
         TitleGroup::Style s;
         s.rightButtons = {
+            { "Bypass", icons::power(), TitleGroup::ButtonMode::latching, false, colours::neutral },
             { "Delta", {}, TitleGroup::ButtonMode::latching },
             { "Sidechain", {}, TitleGroup::ButtonMode::latching },
             { "Show tooltips", icons::question(), TitleGroup::ButtonMode::latching },
@@ -538,10 +512,8 @@ private:
     {
         ControlGroup::Style s;
         s.layout = ControlGroup::Layout::horizontal;
-        s.leftButton = ControlGroup::ButtonStyle { "Enable limiter", icons::power(),
+        s.rightButton = ControlGroup::ButtonStyle { "Enable limiter", icons::power(),
             ControlGroup::ButtonMode::latching, true, colours::limiter };
-        s.rightButton = ControlGroup::ButtonStyle { "Link limiter speed", icons::link(),
-            ControlGroup::ButtonMode::latching, true, colours::neutral };
         return s;
     }
 
@@ -550,18 +522,18 @@ private:
     double baseScale = 1.0, effectiveScale = 1.0;
     juce::Component root;
     // Groups are declared after their non-owning children, so groups die first.
-    ValueDial target, speed, downward, upward, silence, pregain, limiterTarget, limiterSpeed;
-    ValueDial silenceCompress, stereoIndependence, spectralIndependence, dryMix;
+    ValueDial target, speed, downward, upward, silence, pregain, limiterTarget;
+    ValueDial silenceCompress, stereoIndependence, spectralIndependence;
     TitleGroup titleBar;
-    ControlGroup algorithm, compress, independence, utilities, silenceGroup, limit;
+    ControlGroup algorithm, compress, independence, silenceGroup, limit;
     HistoryView history;
     SettingsOverlay settings;
     ControlHelp help;
     // Destroy attachments before the controls they reference.
-    bool speedSplit = false, speedLinked = true, linkUp = false;
+    bool speedSplit = false;
     std::unique_ptr<SpeedBinding> cutBinding, liftBinding;
-    std::unique_ptr<SpeedParameter> splitAttachment, linkAttachment, linkUpAttachment;
-    std::unique_ptr<juce::ParameterAttachment> localSidechainAttachment, localBandwidthAttachment;
+    std::unique_ptr<SpeedParameter> splitAttachment;
+    std::unique_ptr<juce::ParameterAttachment> localSidechainAttachment, localBandwidthAttachment, dryMixAttachment;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>,
                parameters::dials.size()> dialAttachments;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>,
