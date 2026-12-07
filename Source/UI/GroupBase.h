@@ -29,7 +29,7 @@ public:
 
     ~GroupBase() override
     {
-        if (leftButton) unwatchChild(*leftButton);
+        for (const auto& button : leftButtons) unwatchChild(*button);
         for (const auto& button : rightButtons)
             unwatchChild(*button.control);
     }
@@ -49,7 +49,7 @@ public:
         }
 
         auto textArea = getHeaderBounds();
-        if (leftButton) textArea.removeFromLeft(buttonWidth + gap);
+        textArea.removeFromLeft(static_cast<int>(leftButtons.size()) * (buttonWidth + gap));
         for (const auto& button : rightButtons)
             textArea.removeFromRight(button.width + gap);
         if (!textArea.isEmpty()) paintHeader(g, textArea);
@@ -59,7 +59,11 @@ public:
     {
         panelLightingMask = juce::Image();
         auto header = getHeaderBounds();
-        if (leftButton) leftButton->setBounds(header.removeFromLeft(buttonWidth));
+        for (auto& button : leftButtons)
+        {
+            button->setBounds(header.removeFromLeft(buttonWidth));
+            header.removeFromLeft(gap);
+        }
         // The right-button list is ordered visually, from left to right.
         for (auto it = rightButtons.rbegin(); it != rightButtons.rend(); ++it)
         {
@@ -86,10 +90,9 @@ protected:
     void watchChild(juce::Component& child) { child.addComponentListener(this); }
     void unwatchChild(juce::Component& child) { child.removeComponentListener(this); }
 
-    void createLeftButton(const ButtonStyle& buttonStyle)
+    void addLeftButton(const ButtonStyle& buttonStyle)
     {
-        jassert(leftButton == nullptr);
-        leftButton = createButton(buttonStyle);
+        leftButtons.push_back(createButton(buttonStyle));
     }
 
     void addRightButton(const ButtonStyle& buttonStyle, int width = buttonWidth)
@@ -97,7 +100,10 @@ protected:
         rightButtons.push_back({ createButton(buttonStyle), width });
     }
 
-    juce::Button* getHeaderLeftButton() const { return leftButton.get(); }
+    juce::Button* getHeaderLeftButton(std::size_t index = 0) const
+    {
+        return index < leftButtons.size() ? leftButtons[index].get() : nullptr;
+    }
     HeaderButton* getHeaderRightButton(std::size_t index) const
     {
         return index < rightButtons.size() ? rightButtons[index].control.get() : nullptr;
@@ -535,7 +541,7 @@ private:
             g.setOrigin(button->getX(), button->getY());
             button->paintExteriorLighting(g);
         };
-        paintButton(leftButton.get());
+        for (const auto& button : leftButtons) paintButton(button.get());
         for (const auto& button : rightButtons)
             paintButton(button.control.get());
     }
@@ -560,7 +566,7 @@ private:
     static constexpr float panelGlowAmbient = 0.28f;
     struct RightButton { std::unique_ptr<HeaderButton> control; int width; };
     juce::Image panelLightingMask;
-    std::unique_ptr<HeaderButton> leftButton;
+    std::vector<std::unique_ptr<HeaderButton>> leftButtons;
     std::vector<RightButton> rightButtons;
 };
 }

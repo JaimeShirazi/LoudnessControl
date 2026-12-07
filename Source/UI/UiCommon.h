@@ -77,6 +77,19 @@ namespace icons
         return outline(p);
     }
 
+    inline juce::Path ear()
+    {
+        juce::Path p;
+        p.startNewSubPath(5.0f, 9.0f);
+        p.cubicTo(5.0f, 0.0f, 20.0f, 0.0f, 20.0f, 9.0f);
+        p.cubicTo(20.0f, 14.0f, 14.5f, 15.0f, 14.0f, 19.0f);
+        p.cubicTo(13.5f, 23.0f, 7.0f, 23.0f, 7.0f, 18.5f);
+        p.startNewSubPath(9.0f, 9.5f);
+        p.cubicTo(9.0f, 5.0f, 16.0f, 5.0f, 16.0f, 9.5f);
+        p.cubicTo(16.0f, 12.0f, 12.5f, 12.0f, 12.5f, 14.5f);
+        return outline(p);
+    }
+
     inline juce::Path link()
     {
         juce::Path p;

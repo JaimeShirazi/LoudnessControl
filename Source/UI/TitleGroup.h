@@ -1,7 +1,6 @@
 #pragma once
 
 #include "GroupBase.h"
-#include <optional>
 
 namespace loudness::ui
 {
@@ -10,7 +9,7 @@ class TitleGroup : public GroupBase
 public:
     struct Style
     {
-        std::optional<ButtonStyle> leftButton;
+        std::vector<ButtonStyle> leftButtons;
         std::vector<ButtonStyle> rightButtons; // Left to right, ending at the right edge.
     };
 
@@ -21,13 +20,14 @@ public:
         : GroupBase(fontsToUse, std::move(titleToUse)), subtitle(std::move(subtitleToUse)),
           titleStyle(titleStyleToUse), subtitleStyle(subtitleStyleToUse)
     {
-        if (styleToUse.leftButton) createLeftButton(*styleToUse.leftButton);
+        for (const auto& button : styleToUse.leftButtons)
+            addLeftButton(button);
         for (const auto& button : styleToUse.rightButtons)
             addRightButton(button, button.icon.isEmpty() ? textButtonWidth : buttonWidth);
     }
 
     int getPreferredHeight() const override { return headerHeight + 2 * titleBarPadding; }
-    juce::Button* getLeftButton() const { return getHeaderLeftButton(); }
+    juce::Button* getLeftButton(std::size_t index) const { return getHeaderLeftButton(index); }
     juce::Button* getRightButton(std::size_t index) const { return getHeaderRightButton(index); }
 
 private:
@@ -46,8 +46,6 @@ private:
         const auto subtitleFont = fonts.make(16.0f, subtitleStyle);
         const int titleWidth = textWidth(titleFont, title);
         const int separation = !title.isEmpty() && !subtitle.isEmpty() ? 6 : 0;
-        constexpr int titleLeftPadding = 10;
-        textArea.removeFromLeft(juce::jmin(titleLeftPadding, textArea.getWidth()));
         const auto titleArea = textArea.removeFromLeft(juce::jmin(textArea.getWidth(), titleWidth));
         if (!title.isEmpty() && !titleArea.isEmpty())
         {

@@ -57,6 +57,8 @@ public:
           limit(fonts, "I/O", limiterStyle()),
           history(fonts, state, historyQueue), settings(fonts), help(*this, fonts)
     {
+        sidechainButton = &target.addHeaderButton({ "SC", {}, GroupBase::ButtonMode::latching,
+                                                   false, colours::neutral });
         speed.enableSplitOption("Downward speed", colours::downward, "Upward speed", colours::upward);
         ControlHelp::describe(speed.getSplitButton(), helpText::splitSpeed);
         ControlHelp::describe(speed.half(true), helpText::cutSpeed);
@@ -64,7 +66,7 @@ public:
         setOpaque(true);
         addAndMakeVisible(root);
         juce::Component* const panels[] {
-            &titleBar, &algorithm, &compress, &independence, &silenceGroup, &limit, &history
+            &titleBar, &algorithm, &compress, &independence, &silenceGroup, &limit, &history, &imaging, &spectral
         };
         for (auto* component : panels)
             root.addAndMakeVisible(*component);
@@ -97,14 +99,14 @@ public:
         attachToggle(state, parameters::ToggleId::silenceCompressLinked, getSilenceLinkButton());
         dryMixAttachment = std::make_unique<juce::ParameterAttachment>(
             *state.getParameter(parameters::spec(DialId::dryMix).id), [this](float v)
-            { getBypassButton().setToggleState(v >= 50.0f, juce::dontSendNotification); }, nullptr);
+            { getPowerButton().setToggleState(v < 50.0f, juce::dontSendNotification); }, nullptr);
         dryMixAttachment->sendInitialUpdate();
-        getBypassButton().onClick = [this]
-        { dryMixAttachment->setValueAsCompleteGesture(getBypassButton().getToggleState() ? 100.0f : 0.0f); };
+        getPowerButton().onClick = [this]
+        { dryMixAttachment->setValueAsCompleteGesture(getPowerButton().getToggleState() ? 0.0f : 100.0f); };
         attachToggle(state, parameters::ToggleId::limiterEnabled, getLimiterButton());
 
         if (state.getParameter(parameters::spec(parameters::ToggleId::sidechain).id) != nullptr)
-            attachToggle(state, parameters::ToggleId::sidechain, *titleBar.getRightButton(sidechainButtonIndex));
+            attachToggle(state, parameters::ToggleId::sidechain, *sidechainButton);
         auto& wand = *independence.getRightButton();
         if constexpr (dsp::tuning::enableBandwidthExtension)
         {
@@ -119,12 +121,12 @@ public:
         ControlHelp::describe(wand, helpText::generator);
         ControlHelp::describe(getDeltaButton(), helpText::delta);
         ControlHelp::describe(getHelpButton(), helpText::help);
-        ControlHelp::describe(*titleBar.getRightButton(sidechainButtonIndex), helpText::sidechain);
+        ControlHelp::describe(*sidechainButton, helpText::sidechain);
         ControlHelp::describe(getSettingsButton(), helpText::settings);
         ControlHelp::describe(getSilenceButton(), helpText::silence);
         ControlHelp::describe(getSilenceLinkButton(), helpText::silenceLink);
         ControlHelp::describe(getLimiterButton(), helpText::limiter);
-        ControlHelp::describe(getBypassButton(), "Bypass processing and output the dry signal.");
+        ControlHelp::describe(getPowerButton(), "Enable Loudness Control. Switch off to hear the dry signal.");
         ControlHelp::describe(history, helpText::history);
         getHelpButton().onClick = [this] { help.enableHelp(getHelpButton().getToggleState(), getHelpButton()); };
 
@@ -217,7 +219,7 @@ public:
 
     void bindEditorOnlySidechain(juce::AudioParameterBool& parameter)
     {
-        localSidechainAttachment = bindLocalToggle(parameter, *titleBar.getRightButton(sidechainButtonIndex));
+        localSidechainAttachment = bindLocalToggle(parameter, *sidechainButton);
     }
 
     void bindEditorOnlyBandwidthExtension(juce::AudioParameterBool& parameter)
@@ -250,8 +252,8 @@ public:
     juce::Button& getSilenceButton()    { return *silenceGroup.getLeftButton(); }
     juce::Button& getSilenceLinkButton(){ return *silenceGroup.getRightButton(); }
     juce::Button& getLimiterButton()    { return *limit.getRightButton(); }
-    juce::Button& getBypassButton()     { return *titleBar.getRightButton(bypassButtonIndex); }
-    juce::Button& getDeltaButton()      { return *titleBar.getRightButton(deltaButtonIndex); }
+    juce::Button& getPowerButton()      { return *titleBar.getLeftButton(powerButtonIndex); }
+    juce::Button& getDeltaButton()      { return *titleBar.getLeftButton(deltaButtonIndex); }
     juce::Button& getHelpButton()       { return *titleBar.getRightButton(helpButtonIndex); }
     juce::Button& getSettingsButton()   { return *titleBar.getRightButton(settingsButtonIndex); }
     
@@ -314,11 +316,15 @@ public:
         history.setGainLaneHeight(independence.getPreferredHeight());
         history.setBounds(remaining);
 
-        // Both columns stay top-anchored. Only the history gets excess height.
+        // Both columns stay top-anchored. The history gets the excess height.
         algorithm.setBounds(left.removeFromTop(algorithm.getPreferredHeight()));
         left.removeFromTop(layout.gap);
         independence.setBounds(left.removeFromTop(independence.getPreferredHeight()));
         left.removeFromTop(layout.gap);
+        auto displays = left.removeFromTop(limit.getPreferredHeight());
+        imaging.setBounds(displays.removeFromLeft((displays.getWidth() - layout.gap) / 2));
+        displays.removeFromLeft(layout.gap);
+        spectral.setBounds(displays);
         compress.setBounds(right.removeFromTop(compress.getPreferredHeight()));
         right.removeFromTop(layout.gap);
         silenceGroup.setBounds(right.removeFromTop(silenceGroup.getPreferredHeight()));
@@ -470,17 +476,17 @@ private:
     }
 
     static ControlGroup::Style verticalStyle() { return {}; }
-    enum TitleButtonIndex : std::size_t
-    {
-        bypassButtonIndex, deltaButtonIndex, sidechainButtonIndex, helpButtonIndex, settingsButtonIndex
-    };
+    enum TitleLeftButtonIndex : std::size_t { powerButtonIndex, deltaButtonIndex };
+    enum TitleRightButtonIndex : std::size_t { helpButtonIndex, settingsButtonIndex };
+
     static TitleGroup::Style titleStyle()
     {
         TitleGroup::Style s;
+        s.leftButtons = {
+            { "Enable Loudness Control", icons::power(), TitleGroup::ButtonMode::latching, true, colours::neutral },
+            { "Delta", icons::ear(), TitleGroup::ButtonMode::latching }
+        };
         s.rightButtons = {
-            { "Bypass", icons::power(), TitleGroup::ButtonMode::latching, false, colours::neutral },
-            { "Delta", {}, TitleGroup::ButtonMode::latching },
-            { "Sidechain", {}, TitleGroup::ButtonMode::latching },
             { "Show tooltips", icons::question(), TitleGroup::ButtonMode::latching },
             { "Settings", icons::gear() }
         };
@@ -527,6 +533,9 @@ private:
     TitleGroup titleBar;
     ControlGroup algorithm, compress, independence, silenceGroup, limit;
     HistoryView history;
+    ImagingView imaging;
+    SpectralView spectral;
+    juce::Button* sidechainButton = nullptr;
     SettingsOverlay settings;
     ControlHelp help;
     // Destroy attachments before the controls they reference.

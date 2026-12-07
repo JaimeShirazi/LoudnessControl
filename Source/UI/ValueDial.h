@@ -38,11 +38,20 @@ public:
     using ReadoutFormatter = std::function<Readout(double)>;
     using ReadoutParser = std::function<std::optional<double>(double, const juce::String&)>;
 
+    GroupBase::HeaderButton& addHeaderButton(GroupBase::ButtonStyle buttonStyle)
+    {
+        jassert(style.shape == Shape::radial && headerButton == nullptr);
+        headerButton = std::make_unique<GroupBase::HeaderButton>(std::move(buttonStyle), fonts);
+        addAndMakeVisible(*headerButton);
+        resized();
+        return *headerButton;
+    }
+
     // The two child sliders retain their own focus, gestures, editors and parameter bindings.
     void enableSplitOption(juce::String upperName, juce::Colour upperAccent,
                            juce::String lowerName, juce::Colour lowerAccent)
     {
-        jassert(style.shape == Shape::radial && splitButton == nullptr);
+        jassert(style.shape == Shape::radial && headerButton == nullptr);
         const auto makeHalf = [&](juce::String name, juce::Colour colour, bool top)
         {
             auto material = style;
@@ -55,20 +64,18 @@ public:
         };
         upper = makeHalf(std::move(upperName), upperAccent, true);
         lower = makeHalf(std::move(lowerName), lowerAccent, false);
-        splitButton = std::make_unique<GroupBase::HeaderButton>(GroupBase::ButtonStyle {
-            "Split " + title, icons::splitDirections(false), GroupBase::ButtonMode::latching, false, colours::neutral }, fonts);
-        splitButton->setActiveIcon(icons::splitDirections(true));
-        addAndMakeVisible(*splitButton);
-        resized();
+        addHeaderButton({ "Split " + title, icons::splitDirections(false),
+            GroupBase::ButtonMode::latching, false, colours::neutral })
+            .setActiveIcon(icons::splitDirections(true));
     }
 
     ValueDial& half(bool top) { return *(top ? upper : lower); }
-    GroupBase::HeaderButton& getSplitButton() { return *splitButton; }
+    GroupBase::HeaderButton& getSplitButton() { return *headerButton; }
 
     void setSplit(bool active)
     {
-        if (!splitButton) return;
-        splitButton->setToggleState(active, juce::dontSendNotification);
+        if (!upper) return;
+        headerButton->setToggleState(active, juce::dontSendNotification);
         if (split == active) return;
         cancelInteraction();
         upper->endInteraction();
@@ -236,11 +243,11 @@ public:
                          juce::Justification::centred, 1);
         if (geometry.bounds.isEmpty()) return;
 
-        if (splitButton)
+        if (headerButton)
         {
             juce::Graphics::ScopedSaveState save(g);
-            g.setOrigin(splitButton->getX(), splitButton->getY());
-            splitButton->paintExteriorLighting(g);
+            g.setOrigin(headerButton->getX(), headerButton->getY());
+            headerButton->paintExteriorLighting(g);
         }
         if (!editor.isVisible() && !split)
         {
@@ -276,10 +283,13 @@ public:
             stadiumActiveStrip = juce::Image();
         }
         const auto geometry = getGeometry();
-        if (splitButton)
+        if (headerButton)
         {
             constexpr int size = 38;
-            splitButton->setBounds(getWidth()-size-2, (labelHeight()-size)/2, size, size);
+            headerButton->setBounds(getWidth()-size-2, (labelHeight()-size)/2, size, size);
+        }
+        if (upper && lower)
+        {
             const int middle = juce::jlimit(labelHeight(), std::max(labelHeight(), getHeight()),
                                             juce::roundToInt(geometry.bounds.getCentreY()));
             upper->setBounds(0, labelHeight(), getWidth(), middle-labelHeight());
@@ -1662,7 +1672,7 @@ private:
     juce::String title;
     Style style;
     juce::TextEditor editor;
-    std::unique_ptr<GroupBase::HeaderButton> splitButton;
+    std::unique_ptr<GroupBase::HeaderButton> headerButton;
     std::unique_ptr<ValueDial> upper, lower;
     ValueDial* splitOwner = nullptr;
     bool split = false, upperHalf = false;

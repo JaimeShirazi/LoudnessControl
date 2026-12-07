@@ -25,7 +25,7 @@ public:
         : GroupBase(fontsToUse, std::move(titleToUse)),
           style(std::move(styleToUse)), titleStyle(titleStyleToUse)
     {
-        if (style.leftButton) createLeftButton(*style.leftButton);
+        if (style.leftButton) addLeftButton(*style.leftButton);
         if (style.rightButton) addRightButton(*style.rightButton);
     }
 
@@ -110,11 +110,14 @@ private:
     {
         if (title.isEmpty()) return;
         const auto font = fonts.make(24.0f, titleStyle);
-        const auto width = juce::jmin(textArea.getWidth(), textWidth(font, title));
-        textArea = textArea.withSizeKeepingCentre(width, textArea.getHeight());
+        const auto centre = getHeaderBounds().getCentreX();
+        const auto halfWidth = juce::jmin(centre - textArea.getX(), textArea.getRight() - centre);
+        if (halfWidth <= 0) return;
+        textArea.setX(centre - halfWidth);
+        textArea.setWidth(2 * halfWidth);
         g.setColour(colours::text);
         g.setFont(font);
-        g.drawFittedText(title, textArea, juce::Justification::centredLeft, 1);
+        g.drawFittedText(title, textArea, juce::Justification::centred, 1);
     }
 
     void paintPanelContents(juce::Graphics& g, juce::Rectangle<float> bounds) override
