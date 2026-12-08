@@ -202,8 +202,8 @@ public:
                     drawStadiumShadow(g, geometry.bounds, geometry.thickness);
             }
         }
-        if (part != ShadowPart::dial && style.shape == Shape::radial)
-            drawTitleShadow(g);
+        if (part != ShadowPart::dial)
+            drawTitleShadow(g, headingFont(), title, getLocalBounds().removeFromTop(labelHeight()).toFloat());
     }
 
     void paint(juce::Graphics& g) override
@@ -238,7 +238,7 @@ public:
 
         // The title shares the upper glow margin, but stays above the lighting.
         g.setColour(colours::text);
-        g.setFont(fonts.make(style.shape == Shape::radial ? 21.0f : 15.0f));
+        g.setFont(headingFont());
         g.drawFittedText(title, getLocalBounds().removeFromTop(labelHeight()),
                          juce::Justification::centred, 1);
         if (geometry.bounds.isEmpty()) return;
@@ -555,66 +555,7 @@ private:
     }
 
 
-    void drawTitleShadow(juce::Graphics& g) const
-    {
-        constexpr int titleShadowRadius = 4;
-        constexpr float titleShadowSpread = 3.0f;
-        constexpr float titleShadowStrength = 1.0f;
-
-        const auto bounds = getLocalBounds()
-            .removeFromTop(labelHeight()).toFloat();
-
-        if (title.isEmpty() || bounds.isEmpty()) return;
-
-        juce::GlyphArrangement glyphs;
-        glyphs.addFittedText(
-            fonts.make(21.0f), title,
-            bounds.getX(), bounds.getY(),
-            bounds.getWidth(), bounds.getHeight(),
-            juce::Justification::centred, 1);
-
-        juce::Path path;
-        glyphs.createPath(path);
-        if (path.isEmpty()) return;
-
-        // Leave room for both the spread and subsequent blur.
-        const auto padding = static_cast<int>(
-            std::ceil(titleShadowSpread)) + titleShadowRadius + 2;
-
-        const auto maskBounds = path.getBounds()
-            .getSmallestIntegerContainer().expanded(padding);
-
-        juce::Image mask(
-            juce::Image::SingleChannel,
-            maskBounds.getWidth(), maskBounds.getHeight(),
-            true, juce::SoftwareImageType());
-
-        {
-            juce::Graphics mg(mask);
-            mg.setOrigin(-maskBounds.getX(), -maskBounds.getY());
-            mg.setColour(juce::Colours::white);
-
-            // Render the original glyphs.
-            mg.fillPath(path);
-
-            // Expand the silhouette equally in all directions.
-            if (titleShadowSpread > 0.0f)
-            {
-                mg.strokePath(path, juce::PathStrokeType(
-                    titleShadowSpread * 2.0f,
-                    juce::PathStrokeType::curved,
-                    juce::PathStrokeType::rounded));
-            }
-        }
-
-        // Blur the expanded silhouette.
-        const juce::DropShadow shadow(
-            juce::Colours::black.withAlpha(titleShadowStrength),
-            titleShadowRadius,
-            maskBounds.getPosition());
-
-        shadow.drawForImage(g, mask);
-    }
+    juce::Font headingFont() const { return fonts.make(style.shape == Shape::radial ? 21.0f : 15.0f); }
 
     static void drawRadialShadow(juce::Graphics& g, juce::Rectangle<float> disc,
                                  float thickness)

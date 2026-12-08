@@ -48,10 +48,7 @@ public:
             paintPanelLighting(g, bounds);
         }
 
-        auto textArea = getHeaderBounds();
-        textArea.removeFromLeft(static_cast<int>(leftButtons.size()) * (buttonWidth + gap));
-        for (const auto& button : rightButtons)
-            if (button.control->isVisible()) textArea.removeFromRight(button.width + gap);
+        const auto textArea = getHeaderTextArea();
         if (!textArea.isEmpty()) paintHeader(g, textArea);
     }
 
@@ -108,6 +105,15 @@ protected:
     HeaderButton* getHeaderRightButton(std::size_t index) const
     {
         return index < rightButtons.size() ? rightButtons[index].control.get() : nullptr;
+    }
+
+    juce::Rectangle<int> getHeaderTextArea() const
+    {
+        auto textArea = getHeaderBounds();
+        textArea.removeFromLeft(static_cast<int>(leftButtons.size()) * (buttonWidth + gap));
+        for (const auto& button : rightButtons)
+            if (button.control->isVisible()) textArea.removeFromRight(button.width + gap);
+        return textArea;
     }
 
     juce::Rectangle<int> getHeaderArea() const

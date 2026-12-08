@@ -106,18 +106,22 @@ public:
 private:
     bool hasPanelDecoration() const override { return style.decoration == Decoration::panel; }
 
+    juce::Rectangle<int> centredTitleArea(juce::Rectangle<int> textArea) const
+    {
+        const auto centre = getHeaderBounds().getCentreX();
+        const auto halfWidth = juce::jmin(centre - textArea.getX(), textArea.getRight() - centre);
+        if (halfWidth <= 0) return {};
+        textArea.setX(centre - halfWidth);
+        textArea.setWidth(2 * halfWidth);
+        return textArea;
+    }
+
     void paintHeader(juce::Graphics& g, juce::Rectangle<int> textArea) override
     {
         if (title.isEmpty()) return;
-        const auto font = fonts.make(24.0f, titleStyle);
-        const auto centre = getHeaderBounds().getCentreX();
-        const auto halfWidth = juce::jmin(centre - textArea.getX(), textArea.getRight() - centre);
-        if (halfWidth <= 0) return;
-        textArea.setX(centre - halfWidth);
-        textArea.setWidth(2 * halfWidth);
         g.setColour(colours::text);
-        g.setFont(font);
-        g.drawFittedText(title, textArea, juce::Justification::centred, 1);
+        g.setFont(fonts.make(24.0f, titleStyle));
+        g.drawFittedText(title, centredTitleArea(textArea), juce::Justification::centred, 1);
     }
 
     void paintPanelContents(juce::Graphics& g, juce::Rectangle<float> bounds) override
@@ -129,7 +133,7 @@ private:
 
     void paintControlShadows(juce::Graphics& g, juce::Rectangle<float> panelBounds)
     {
-        if (items.empty() || panelBounds.isEmpty()) return;
+        if (panelBounds.isEmpty()) return;
         juce::Graphics::ScopedSaveState panelState(g);
         juce::Path panel;
         panel.addRoundedRectangle(panelBounds, panelCornerRadius);
@@ -160,6 +164,13 @@ private:
                             juce::SoftwareImageType());
         const auto scale = juce::AffineTransform::scale(
             static_cast<float>(width) / getWidth(), static_cast<float>(height) / getHeight());
+
+        {
+            juce::Graphics maskGraphics(shadowMask);
+            maskGraphics.addTransform(juce::AffineTransform::translation(shadowOffsetX, shadowOffsetY).followedBy(scale));
+            drawTitleShadow(maskGraphics, fonts.make(24.0f, titleStyle), title,
+                            centredTitleArea(getHeaderTextArea()).toFloat());
+        }
 
         // Each shadow must be rasterised independently, including the title and
         // dial belonging to the same ValueDial. Source-over would accumulate
