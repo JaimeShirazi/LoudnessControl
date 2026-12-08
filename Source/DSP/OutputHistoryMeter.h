@@ -26,11 +26,12 @@ public:
         position = write = filled = 0;
         untilFrame = 0.0;
         intervalGain = 1.0;
+        intervalDelta = false;
         lastPresent = false;
     }
 
     void push(const Stereo& dry, const Stereo& pre, const Stereo& post, const Stereo& programme,
-              double wetShare, const HistoryTap& tap, double limiterGain, std::uint64_t sourceSample,
+              double wetShare, const HistoryTap& tap, double limiterGain, bool deltaMonitoring, std::uint64_t sourceSample,
               HistoryQueue& queue, Playback playback) noexcept
     {
         // Apply the same dry/bypass blend to both compression taps. In particular,
@@ -52,6 +53,7 @@ public:
         partial.silence += tap.silenceMix * wetShare;
         partial.pregain += tap.pregainActive && wetShare > 0.0;
         intervalGain = std::min(intervalGain, limiterGain);
+        intervalDelta |= deltaMonitoring;
         if (++position != hop) return;
         position = 0;
         window[write] = partial;
@@ -82,10 +84,13 @@ public:
         {
             if (queue.publish({ static_cast<double>(sourceSample)/rate, level(total.energy[0]), level(total.energy[1]),
                                 level(total.energy[2]), reduction, static_cast<float>(total.silence/count),
-                                static_cast<float>(total.pregain/count), total.present, false, level(total.energy[3]) }))
+                                static_cast<float>(total.pregain/count), total.present, false, level(total.energy[3]), intervalDelta }))
+            {
                 intervalGain = 1.0;
+                intervalDelta = false;
+            }
         }
-        else intervalGain = 1.0;
+        else { intervalGain = 1.0; intervalDelta = false; }
         lastPresent = total.present;
     }
 
@@ -97,6 +102,7 @@ private:
     Bin partial {};
     int hop = 1, channels = 0, write = 0, position = 0, filled = 0;
     double rate = 48000.0, untilFrame = 0.0, intervalGain = 1.0;
+    bool intervalDelta = false;
     bool lastPresent = false;
 };
 }

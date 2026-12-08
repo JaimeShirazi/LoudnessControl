@@ -156,7 +156,7 @@ void AudioEngine::processVersion(float* const* audio, int samples, const paramet
         }
         if (clock >= firstHistoryClock && playback != Playback::stopped)
             outputMeter.push(dry, limited.history.beforeCompression, limited.before, programmeOutput,
-                             (1.0-dryAmount)*(1.0-mix), limited.history, limiterGain, clock-latency, history, playback);
+                             (1.0-dryAmount)*(1.0-mix), limited.history, limiterGain, monitor > 0.0, clock-latency, history, playback);
         ++clock;
     }
 }

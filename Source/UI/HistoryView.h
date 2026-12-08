@@ -111,15 +111,19 @@ private:
         if (targetY >= plot.getY() && targetY <= plot.getBottom())
             g.drawLine(plot.getX(), targetY, plot.getRight(), targetY, 1.5f);
 
-        upwardArea.path.clear();
-        downwardArea.path.clear();
-        limiterArea.path.clear();
+        for (auto* bands : { &upwardAreas, &downwardAreas, &limiterAreas })
+            for (auto& band : *bands) band.path.clear();
         for (auto* trace : { &audibleLine, &upwardLine, &downwardLine, &limiterLine, &quietCutLine, &quietLiftLine }) trace->clear();
         const float top = plot.getY() + 1.0f, bottom = plot.getBottom() - 1.0f;
         history::visibleSegments(timeline.samples, timeline.clock.time, [&](const auto& a, const auto& b, float reduction)
         {
             const float left = xForTime(a.time), right = xForTime(b.time);
-            audibleLine.add({ left, juce::jlimit(top, bottom, yForLUFS(a.output)) },
+            const int mode = b.deltaMonitoring ? 1 : 0;
+            auto& upwardArea = upwardAreas[mode];
+            auto& downwardArea = downwardAreas[mode];
+            auto& limiterArea = limiterAreas[mode];
+            if (!b.deltaMonitoring)
+                audibleLine.add({ left, juce::jlimit(top, bottom, yForLUFS(a.output)) },
                             { right, juce::jlimit(top, bottom, yForLUFS(b.output)) });
 
             // Stack the limiter band against the compression band at the
@@ -161,15 +165,19 @@ private:
             });
         });
 
-        upwardArea.finish();
-        downwardArea.finish();
-        limiterArea.finish();
         {
             juce::Graphics::ScopedSaveState save(g);
             clipTo(g, plot);
-            fill(g, upwardArea.path, colours::upward);
-            fill(g, downwardArea.path, colours::downward);
-            fill(g, limiterArea.path, colours::limiter);
+            for (int mode = 0; mode < 2; ++mode)
+            {
+                const float opacity = mode == 1 ? 1.0f : fillOpacity;
+                upwardAreas[mode].finish();
+                downwardAreas[mode].finish();
+                limiterAreas[mode].finish();
+                fill(g, upwardAreas[mode].path, colours::upward, opacity);
+                fill(g, downwardAreas[mode].path, colours::downward, opacity);
+                fill(g, limiterAreas[mode].path, colours::limiter, opacity);
+            }
         }
         stroke(g, upwardLine.path, colours::upward);
         stroke(g, downwardLine.path, colours::downward);
@@ -367,9 +375,9 @@ private:
         }
     };
 
-    static void fill(juce::Graphics& g, const juce::Path& path, juce::Colour colour)
+    static void fill(juce::Graphics& g, const juce::Path& path, juce::Colour colour, float opacity)
     {
-        g.setColour(colour.withAlpha(fillOpacity));
+        g.setColour(colour.withAlpha(opacity));
         g.fillPath(path);
     }
 
@@ -407,7 +415,7 @@ private:
     history::Timeline timeline;
     bool fastTimer = false;
     int tick = 0, laneHeight = 0;
-    Band downwardArea, upwardArea, limiterArea;
+    std::array<Band, 2> downwardAreas, upwardAreas, limiterAreas;
     Trace audibleLine, downwardLine, upwardLine, limiterLine, quietCutLine, quietLiftLine;
 };
 }

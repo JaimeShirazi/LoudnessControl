@@ -19,6 +19,7 @@ struct HistorySample
     float silenceMix = 0.0f, pregainMix = 0.0f;
     bool programmePresent = false, followsDrop = false;
     float afterRegularCompression = 0.0f; // Same mix and window, excluding silence processing.
+    bool deltaMonitoring = false; // Delta was audible in the interval ending at this sample.
 };
 
 enum class Playback : std::uint32_t { unknown, playing, stopped };

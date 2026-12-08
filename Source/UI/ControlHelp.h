@@ -34,7 +34,7 @@ namespace helpText
     inline constexpr auto splitSpeed = "Split Speed into separate downward and upward compression speeds. Tap again for shared speed. Spectral EQ uses the average of the two speeds while split.";
     inline constexpr auto cutSpeed = "Sets how quickly downward compression follows loud passages.";
     inline constexpr auto liftSpeed = "Sets how quickly upward compression follows quiet passages.";
-    inline constexpr auto history = "Shows the processed programme, including during Delta audition. Red and green show compression, orange shows limiting and yellow shows the silence contribution.";
+    inline constexpr auto history = "Shows the processed programme. During Delta audition the grey trace is hidden and the gain highlights are solid. Red and green show compression, orange shows limiting and yellow shows the silence contribution.";
     inline constexpr auto scale = "Changes the size of the plug-in controls.";
     inline constexpr auto done = "Closes settings and returns to the main panel.";
     inline constexpr auto timings = "Copies audio and interface timing measurements to the clipboard.";

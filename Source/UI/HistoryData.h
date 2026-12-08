@@ -21,7 +21,7 @@ inline Sample interpolate(const Sample& a, const Sample& b, double t) noexcept
              mix(a.beforeCompression, b.beforeCompression), mix(a.afterCompression, b.afterCompression),
              mix(a.output, b.output), b.limiterReductionDb, mix(a.silenceMix, b.silenceMix),
              mix(a.pregainMix, b.pregainMix), a.programmePresent || b.programmePresent, false,
-             mix(a.afterRegularCompression, b.afterRegularCompression) };
+             mix(a.afterRegularCompression, b.afterRegularCompression), b.deltaMonitoring };
 }
 
 // Split a linearly interpolated segment exactly where correction changes sign.
