@@ -294,7 +294,7 @@ public:
     }
 
     void enableVirtualMicBar(std::function<std::vector<DropdownMenu::Row>()> listDevices,
-                             std::function<void(bool)> setPreview)
+                             std::function<void(bool)> setPreview, std::function<void(bool)> setMic)
     {
         TitleGroup::Style style;
         style.leftButtons = { { tr(text::virtualMic), icons::power(), GroupBase::ButtonMode::latching } };
@@ -307,7 +307,9 @@ public:
         deviceMenu = std::make_unique<DropdownMenu>(fonts);
         root.addAndMakeVisible(*virtualMicBar);
         ControlHelp::describe(*virtualMicBar, text::virtualMicLatencyHelp);
-        ControlHelp::describe(*virtualMicBar->getLeftButton(0), text::virtualMicPreview);
+        auto* power = virtualMicBar->getLeftButton(0);
+        ControlHelp::describe(*power, text::virtualMicPreview);
+        power->onClick = [power, setMic = std::move(setMic)] { setMic(power->getToggleState()); };
         auto& preview = *virtualMicBar->getRightButton(1);
         ControlHelp::describe(preview, text::previewHelp);
         preview.onClick = [setPreview = std::move(setPreview), button = &preview]
@@ -325,6 +327,10 @@ public:
     }
 
     void closeDeviceMenu() { if (deviceMenu) deviceMenu->close(); }
+    void resetMicButton()
+    {
+        if (virtualMicBar) virtualMicBar->getLeftButton(0)->setToggleState(false, juce::dontSendNotification);
+    }
 
     void updateVirtualMicBar(const juce::String& device, double milliseconds, bool focused)
     {

@@ -11,6 +11,7 @@
 #include <JuceHeader.h>
 #include "Parameters.h"
 #include "DSP/AudioEngine.h"
+#include "Standalone/VirtualMicrophone.h"
 #include <atomic>
 
 //==============================================================================
@@ -68,6 +69,11 @@ public:
     void setDeltaMonitoringEnabled(bool enabled) noexcept { deltaMonitoring.store(enabled, std::memory_order_relaxed); }
     bool isDeltaMonitoringEnabled() const noexcept { return deltaMonitoring.load(std::memory_order_relaxed); }
 #if JUCE_WINDOWS
+    void setMicPublisher(VirtualMicrophone* next)
+    {
+        const juce::ScopedLock lock(getCallbackLock());
+        micPublisher = next;
+    }
     void setStandalonePreviewEnabled(bool enabled) noexcept { standalonePreview.store(enabled, std::memory_order_relaxed); }
 #endif
     juce::AudioParameterBool* getEditorOnlySidechain() noexcept { return editorOnlySidechain.get(); }
@@ -86,6 +92,7 @@ private:
     std::atomic<bool> deltaMonitoring { false };
 #if JUCE_WINDOWS
     std::atomic<bool> standalonePreview { false };
+    VirtualMicrophone* micPublisher = nullptr;
     juce::SmoothedValue<float> standaloneMonitorGain { 0.0f };
 #endif
     loudness::dsp::AudioEngine engine;

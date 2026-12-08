@@ -116,6 +116,16 @@ set(LOUDNESS_SOURCES
     Source/PluginEditor.h
 )
 target_sources(LoudnessControl PRIVATE ${LOUDNESS_SOURCES})
+if(WIN32)
+    target_sources(LoudnessControl PRIVATE Source/Standalone/VirtualMicrophone.cpp)
+    if(TARGET LoudnessControl_Standalone)
+        add_executable(LoudnessControlMicHost WIN32 Windows/VirtualMic/DeviceOwner.cpp)
+        target_link_libraries(LoudnessControlMicHost PRIVATE Cfgmgr32 SwDevice Shell32 Avrt)
+        get_target_property(_standalone_dir LoudnessControl_Standalone RUNTIME_OUTPUT_DIRECTORY)
+        set_target_properties(LoudnessControlMicHost PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${_standalone_dir}")
+        add_dependencies(LoudnessControl_Standalone LoudnessControlMicHost)
+    endif()
+endif()
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/Source" PREFIX Source FILES ${LOUDNESS_SOURCES})
 
 # Preserve the BinaryData namespace and all resources (including licences).

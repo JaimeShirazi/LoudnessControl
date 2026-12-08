@@ -2,14 +2,22 @@ param(
     [string]$Version,
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Release',
-    [ValidateSet('All', 'VST3', 'AAX', 'Standalone')]
-    [string]$Format = 'All'
+    [ValidateSet('All', 'VST3', 'AAX', 'Standalone', 'MicDriver')]
+    [string]$Format = 'All',
+    [switch]$TestSignMicDriver,
+    [switch]$InstallMicDriver
 )
 
 $ErrorActionPreference = 'Stop'
 
-# Automatically elevate to administrator.
-if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+$includesDriver = $Format -in @('All', 'Standalone', 'MicDriver')
+if (($TestSignMicDriver -or $InstallMicDriver) -and -not $includesDriver) {
+    throw 'Use -Format Standalone, MicDriver or All with the microphone driver switches.'
+}
+
+# Only the VST3 copy and driver staging require administrator rights.
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (($Format -in @('All', 'VST3')) -and -not $isAdmin) {
     $arguments = @(
         '-NoProfile'
         '-ExecutionPolicy', 'Bypass'
@@ -17,6 +25,8 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
         '-Configuration', $Configuration
         '-Format', $Format
     )
+    if ($TestSignMicDriver) { $arguments += '-TestSignMicDriver' }
+    if ($InstallMicDriver) { $arguments += '-InstallMicDriver' }
 
     if ($PSBoundParameters.ContainsKey('Version')) {
         $Version = $Version.Trim()
@@ -47,6 +57,11 @@ function Invoke-Checked {
 
 Push-Location -LiteralPath $PSScriptRoot
 try {
+    if ($includesDriver) {
+        & "$PSScriptRoot\Windows\VirtualMic\BuildDriver.ps1" -Configuration $Configuration `
+            -TestSign:($TestSignMicDriver -or $InstallMicDriver) -Install:$InstallMicDriver
+        if ($Format -eq 'MicDriver') { return }
+    }
     Get-Command git, cmake -CommandType Application | Out-Null
 
     $cmakeFile = Join-Path $PSScriptRoot 'CMakeLists.txt'

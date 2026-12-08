@@ -45,8 +45,9 @@ namespace text
     inline constexpr auto presetTrashError = "The preset could not be moved to the Recycle Bin.";
     inline constexpr auto presetNameExists = "A preset already has that name.";
     inline constexpr auto virtualMic = "Virtual Mic";
-    inline constexpr auto virtualMicPreview = "Enable virtual microphone mode. The virtual input device is not connected yet.";
-    inline constexpr auto virtualMicLatencyHelp = "Estimated time from microphone input to virtual microphone output, including audio device buffering and Loudness Control processing.";
+    inline constexpr auto virtualMicPreview = "Publish Loudness Control Microphone for calls and recording. Turn off to unplug it.";
+    inline constexpr auto virtualMicLatencyHelp = "Estimated microphone input to virtual capture delay. Includes reported input latency, processing, the routing buffer and half the active capture packet. The receiving app can add buffering.";
+    inline constexpr auto virtualMicError = "Virtual Mic could not start or lost its device. Check that the signed LoudnessControlMic driver is staged and a physical microphone is selected.";
     inline constexpr auto preview = "Preview";
     inline constexpr auto previewHelp = "Monitor the processed microphone through the current output device. Use headphones to avoid feedback.";
     inline constexpr auto inputDevice = "Input device";

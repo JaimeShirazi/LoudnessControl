@@ -30,6 +30,11 @@ private:
     void timerCallback() override;
 #if JUCE_WINDOWS
     void setStandalonePreview(bool enabled);
+    void setVirtualMic(bool enabled);
+    void reportMicFailure(const juce::String&);
+    void updateInputMute();
+    std::unique_ptr<VirtualMicrophone> virtualMic;
+    bool micReady = false, previewEnabled = false;
     std::optional<bool> standaloneMuteBeforePreview;
 #endif
     LoudnessControlAudioProcessor& processor;

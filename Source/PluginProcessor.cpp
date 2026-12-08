@@ -317,6 +317,7 @@ void LoudnessControlAudioProcessor::processAudio(juce::AudioBuffer<float>& buffe
     if (wrapperType == wrapperType_Standalone)
     {
         // Preview controls the physical output after DSP and metering.
+        if (micPublisher) micPublisher->publish(main, getSampleRate());
         const bool preview = standalonePreview.load(std::memory_order_relaxed);
         standaloneMonitorGain.setTargetValue(preview ? 1.0f : 0.0f);
         if (standaloneMonitorGain.isSmoothing())
