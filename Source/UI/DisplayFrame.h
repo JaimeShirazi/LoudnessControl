@@ -36,7 +36,7 @@ protected:
         return clip;
     }
 
-    void paintDisplayLighting(juce::Graphics& g)
+    void paintDisplayLighting(juce::Graphics& g, bool drawInnerOutline = true)
     {
         const auto bounds = getLocalBounds().toFloat().reduced(0.5f);
         if (UiPreferences::simpleGui())
@@ -44,8 +44,9 @@ protected:
             g.setColour(colours::display(colours::border));
             g.drawRoundedRectangle(bounds, radiusFor(bounds), 1.0f);
             const auto rim = rimFor(bounds);
-            g.drawRoundedRectangle(bounds.reduced(juce::jmax(0.0f, rim - 0.5f)),
-                                   juce::jmax(0.0f, radiusFor(bounds) - rim), 1.0f);
+            if (drawInnerOutline)
+                g.drawRoundedRectangle(bounds.reduced(juce::jmax(0.0f, rim - 0.5f)),
+                                       juce::jmax(0.0f, radiusFor(bounds) - rim), 1.0f);
             return;
         }
         paintFrameLighting(g, bounds, radiusFor(bounds), rimFor(bounds));

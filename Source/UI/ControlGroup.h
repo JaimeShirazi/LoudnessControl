@@ -74,18 +74,27 @@ public:
         GroupBase::resized();
         invalidateShadowMask();
         auto body = getLocalBounds();
-        const auto sidePadding = style.layout == Layout::horizontal ? compactSidePadding : horizontalPadding;
+        const bool simple = UiPreferences::simpleGui();
+        const auto sidePadding = simple ? 3 : (style.layout == Layout::horizontal ? compactSidePadding : horizontalPadding);
+        const auto headerGap = simple ? 2 : getHeaderGap();
+        const auto bottom = simple ? 5 : getBottomPadding();
+        const auto extra = getHeaderGap() - headerGap + getBottomPadding() - bottom;
         body.removeFromLeft(sidePadding);
         body.removeFromRight(sidePadding);
-        body.removeFromTop(getTopPadding() + headerHeight + getHeaderGap());
-        body.removeFromBottom(getBottomPadding());
+        body.removeFromTop(getTopPadding() + headerHeight + headerGap);
+        body.removeFromBottom(bottom);
         if (items.empty()) return;
         if (style.layout == Layout::vertical)
         {
-            for (const auto& item : items)
+            const auto count = static_cast<int>(items.size());
+            const auto controlGap = simple ? 3 : gap;
+            const auto recovered = extra + (gap - controlGap)*(count - 1);
+            for (int i = 0; i < count; ++i)
             {
-                item.control->setBounds(body.removeFromTop(item.height));
-                body.removeFromTop(gap);
+                const auto& item = items[static_cast<std::size_t>(i)];
+                const auto share = recovered*(i + 1)/count - recovered*i/count;
+                item.control->setBounds(body.removeFromTop(item.height + share));
+                body.removeFromTop(controlGap);
             }
         }
         else
@@ -97,7 +106,7 @@ public:
             {
                 const auto width = (i + 1) * usableWidth / count - i * usableWidth / count;
                 items[static_cast<size_t>(i)].control->setBounds(x, body.getY(), width,
-                    juce::jmin(body.getHeight(), items[static_cast<size_t>(i)].height));
+                    juce::jmin(body.getHeight(), items[static_cast<size_t>(i)].height + extra));
                 x += width + compactControlGap;
             }
         }

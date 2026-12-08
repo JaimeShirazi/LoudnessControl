@@ -298,6 +298,8 @@ public:
         history.refreshRenderingMode();
         imaging.refreshRenderingMode();
         spectral.refreshRenderingMode();
+        for (auto* group : { &algorithm, &compress, &independence, &silenceGroup, &limit })
+            group->resized();
         root.repaint();
     }
     void bindDspVersion(std::function<void(dsp::DspVersion)> select)

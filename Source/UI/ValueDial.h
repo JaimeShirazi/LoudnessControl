@@ -466,12 +466,13 @@ private:
             return result;
         }
         const auto available = getLocalBounds().withTrimmedTop(labelHeight()).toFloat();
-        constexpr float radialSideInset = 4.0f;
+        const bool simple = UiPreferences::simpleGui();
+        const float radialSideInset = simple ? 2.0f : 4.0f;
         constexpr float radialTopInset = 2.0f;
-        constexpr float radialBottomInset = 12.0f;
-        constexpr float stadiumSideInset = 6.0f;
+        const float radialBottomInset = simple ? 3.0f : 12.0f;
+        const float stadiumSideInset = simple ? 3.0f : 6.0f;
         constexpr float stadiumTopInset = 2.0f;
-        constexpr float stadiumBottomInset = 6.0f;
+        const float stadiumBottomInset = simple ? 3.0f : 6.0f;
         auto bounds = style.shape == Shape::radial
             ? available.withTrimmedTop(radialTopInset)
                        .withTrimmedBottom(radialBottomInset)
@@ -493,7 +494,7 @@ private:
             const auto faceTop = available.getY() + radialTitleGap;
             const auto faceRadiusScale = 0.5f + radialStrokeRatio * faceOverhang;
             const auto lightingRadiusScale = 0.5f + radialStrokeRatio
-                * (faceOverhang + insetGlowWidth);
+                * (faceOverhang + (simple ? 0.0f : insetGlowWidth));
 
             height = juce::jmin(juce::jmin(full.getWidth(), full.getHeight())
                                     / (2.0f * lightingRadiusScale),
@@ -577,7 +578,11 @@ private:
     }
 
 
-    juce::Font headingFont() const { return fonts.make(style.shape == Shape::radial ? 21.0f : 15.0f); }
+    juce::Font headingFont() const
+    {
+        const bool simple = UiPreferences::simpleGui();
+        return fonts.make(style.shape == Shape::radial ? (simple ? 24.0f : 21.0f) : (simple ? 18.0f : 15.0f));
+    }
 
     static juce::Image& radialShadowFadeMask()
     {
@@ -1676,7 +1681,7 @@ private:
         repaint();
     }
 
-    int labelHeight() const { return style.shape == Shape::radial ? 44 : 24; }
+    int labelHeight() const { return style.shape == Shape::radial ? 44 : (UiPreferences::simpleGui() ? 27 : 24); }
     static constexpr double dragDistance = 240.0;
     const Fonts& fonts;
     juce::String title;

@@ -61,18 +61,43 @@ public:
         if (bounds.isEmpty()) return;
         const auto screenClip = paintDisplayBackground(g);
         const auto screen = screenClip.getBounds();
+        const bool simple = UiPreferences::simpleGui();
+        juce::Path laneClip;
+        const auto zones = regions(screen);
+        const auto laneRadius = [](juce::Rectangle<float> lane)
+        {
+            return juce::jmin(14.0f, 0.5f*juce::jmin(lane.getWidth(), lane.getHeight()));
+        };
+        if (simple)
+        {
+            // Keep the original outer profile and reveal the frame between the
+            // three rounded screen interiors.
+            g.setColour(colours::display(colours::panel));
+            g.fillPath(screenClip);
+            for (const auto lane : { zones.cut, zones.programme, zones.lift })
+                if (!lane.isEmpty()) laneClip.addRoundedRectangle(lane, laneRadius(lane));
+            g.setColour(colours::display(colours::plot));
+            g.fillPath(laneClip);
+        }
+        const auto& clip = simple ? laneClip : screenClip;
         {
             juce::Graphics::ScopedSaveState screenState(g);
-            if (g.reduceClipRegion(screenClip))
+            if (g.reduceClipRegion(clip))
                 paintPlot(g, screen);
         }
         // The frame casts a shadow over the graph, not just its background.
-        paintDisplayLighting(g);
+        paintDisplayLighting(g, !simple);
         // Labels float above the recessed display and its inset shading.
         {
             juce::Graphics::ScopedSaveState screenState(g);
-            if (g.reduceClipRegion(screenClip))
+            if (g.reduceClipRegion(clip))
                 paintPlotLabels(g, screen);
+        }
+        if (simple)
+        {
+            g.setColour(colours::display(colours::border));
+            for (const auto lane : { zones.cut, zones.programme, zones.lift })
+                if (!lane.isEmpty()) g.drawRoundedRectangle(lane, laneRadius(lane), 1.0f);
         }
     }
 
@@ -88,7 +113,8 @@ private:
 
     static float gainY(juce::Rectangle<float> lane, const history::GainScale& scale, bool cut, float gain)
     {
-        const float inset = std::min(9.0f, lane.getHeight()*0.08f);
+        const float inset = UiPreferences::simpleGui() ? std::min(13.0f, lane.getHeight()*0.5f)
+                                                       : std::min(9.0f, lane.getHeight()*0.08f);
         const float depth = inset + (lane.getHeight()-2.0f*inset)*std::clamp(gain/scale.maximum, 0.0f, 1.0f);
         return cut ? lane.getY()+depth : lane.getBottom()-depth;
     }
@@ -98,14 +124,15 @@ private:
         const auto zones = regions(screen);
         const auto plot = zones.programme;
         if (plot.getWidth() <= 0.0f || plot.getHeight() < 2.0f) return;
-        for (int i = 1; i < 8; ++i)
+        const int columns = UiPreferences::simpleGui() ? 6 : 8;
+        for (int i = 1; i < columns; ++i)
         {
-            const float x = screen.getX() + screen.getWidth()*i/8.0f;
+            const float x = screen.getX() + screen.getWidth()*i/static_cast<float>(columns);
             drawGridLine(g, screen, x, false, 0.45f);
         }
         const auto gainGrid = [&](juce::Rectangle<float> lane, const history::GainScale& scale, bool cut)
         {
-            const int step = scale.tickStep(lane.getHeight());
+            const int step = scale.tickStep(tickHeight(lane));
             for (int db = 0; db <= scale.maximum; db += step)
                 drawGridLine(g, lane, gainY(lane, scale, cut, static_cast<float>(db)), true, 0.6f);
         };
@@ -113,7 +140,7 @@ private:
         gainGrid(zones.lift, timeline.liftScale, false);
         const float pixelsPerLu = plot.getHeight() / (timeline.scale.high - timeline.scale.low);
         const auto yForLUFS = [&](float value) { return plot.getY() + (timeline.scale.high - value) * pixelsPerLu; };
-        tick = timeline.scale.tickStep(plot.getHeight(), tick);
+        tick = timeline.scale.tickStep(tickHeight(plot), tick);
         for (int level = tick * static_cast<int>(std::ceil(timeline.scale.low / tick)); level <= timeline.scale.high; level += tick)
             drawGridLine(g, plot, yForLUFS(static_cast<float>(level)), true, 0.60f);
 
@@ -218,19 +245,23 @@ private:
     void paintPlotLabels(juce::Graphics& g, juce::Rectangle<float> interior)
     {
         const auto zones = regions(interior);
+        const bool simple = UiPreferences::simpleGui();
+        const auto font = fonts.make(simple ? 22.5f : 15.0f);
+        const float labelHeight = simple ? 24.0f : 16.0f;
+        const float halfLabel = labelHeight * 0.5f;
         const auto labels = [&](juce::Rectangle<float> lane, const history::GainScale& scale, bool cut)
         {
             juce::Graphics::ScopedSaveState save(g);
             clipTo(g, lane);
             const auto area = lane.reduced(labelPadding, 0.0f);
-            auto axis = area.withTrimmedLeft(std::max(0.0f, area.getWidth()-54.0f));
+            auto axis = area.withTrimmedLeft(std::max(0.0f, area.getWidth()-(simple ? 70.0f : 54.0f)));
             paintLabelBackdrop(g, lane, axis);
-            const int step = scale.tickStep(lane.getHeight());
+            const int step = scale.tickStep(tickHeight(lane));
             for (int db = 0; db <= scale.maximum; db += step)
             {
                 const float y = gainY(lane, scale, cut, static_cast<float>(db));
-                drawShadowedAxisLabel(g, fonts.make(15.0f), juce::String(cut ? "-" : "+") + juce::String(db),
-                                      axis.withHeight(16.0f).withY(y-8.0f),
+                drawShadowedAxisLabel(g, font, juce::String(cut ? "-" : "+") + juce::String(db),
+                                      axis.withHeight(labelHeight).withY(y-halfLabel),
                                       colours::display(cut ? colours::downward : colours::upward).interpolatedWith(colours::text, 0.38f));
             }
         };
@@ -241,10 +272,9 @@ private:
         clipTo(g, screen);
         auto labelArea = screen.reduced(labelPadding);
         if (labelArea.isEmpty()) return;
-        const auto axis = labelArea.removeFromRight(juce::jmin(40.0f, labelArea.getWidth()));
+        const auto axis = labelArea.removeFromRight(juce::jmin(simple ? 62.0f : 40.0f, labelArea.getWidth()));
         paintLabelBackdrop(g, screen, axis);
-        const auto font = fonts.make(15.0f);
-        drawShadowedAxisLabel(g, font, "LUFS", axis.withHeight(16.0f),
+        drawShadowedAxisLabel(g, font, "LUFS", axis.withHeight(labelHeight),
                               colours::text.withAlpha(0.80f));
 
         const float pixelsPerLu = screen.getHeight() / (timeline.scale.high - timeline.scale.low);
@@ -254,8 +284,8 @@ private:
             {
                 const auto y = screen.getY() + (timeline.scale.high - static_cast<float>(level)) * pixelsPerLu;
                 // Leave room for the LUFS caption and keep tick labels away from the rounded corners.
-                if (y + 8.0f > axis.getBottom() || y - 8.0f < axis.getY() + 20.0f) continue;
-                drawShadowedAxisLabel(g, font, juce::String(level), axis.withY(y - 8.0f).withHeight(16.0f),
+                if (y + halfLabel > axis.getBottom() || y - halfLabel < axis.getY() + labelHeight + 4.0f) continue;
+                drawShadowedAxisLabel(g, font, juce::String(level), axis.withY(y - halfLabel).withHeight(labelHeight),
                                       colours::text.withAlpha(0.85f));
             }
         }
@@ -287,6 +317,11 @@ private:
         g.setGradientFill(juce::ColourGradient(juce::Colours::transparentBlack, strip.getTopLeft(),
                                                dark, strip.getTopRight(), false));
         g.fillRect(strip);
+    }
+
+    static float tickHeight(juce::Rectangle<float> lane)
+    {
+        return lane.getHeight() * (UiPreferences::simpleGui() ? 0.75f : 1.0f);
     }
 
     static constexpr float labelPadding = 8.0f;
