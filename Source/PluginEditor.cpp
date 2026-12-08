@@ -78,4 +78,5 @@ void LoudnessControlAudioProcessorEditor::resized()
 void LoudnessControlAudioProcessorEditor::timerCallback()
 {
     view.setDspVersions(processor.getDspVersions());
+    view.syncGuiScale();
 }

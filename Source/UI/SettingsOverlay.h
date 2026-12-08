@@ -23,9 +23,16 @@ public:
        #if LOUDNESS_PROFILE
         ControlHelp::describe(dialog.copyTimings, helpText::timings);
        #endif
+        dialog.scale.onDragStart = [this] { draggingScale = true; };
+        dialog.scale.onDragEnd = [this]
+        {
+            draggingScale = false;
+            UiPreferences::setGuiScale(dialog.scale.getValue());
+        };
         dialog.scale.onValueChange = [this]
         {
             dialog.repaint();
+            if (!draggingScale) UiPreferences::setGuiScale(dialog.scale.getValue());
             if (onScaleChanged) onScaleChanged(dialog.scale.getValue());
         };
         dialog.dismiss.onClick = [this] { if (onDismiss) onDismiss(); };
@@ -66,6 +73,8 @@ public:
         dialog.language.setSelectedId(static_cast<int>(UiPreferences::language()), juce::dontSendNotification);
     }
 
+    bool isDraggingScale() const noexcept { return draggingScale; }
+
     void setBaseScale(double value)
     {
         dialog.scale.setValue(value, juce::dontSendNotification);
@@ -92,7 +101,7 @@ public:
 
     void resized() override
     {
-        constexpr float w = 400.0f, h = 322.0f;
+        constexpr float w = 400.0f, h = static_cast<float>(Dialog::height);
         const auto scale = juce::jmin(1.0f, juce::jmin(getWidth() / (w + 16.0f),
                                                        getHeight() / (h + 16.0f)));
         if (scale <= 0.0f) return;
@@ -114,6 +123,16 @@ private:
             const Fonts& fonts;
         };
     public:
+        static constexpr int titleSize = 32, sectionSize = 22;
+        static constexpr int titleY = 8, titleHeight = 40, sectionHeight = 23, rowHeight = 30;
+        static constexpr int instanceY = titleY + titleHeight + titleSize / 4;
+        static constexpr int versionY = instanceY + sectionHeight + sectionSize / 2;
+        static constexpr int dividerY = versionY + rowHeight + sectionSize / 2;
+        static constexpr int sharedY = dividerY + 1 + sectionSize / 2;
+        static constexpr int guiY = sharedY + sectionHeight + sectionSize / 2 + 10; // Room for the legend.
+        static constexpr int languageY = guiY + 58;
+        static constexpr int height = languageY + 94;
+
         explicit Dialog(const Fonts& f) : fonts(f), buttonLookAndFeel(f)
         {
             scale.setName(tr(text::uiScale));
@@ -145,6 +164,7 @@ private:
             language.addItem(tr(text::english), static_cast<int>(UiLanguage::english));
             language.setSelectedId(static_cast<int>(UiPreferences::language()), juce::dontSendNotification);
             simpleGui.setColour(juce::ToggleButton::textColourId, colours::text);
+            simpleGui.setTitle(tr(text::simpleGui));
             simpleGui.setColour(juce::ToggleButton::tickColourId, colours::target);
             addAndMakeVisible(simpleGui);
             dismiss.setLookAndFeel(&buttonLookAndFeel);
@@ -171,27 +191,37 @@ private:
             g.setColour(colours::border);
             g.drawRoundedRectangle(bounds, 8.0f, 1.0f);
             g.setColour(colours::text);
-            g.setFont(fonts.make(24.0f));
-            g.drawText(tr(text::settings), 16, 12, getWidth() - 32, 32, juce::Justification::centredLeft);
-            g.setFont(fonts.make(17.0f));
+            g.setFont(fonts.make(static_cast<float>(titleSize)));
+            g.drawText(tr(text::settings), 16, titleY, getWidth() - 32, titleHeight, juce::Justification::centredLeft);
+            g.setFont(fonts.make(static_cast<float>(sectionSize)));
             g.setColour(colours::neutral);
-            g.drawText(tr(text::thisInstance), 16, 46, getWidth() - 32, 23, juce::Justification::centredLeft);
-            g.drawText(tr(text::allInstances), 16, 166, getWidth() - 32, 23, juce::Justification::centredLeft);
+            g.drawText(tr(text::thisInstance), 16, instanceY, getWidth() - 32, sectionHeight, juce::Justification::centredLeft);
+            g.drawText(tr(text::allInstances), 16, sharedY, getWidth() - 32, sectionHeight, juce::Justification::centredLeft);
             g.setColour(colours::border);
-            g.drawHorizontalLine(162, 16.0f, static_cast<float>(getWidth() - 16));
+            g.drawHorizontalLine(dividerY, 16.0f, static_cast<float>(getWidth() - 16));
+            const auto legend = tr(text::gui);
+            const auto legendFont = fonts.make(17.0f);
+            const int legendWidth = juce::GlyphArrangement::getStringWidthInt(legendFont, legend);
+            {
+                juce::Graphics::ScopedSaveState state(g);
+                g.excludeClipRegion({ 26, guiY - 5, legendWidth + 10, 10 });
+                g.drawRoundedRectangle(16.5f, guiY + 0.5f, static_cast<float>(getWidth() - 33), 47.0f, 7.0f, 1.0f);
+            }
             g.setColour(colours::text);
-            g.drawText(tr(text::dspVersion), 16, 74, 114, 30, juce::Justification::centredLeft);
-            g.drawText(tr(text::language), 16, 228, 114, 30, juce::Justification::centredLeft);
-            g.drawText(tr(text::uiScale), 16, 110, 160, 22, juce::Justification::centredLeft);
+            g.setFont(legendFont);
+            g.drawText(legend, 31, guiY - 10, legendWidth + 2, 21, juce::Justification::centredLeft);
+            g.drawText(tr(text::dspVersion), 16, versionY, 114, rowHeight, juce::Justification::centredLeft);
+            g.drawText(tr(text::language), 16, languageY, 114, rowHeight, juce::Justification::centredLeft);
+            g.drawText(tr(text::scale), 28, guiY + 15, 46, 24, juce::Justification::centredLeft);
             g.drawText(juce::String(juce::roundToInt(scale.getValue() * 100.0)) + "%",
-                       getWidth() - 96, 110, 80, 22, juce::Justification::centredRight);
+                       getWidth() - 152, guiY + 15, 48, 24, juce::Justification::centredRight);
         }
         void resized() override
         {
-            dspVersion.setBounds(132, 74, getWidth() - 148, 30);
-            scale.setBounds(16, 130, getWidth() - 32, 29);
-            simpleGui.setBounds(16, 191, getWidth() - 32, 30);
-            language.setBounds(132, 228, getWidth() - 148, 30);
+            dspVersion.setBounds(132, versionY, getWidth() - 148, rowHeight);
+            scale.setBounds(77, guiY + 14, getWidth() - 232, 26);
+            simpleGui.setBounds(getWidth() - 94, guiY + 12, 66, 30);
+            language.setBounds(132, languageY, getWidth() - 148, rowHeight);
            #if LOUDNESS_PROFILE
             copyTimings.setBounds(16, getHeight() - 56, 128, 40);
            #endif
@@ -203,12 +233,13 @@ private:
     public:
         juce::Slider scale;
         juce::ComboBox dspVersion, language;
-        juce::ToggleButton simpleGui { tr(text::simpleGui) };
+        juce::ToggleButton simpleGui { tr(text::simple) };
         juce::TextButton dismiss { tr(text::done) };
        #if LOUDNESS_PROFILE
         juce::TextButton copyTimings { tr(text::copyTimings) };
        #endif
     };
     Dialog dialog;
+    bool draggingScale = false;
 };
 }

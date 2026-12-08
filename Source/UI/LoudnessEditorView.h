@@ -273,6 +273,11 @@ public:
     }
 
     double getBaseScale() const { return baseScale; }
+    void syncGuiScale()
+    {
+        const auto shared = UiPreferences::guiScale();
+        if (!settings.isDraggingScale() && shared != baseScale) setBaseScale(shared);
+    }
     void bindDspVersion(std::function<void(dsp::DspVersion)> select)
     {
         settings.onDspVersionChanged = std::move(select);
@@ -453,6 +458,7 @@ private:
         if (visible)
         {
             settings.refreshUserSettings();
+            syncGuiScale();
             settings.toFront(false);
             settings.focusDismiss();
         }

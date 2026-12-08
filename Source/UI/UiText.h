@@ -35,7 +35,10 @@ namespace text
     inline constexpr auto latestPrevious = " (Latest, previously used)";
     inline constexpr auto latest = " (Latest)";
     inline constexpr auto previous = " (Previously used)";
-    inline constexpr auto uiScale = "UI scale";
+    inline constexpr auto uiScale = "GUI Scale";
+    inline constexpr auto gui = "GUI";
+    inline constexpr auto scale = "Scale";
+    inline constexpr auto simple = "Simple";
     inline constexpr auto dspVersion = "DSP version";
     inline constexpr auto thisInstance = "This instance";
     inline constexpr auto allInstances = "All instances for this user";

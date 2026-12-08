@@ -21,6 +21,16 @@ public:
         settings.saveIfNeeded();
     }
 
+    static double guiScale() { return file().getDoubleValue("guiScale", 1.0); }
+
+    static void setGuiScale(double scale)
+    {
+        auto& settings = file();
+        settings.reload();
+        settings.setValue("guiScale", scale);
+        settings.saveIfNeeded();
+    }
+
     static UiLanguage language() { return languageChoice().load(std::memory_order_relaxed); }
 
     static void setLanguage(UiLanguage choice)
