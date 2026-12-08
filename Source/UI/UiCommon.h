@@ -194,12 +194,17 @@ namespace icons
         return p;
     }
 
-    inline juce::Path wand()
+    inline juce::Path bandwidthExtension()
     {
-        juce::Path rod;
-        rod.startNewSubPath(3.0f, 21.0f);
-        rod.lineTo(15.0f, 9.0f);
-        auto p = outline(rod, 3.0f);
+        juce::Path p;
+        p.addRoundedRectangle(1.0f, 10.0f, 22.0f, 1.8f, 0.9f);
+        p.startNewSubPath(2.0f, 11.7f);
+        p.lineTo(22.0f, 11.7f);
+        p.lineTo(22.0f, 21.0f);
+        p.cubicTo(15.0f, 21.0f, 16.0f, 11.7f, 12.0f, 11.7f);
+        p.cubicTo(8.0f, 11.7f, 9.0f, 21.0f, 2.0f, 21.0f);
+        p.closeSubPath();
+
         const auto sparkle = [&p](float x, float y, float r)
         {
             p.startNewSubPath(x, y-r);
@@ -208,9 +213,8 @@ namespace icons
             p.lineTo(x-0.27f*r, y+0.27f*r); p.lineTo(x-r, y);
             p.lineTo(x-0.27f*r, y-0.27f*r); p.closeSubPath();
         };
-        sparkle(17.0f, 5.0f, 4.0f);
-        sparkle(8.0f, 5.3f, 2.5f);
-        sparkle(20.0f, 13.5f, 2.5f);
+        sparkle(9.0f, 4.8f, 3.5f);
+        sparkle(17.0f, 5.5f, 2.6f);
         return p;
     }
 

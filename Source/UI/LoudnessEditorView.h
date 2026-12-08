@@ -579,7 +579,7 @@ private:
     static ControlGroup::Style independenceStyle()
     {
         auto s = horizontalStyle();
-        s.rightButton = ControlGroup::ButtonStyle { tr(text::generateBandwidth), icons::wand(),
+        s.rightButton = ControlGroup::ButtonStyle { tr(text::generateBandwidth), icons::bandwidthExtension(),
             ControlGroup::ButtonMode::latching, true, colours::bandwidth };
         return s;
     }
