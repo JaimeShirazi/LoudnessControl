@@ -11,6 +11,7 @@ enum class UiLanguage { system = 1, english };
 class UiPreferences
 {
 public:
+    static unsigned revision() noexcept { return guiRevision; }
     static bool simpleGui() { return simpleGuiChoice().load(std::memory_order_relaxed); }
 
     static constexpr double minimumHistorySeconds = 1.0, maximumHistorySeconds = 10.0;
@@ -60,10 +61,13 @@ public:
     }
 
 private:
+    inline static unsigned guiRevision = 1; // Settings refreshes and editor timers run on the GUI thread.
+
     static void updateCachedPreferences()
     {
         languageChoice().store(readLanguage(), std::memory_order_relaxed);
         simpleGuiChoice().store(file().getBoolValue("simpleGui", false), std::memory_order_relaxed);
+        ++guiRevision;
     }
 
     static std::atomic<bool>& simpleGuiChoice()

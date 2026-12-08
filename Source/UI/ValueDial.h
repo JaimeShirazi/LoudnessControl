@@ -654,8 +654,6 @@ private:
         constexpr float insetAccentOpacity = 0.48f;
         constexpr float insetAccentSaturation = 0.85f;
         constexpr float insetAngularSpread = 6.0f; // Full transition length, in glow widths.
-        constexpr float insetRadialDecay = 5.5f;
-        constexpr float insetTailPower = 1.7f;
         constexpr bool insetDither = true; // Subtle, stable 8-bit quantisation dither.
 
         const auto lip = disc.expanded(thickness * (0.5f + faceOverhang));
@@ -701,15 +699,19 @@ private:
         }
         coverage[angles] = coverage[0];
 
-        // A small local floating-point table avoids expensive exp/pow calls per
-        // pixel. Linear interpolation here does not quantise the opacity.
-        constexpr int falloffSamples = 256;
-        float falloff[falloffSamples + 1];
-        for (int i = 0; i <= falloffSamples; ++i)
+        // All dials use the same radial falloff, regardless of size or colour.
+        static constexpr int falloffSamples = 256;
+        static const auto falloff = []
         {
-            const auto t = static_cast<float>(i) / falloffSamples;
-            falloff[i] = std::exp(-insetRadialDecay * t) * std::pow(1.0f - t, insetTailPower);
-        }
+            constexpr float insetRadialDecay = 5.5f, insetTailPower = 1.7f;
+            std::array<float, falloffSamples + 1> table;
+            for (int i = 0; i <= falloffSamples; ++i)
+            {
+                const auto t = static_cast<float>(i) / falloffSamples;
+                table[i] = std::exp(-insetRadialDecay * t) * std::pow(1.0f - t, insetTailPower);
+            }
+            return table;
+        }();
         const auto radialWeight = [&](float radius)
         {
             const auto t = juce::jlimit(0.0f, 1.0f, (radius - lipRadius) / glowWidth) * falloffSamples;

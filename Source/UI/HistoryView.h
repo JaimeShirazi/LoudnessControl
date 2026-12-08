@@ -111,12 +111,18 @@ private:
         return { cut, screen.reduced(0.0f, gap), lift };
     }
 
-    static float gainY(juce::Rectangle<float> lane, const history::GainScale& scale, bool cut, float gain)
+    // The inset and drawable depth are fixed for every point on this axis during a paint.
+    static auto gainAxis(juce::Rectangle<float> lane, const history::GainScale& scale, bool cut)
     {
         const float inset = UiPreferences::simpleGui() ? std::min(13.0f, lane.getHeight()*0.5f)
                                                        : std::min(9.0f, lane.getHeight()*0.08f);
-        const float depth = inset + (lane.getHeight()-2.0f*inset)*std::clamp(gain/scale.maximum, 0.0f, 1.0f);
-        return cut ? lane.getY()+depth : lane.getBottom()-depth;
+        const float span = lane.getHeight()-2.0f*inset;
+        const float origin = cut ? lane.getY() : lane.getBottom();
+        return [=, maximum = scale.maximum](float gain)
+        {
+            const float depth = inset + span*std::clamp(gain/maximum, 0.0f, 1.0f);
+            return cut ? origin+depth : origin-depth;
+        };
     }
 
     void paintPlot(juce::Graphics& g, juce::Rectangle<float> screen)
@@ -130,14 +136,16 @@ private:
             const float x = screen.getX() + screen.getWidth()*i/static_cast<float>(columns);
             drawGridLine(g, screen, x, false, 0.45f);
         }
-        const auto gainGrid = [&](juce::Rectangle<float> lane, const history::GainScale& scale, bool cut)
+        const auto cutY = gainAxis(zones.cut, timeline.cutScale, true);
+        const auto liftY = gainAxis(zones.lift, timeline.liftScale, false);
+        const auto gainGrid = [&](juce::Rectangle<float> lane, const history::GainScale& scale, const auto& y)
         {
             const int step = scale.tickStep(tickHeight(lane));
             for (int db = 0; db <= scale.maximum; db += step)
-                drawGridLine(g, lane, gainY(lane, scale, cut, static_cast<float>(db)), true, 0.6f);
+                drawGridLine(g, lane, y(static_cast<float>(db)), true, 0.6f);
         };
-        gainGrid(zones.cut, timeline.cutScale, true);
-        gainGrid(zones.lift, timeline.liftScale, false);
+        gainGrid(zones.cut, timeline.cutScale, cutY);
+        gainGrid(zones.lift, timeline.liftScale, liftY);
         const float pixelsPerLu = plot.getHeight() / (timeline.scale.high - timeline.scale.low);
         const auto yForLUFS = [&](float value) { return plot.getY() + (timeline.scale.high - value) * pixelsPerLu; };
         tick = timeline.scale.tickStep(tickHeight(plot), tick);
@@ -183,11 +191,10 @@ private:
                 const auto edge = [&](Trace& line, bool cut, float offset0, float offset1, bool active)
                 {
                     if (!active) return;
-                    const auto lane = cut ? zones.cut : zones.lift;
-                    const auto& scale = cut ? timeline.cutScale : timeline.liftScale;
-                    const juce::Point<float> start { x0, gainY(lane, scale, cut, offset0) };
+                    const auto& y = cut ? cutY : liftY;
+                    const juce::Point<float> start { x0, y(offset0) };
                     if (line.started && line.end.x == x0 && line.end != start) line.add(line.end, start);
-                    line.add(start, { x1, gainY(lane, scale, cut, offset1) });
+                    line.add(start, { x1, y(offset1) });
                 };
                 edge(limiterLine, true, reduction, reduction, reduction > 0.0f);
                 edge(downwardLine, true, e0.downward, e1.downward, e0.downward > reduction || e1.downward > reduction);
@@ -257,9 +264,10 @@ private:
             auto axis = area.withTrimmedLeft(std::max(0.0f, area.getWidth()-(simple ? 70.0f : 54.0f)));
             paintLabelBackdrop(g, lane, axis);
             const int step = scale.tickStep(tickHeight(lane));
+            const auto yForGain = gainAxis(lane, scale, cut);
             for (int db = 0; db <= scale.maximum; db += step)
             {
-                const float y = gainY(lane, scale, cut, static_cast<float>(db));
+                const float y = yForGain(static_cast<float>(db));
                 drawShadowedAxisLabel(g, font, juce::String(cut ? "-" : "+") + juce::String(db),
                                       axis.withHeight(labelHeight).withY(y-halfLabel),
                                       colours::display(cut ? colours::downward : colours::upward).interpolatedWith(colours::text, 0.38f));

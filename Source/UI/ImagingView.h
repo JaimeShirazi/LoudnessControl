@@ -103,12 +103,16 @@ private:
         for (unsigned i = 0; i < dsp::ImagingQueue::capacity && queue.pop(frame); ++i)
         {
             if (frame.stream != activeStream) continue;
-            const auto dry = fromSlices(frame.before), wet = fromSlices(frame.after);
+            const auto dry = fromSlices(frame.before);
+            const auto wet = frame.before == frame.after ? dry : fromSlices(frame.after);
             const double follow = idle >= 6 ? 1.0 : 0.46;
             for (int j = 0; j < points; ++j)
             {
-                before[j] += follow*(dry[j]-before[j]);
-                after[j] += follow*(wet[j]-after[j]);
+                const double nextBefore = before[j] + follow*(dry[j]-before[j]);
+                const double nextAfter = after[j] + follow*(wet[j]-after[j]);
+                changed |= before[j] != nextBefore || after[j] != nextAfter;
+                before[j] = nextBefore;
+                after[j] = nextAfter;
             }
             received = true;
             idle = 0;
@@ -118,7 +122,7 @@ private:
             before = after = {};
             changed = true;
         }
-        if (received || changed) repaint();
+        if (changed) repaint();
     }
 
     void paintProfile(juce::Graphics& g, juce::Rectangle<float> plot) const

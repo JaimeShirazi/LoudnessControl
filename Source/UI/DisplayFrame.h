@@ -275,7 +275,7 @@ private:
                     && dy < halfHeight - radius - reach - pixelReach)
                     continue;
 
-                auto light = sample(x, y);
+                juce::Point<float> light;
                 // Supersample the narrow frame and both rounded boundaries;
                 // the soft inner shadow is smooth enough at the pixel centre.
                 if (juce::jmin(halfWidth - dx, halfHeight - dy) <= rimWidth + pixelReach
@@ -291,6 +291,8 @@ private:
                     light = { (a.x + b.x + c.x + d.x) * 0.25f,
                               (a.y + b.y + c.y + d.y) * 0.25f };
                 }
+                else
+                    light = sample(x, y);
 
                 auto hash = static_cast<std::uint32_t>(column) * 0x8da6b343u
                           ^ static_cast<std::uint32_t>(row) * 0xd8163841u;

@@ -279,6 +279,8 @@ public:
     double getBaseScale() const { return baseScale; }
     void syncGuiPreferences()
     {
+        if (preferenceRevision == UiPreferences::revision()) return;
+        preferenceRevision = UiPreferences::revision();
         const auto shared = UiPreferences::guiScale();
         if (std::round(shared * 100.0) / 100.0 != baseScale) setBaseScale(shared);
         history.setHistoryDuration(UiPreferences::historySeconds());
@@ -604,6 +606,7 @@ private:
     Fonts fonts;
     Layout layout;
     double baseScale = 1.0, effectiveScale = 1.0;
+    unsigned preferenceRevision = 0;
     bool simpleRendering = UiPreferences::simpleGui();
     juce::Component root;
     juce::Image backgroundShadows;

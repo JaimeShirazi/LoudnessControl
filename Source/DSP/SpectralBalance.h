@@ -120,7 +120,7 @@ private:
     void update() noexcept;
     void estimate(Profile&, const Bands&, const Bands& attack, double dry, double periodicity) noexcept;
     void updateSends(Profile&, const Bands&, const Bands& reliable, double voice, double activity, double slow) noexcept;
-    void configure(int channel, const Profile& linked, const Profile& separate, double mix) noexcept;
+    void configure(int firstChannel, int endChannel, const Profile& separate, double mix) noexcept;
     double requestedDb(const Profile&, int peak) const noexcept;
     void shape(Stereo&, Weighted&, double wet, double generated, SpectrumTaps*) noexcept;
     void render(Stereo*, Weighted*, int count) noexcept;

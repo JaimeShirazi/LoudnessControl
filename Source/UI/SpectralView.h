@@ -66,20 +66,21 @@ private:
             repaint();
         }
         const auto stream = history.currentStream();
-        Queue::Frame frame;
+        Queue::Frame frame, newest;
         bool received = false;
         // Bound the amount of work even if the host is rendering offline.
         for (unsigned i = 0; i < Queue::capacity && history.spectrum().pop(frame); ++i)
             if (frame.stream == stream)
             {
-                latest = frame;
+                newest = frame;
                 received = true;
             }
         if (received)
         {
+            if (!hasFrame || latest.power != newest.power) repaint();
+            latest = newest;
             idle = 0;
             hasFrame = true;
-            repaint();
         }
         else if (hasFrame && (latest.stream != stream || ++idle >= 6))
         {

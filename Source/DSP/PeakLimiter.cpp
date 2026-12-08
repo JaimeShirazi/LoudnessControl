@@ -35,7 +35,8 @@ void PeakLimiter::prepare(double rate, int channelCount, int tileSamples)
     {
         const int first = group * size / groups, end = (group + 1) * size / groups;
         for (int i = first; i < end; ++i)
-            positions[i] = { group, static_cast<double>(i-first)/(end-first), i+1 == end };
+            positions[i] = { static_cast<double>(i)/size, static_cast<double>(i-first)/(end-first),
+                             group, i+1 == end };
     }
     const auto amount = [&](double seconds) { return -std::expm1(-tileSeconds / (groups * seconds)); };
     shortResponse = { amount(tuning::crestRelease2), amount(tuning::bodyAttack2), amount(tuning::bodyRelease2) };
@@ -168,14 +169,13 @@ PeakLimiter::Output PeakLimiter::push(const AudioPoint& incoming) noexcept
     s.before = input.audio;
     s.history = input.history;
     s.independence = input.stereoIndependence;
-    const double u = static_cast<double>(pos) / size;
     for (int ch = 0; ch < channels; ++ch)
     {
         const double left = leftDepth[2] + s.independence*(leftDepth[ch]-leftDepth[2]);
         const double rightDepthCh = rightDepth[2] + s.independence*(rightDepth[ch]-rightDepth[2]);
-        const double depth = left + location.fraction*(rightDepthCh-left);
+        const double depth = left + location.groupFraction*(rightDepthCh-left);
         s.audio[ch] = static_cast<float>(input.audio[ch] * (1.0 - mix*depth));
-        const double right = s.audio[ch] * u;
+        const double right = s.audio[ch] * location.tileFraction;
         t.parts[ch][pos] = { s.audio[ch] - right, right };
         if (pos > 0)
             t.maxStep = std::max(t.maxStep, std::abs(static_cast<double>(s.audio[ch]) - t.points[pos - 1].audio[ch]));
@@ -452,6 +452,12 @@ void PeakLimiter::render(std::int64_t n) noexcept
 {
     const auto& t = at(n);
     const auto& next = at(n + 1);
+    if (t.applied[0] == 1.0 && next.applied[0] == 1.0
+        && (channels == 1 || (t.applied[1] == 1.0 && next.applied[1] == 1.0)))
+    {
+        std::copy(t.points.begin(), t.points.end(), ready.begin());
+        return;
+    }
     for (int i = 0; i < size; ++i)
     {
         const auto& s = t.points[i];

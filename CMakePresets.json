@@ -24,7 +24,7 @@
         },
         {
             "name": "macos",
-            "displayName": "macOS universal | VST3, AU, AAX, Standalone",
+            "displayName": "macOS universal | VST3, AU, AUv3, AAX, Standalone",
             "generator": "Xcode",
             "binaryDir": "${sourceDir}/build/cmake/${presetName}",
             "condition": {
@@ -33,7 +33,7 @@
                 "rhs": "Darwin"
             },
             "cacheVariables": {
-                "LOUDNESS_FORMATS": "VST3;AU;AAX;Standalone",
+                "LOUDNESS_FORMATS": "VST3;AU;AUv3;AAX;Standalone",
                 "LOUDNESS_COPY_PLUGIN_AFTER_BUILD": false,
                 "CMAKE_OSX_ARCHITECTURES": "arm64;x86_64"
             }

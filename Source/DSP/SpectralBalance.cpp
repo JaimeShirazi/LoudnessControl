@@ -563,8 +563,11 @@ void SpectralBalance::update() noexcept
     estimate(profiles[0], sum, attackSum, dry/interval, weightedPeriod/std::max(tiny, dry));
     if constexpr (tuning::enableBandwidthExtension)
         if (generatorWanted) extension.trackBass(sum.data(), attackSum.data(), centreHz.data(), bands, dt, speed, interval);
-    for (int ch = 0; ch < channels; ++ch)
-        configure(ch, profiles[0], profiles[ch+1], channels == 2 ? independence : 0.0);
+    if (separate)
+        for (int ch = 0; ch < channels; ++ch)
+            configure(ch, ch+1, profiles[ch+1], independence);
+    else
+        configure(0, channels, profiles[0], 0.0);
     if (++minAge == minLength) minAge = 0;
     if (++pitchAge == pitchInterval) pitchAge = 0;
 }
@@ -658,6 +661,9 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, const Bands& a
     const double maskedCut = alpha(dt, 0.006 + 0.070*slow), maskedLift = alpha(dt, 0.012 + 0.16*slow);
     const double onsetAttack = alpha(dt, 0.0012 + 0.020*slow), onsetRelease = alpha(dt, 0.009 + 0.018*slow);
     const double fluxFollow = alpha(dt, 0.045), maskDecay = std::exp(-dt/0.004);
+    const double evidenceRise = alpha(dt, 0.024), longFall = alpha(dt, 0.42), shortFall = alpha(dt, 0.07);
+    const double initialFollow = alpha(dt, 0.022+0.15*slow);
+    const double quietDecay = p.quietTime > 0.45 ? std::exp(-dt/0.25) : 1.0;
     const double broadRise = powerDb((attackTotal+gatePower)/(p.fluxDry+gatePower));
     p.fluxDry += fluxFollow*(attackTotal-p.fluxDry);
     for (int j = 0; j < bands; j += peakSpacing)
@@ -677,8 +683,8 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, const Bands& a
         // A dip in foreground energy makes the boost estimate uncertain. Let
         // sustained upper-band evidence survive short gaps between partials.
         auto& memory = p.liftEvidence[i];
-        const double evidenceFall = alpha(dt, hz >= 3000.0 ? 0.42 : 0.07);
-        memory += (currentEvidence > memory ? alpha(dt,0.024) : evidenceFall)*(currentEvidence-memory);
+        const double evidenceFall = hz >= 3000.0 ? longFall : shortFall;
+        memory += (currentEvidence > memory ? evidenceRise : evidenceFall)*(currentEvidence-memory);
         const double credibility = std::max(currentEvidence, memory);
 #if defined(LOUDNESS_CLI_DIAGNOSTICS)
         if (j/peakSpacing == std::min(17, peaks-1)) p.upperEvidence = credibility;
@@ -717,7 +723,7 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, const Bands& a
         }
         // Familiar note attacks recur above the mean. Compare against the
         // recent upper envelope so each repetition does not seed a new scene.
-        change.background += alpha(dt, immediate > change.background ? 0.024 : 0.42)*(immediate-change.background);
+        change.background += (immediate > change.background ? evidenceRise : longFall)*(immediate-change.background);
         change.acquire = 0.0;
         if (change.remaining > 0.0)
         {
@@ -740,10 +746,10 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, const Bands& a
         const double slew = dt*blend(8.0, 2.2, protection)*(0.32 + 0.68*speed);
         const double exposed = activity*std::clamp(fallback*diff, -slew, slew);
         const double masked = (diff > 0.0 ? maskedLift : maskedCut)*diff;
-        const double initial = std::clamp(alpha(dt,0.022+0.15*slow)*diff, -dt*125.0, dt*125.0);
+        const double initial = std::clamp(initialFollow*diff, -dt*125.0, dt*125.0);
         const double evidenceForMove = target > 0.0 ? blend(1.0, credibility, upper) : 1.0;
         p.tonalDb[i] += evidenceForMove*blend(blend(exposed, masked, opportunity*support), initial, activity*acquiring(j));
-        if (p.quietTime > 0.45) p.tonalDb[i] *= std::exp(-dt/0.25);
+        if (p.quietTime > 0.45) p.tonalDb[i] *= quietDecay;
 
         // A broadband onset can mask a move without requesting transient
         // attenuation. Cut only a local excess that rose above its surround.
@@ -861,13 +867,25 @@ double SpectralBalance::requestedDb(const Profile& profile, int peak) const noex
     return blend(profile.tonalDb[peak] + profile.onsetDb[peak], profile.directDb[peak], directWeight);
 }
 
-void SpectralBalance::configure(int channel, const Profile& linked, const Profile& separate, double mix) noexcept
+void SpectralBalance::configure(int firstChannel, int endChannel, const Profile& separate, double mix) noexcept
 {
-    auto& eq = equalisers[channel];
+    const auto& linked = profiles[0];
+    if constexpr (tuning::enableBandwidthExtension)
+        for (int ch = firstChannel; ch < endChannel; ++ch)
+        {
+            auto& eq = equalisers[ch];
+            eq.lowSend.set(blend(linked.lowSend, separate.lowSend, mix), interval);
+            for (int i = 0; i < BandwidthExtension::regions; ++i)
+                eq.trebleSend[i].set(blend(linked.trebleSend[i], separate.trebleSend[i], mix), interval);
+        }
+    // The generator can run on its own. Fit the bells through their existing
+    // fade to unity, then leave the neutral coefficients in place.
+    if (eqTail == 0) return;
     PeakValues requested {}, shares {};
     for (int i = 0; i < peaks; ++i)
     {
-        requested[i] = amount*blend(requestedDb(linked, i), requestedDb(separate, i), mix);
+        const double shared = requestedDb(linked, i);
+        requested[i] = amount*(mix == 0.0 ? shared : blend(shared, requestedDb(separate, i), mix));
         shares[i] = requested[i]*peakWeight[i];
     }
     for (int i = 0; i < peaks; ++i)
@@ -884,15 +902,12 @@ void SpectralBalance::configure(int channel, const Profile& linked, const Profil
         const double output = damping * inverseQ[i] * (a - 1.0/a);
         // Both normalised coefficients interpolate on the same clock. The
         // pole and zero pairs retain positive damping throughout the ramp.
-        auto& peak = eq.peaks[i];
-        peak.damping.set(damping, interval/2);
-        peak.output.set(output, interval/2);
-    }
-    if constexpr (tuning::enableBandwidthExtension)
-    {
-        eq.lowSend.set(blend(linked.lowSend, separate.lowSend, mix), interval);
-        for (int i = 0; i < BandwidthExtension::regions; ++i)
-            eq.trebleSend[i].set(blend(linked.trebleSend[i], separate.trebleSend[i], mix), interval);
+        for (int ch = firstChannel; ch < endChannel; ++ch)
+        {
+            auto& peak = equalisers[ch].peaks[i];
+            peak.damping.set(damping, interval/2);
+            peak.output.set(output, interval/2);
+        }
     }
 }
 }

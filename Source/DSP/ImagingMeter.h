@@ -14,6 +14,10 @@ struct ImagingFrame
     struct Energy
     {
         double left = 0.0, right = 0.0, cross = 0.0;
+        bool operator==(const Energy& other) const noexcept
+        {
+            return left == other.left && right == other.right && cross == other.cross;
+        }
     };
     std::array<Energy, slices> before {}, after {};
     std::uint32_t stream = 0;

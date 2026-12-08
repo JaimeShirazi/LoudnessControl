@@ -68,7 +68,7 @@ private:
     // establish continuous gain anchors. Lane 2 follows the linked stereo peak.
     static constexpr int groups = tuning::limiterGroups;
     using Depth = std::array<double, 3>;
-    struct GroupPosition { int group; double fraction; bool last; };
+    struct GroupPosition { double tileFraction, groupFraction; int group; bool last; };
     struct Ballistics { double crest, attack, release; };
     void observe(const AudioPoint&, int node, bool groupEnd) noexcept;
     std::vector<GroupPosition> positions;
