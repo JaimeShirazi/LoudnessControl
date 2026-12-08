@@ -26,13 +26,16 @@ public:
     void prepare(double rate, int channelCount) noexcept
     {
         channels = channelCount;
-        interval = std::max(1, static_cast<int>(std::lround(rate / SpectrumFrame::framesPerSecond)));
+        sampleRate = rate;
         setQueue(nullptr, 0);
     }
 
     void setQueue(SpectrumQueue* next, std::uint32_t stream) noexcept
     {
-        if (next == queue && stream == frame.stream) return;
+        const auto cadence = next != nullptr ? next->getFrameRate() : SpectrumFrame::framesPerSecond;
+        if (next == queue && stream == frame.stream && frameRate == cadence) return;
+        frameRate = cadence;
+        interval = std::max(1, static_cast<int>(std::lround(sampleRate / frameRate)));
         queue = next;
         taps = {};
         frame = {};
@@ -91,6 +94,8 @@ private:
     SpectrumQueue* queue = nullptr;
     SpectrumFrame frame;
     std::array<Tap, SpectrumFrame::stageCount> taps {};
+    double sampleRate = 48000.0;
+    unsigned frameRate = 0;
     int channels = 0, interval = 1, position = 0;
 };
 }

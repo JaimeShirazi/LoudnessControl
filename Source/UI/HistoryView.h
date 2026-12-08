@@ -22,8 +22,24 @@ public:
         queue.discardPending();
         timeline.target = target->load(std::memory_order_relaxed);
         // Dragging an adjacent control should not rebuild an unchanged plot.
-        setBufferedToImage(true);
-        startTimerHz(idleRate);
+        setBufferedToImage(!UiPreferences::simpleGui());
+        startTimerHz(UiPreferences::simpleGui() ? 30 : idleRate);
+    }
+
+    void setHistoryDuration(double seconds)
+    {
+        if (timeline.duration() == seconds) return;
+        timeline.setDuration(seconds);
+        repaint();
+    }
+
+    void refreshRenderingMode()
+    {
+        DisplayFrame::resized();
+        const bool simple = UiPreferences::simpleGui();
+        setBufferedToImage(!simple);
+        startTimerHz(simple ? 30 : (fastTimer ? history::refreshRate : idleRate));
+        repaint();
     }
 
     void setGainLaneHeight(int logicalHeight)
@@ -104,10 +120,10 @@ private:
         const auto targetY = yForLUFS(timeline.target);
         const auto xForTime = [&plot, this](double time)
         {
-            return plot.getRight() - plot.getWidth() * static_cast<float>((timeline.clock.time - time) / history::windowSeconds);
+            return plot.getRight() - plot.getWidth() * static_cast<float>((timeline.clock.time - time) / timeline.duration());
         };
 
-        g.setColour(colours::target);
+        g.setColour(colours::display(colours::target));
         if (targetY >= plot.getY() && targetY <= plot.getBottom())
             g.drawLine(plot.getX(), targetY, plot.getRight(), targetY, 1.5f);
 
@@ -115,7 +131,7 @@ private:
             for (auto& band : *bands) band.path.clear();
         for (auto* trace : { &audibleLine, &upwardLine, &downwardLine, &limiterLine, &quietCutLine, &quietLiftLine }) trace->clear();
         const float top = plot.getY() + 1.0f, bottom = plot.getBottom() - 1.0f;
-        history::visibleSegments(timeline.samples, timeline.clock.time, [&](const auto& a, const auto& b, float reduction)
+        history::visibleSegments(timeline.samples, timeline.clock.time, timeline.duration(), [&](const auto& a, const auto& b, float reduction)
         {
             const float left = xForTime(a.time), right = xForTime(b.time);
             const int mode = b.deltaMonitoring ? 1 : 0;
@@ -208,13 +224,14 @@ private:
             clipTo(g, lane);
             const auto area = lane.reduced(labelPadding, 0.0f);
             auto axis = area.withTrimmedLeft(std::max(0.0f, area.getWidth()-54.0f));
+            paintLabelBackdrop(g, lane, axis);
             const int step = scale.tickStep(lane.getHeight());
             for (int db = 0; db <= scale.maximum; db += step)
             {
                 const float y = gainY(lane, scale, cut, static_cast<float>(db));
                 drawShadowedAxisLabel(g, fonts.make(15.0f), juce::String(cut ? "-" : "+") + juce::String(db),
                                       axis.withHeight(16.0f).withY(y-8.0f),
-                                      (cut ? colours::downward : colours::upward).interpolatedWith(colours::text, 0.38f));
+                                      colours::display(cut ? colours::downward : colours::upward).interpolatedWith(colours::text, 0.38f));
             }
         };
         labels(zones.cut, timeline.cutScale, true);
@@ -225,6 +242,7 @@ private:
         auto labelArea = screen.reduced(labelPadding);
         if (labelArea.isEmpty()) return;
         const auto axis = labelArea.removeFromRight(juce::jmin(40.0f, labelArea.getWidth()));
+        paintLabelBackdrop(g, screen, axis);
         const auto font = fonts.make(15.0f);
         drawShadowedAxisLabel(g, font, "LUFS", axis.withHeight(16.0f),
                               colours::text.withAlpha(0.80f));
@@ -253,10 +271,22 @@ private:
             glyphs.createPath(lettering);
             const auto offset = screen.getCentre() - lettering.getBounds().getCentre();
             lettering.applyTransform(juce::AffineTransform::translation(offset.x, offset.y));
-            juce::DropShadow(juce::Colours::black.withAlpha(0.85f), 7, { 0, 3 }).drawForPath(g, lettering);
+            if (!UiPreferences::simpleGui())
+                juce::DropShadow(juce::Colours::black.withAlpha(0.85f), 7, { 0, 3 }).drawForPath(g, lettering);
             g.setColour(colours::text);
             g.fillPath(lettering);
         }
+    }
+
+    static void paintLabelBackdrop(juce::Graphics& g, juce::Rectangle<float> lane,
+                                   juce::Rectangle<float> axis)
+    {
+        if (!UiPreferences::simpleGui() || lane.isEmpty() || axis.isEmpty()) return;
+        const auto strip = lane.withLeft(juce::jmax(lane.getX(), axis.getX()-12.0f));
+        const auto dark = juce::Colours::black.withAlpha(0.47f);
+        g.setGradientFill(juce::ColourGradient(juce::Colours::transparentBlack, strip.getTopLeft(),
+                                               dark, strip.getTopRight(), false));
+        g.fillRect(strip);
     }
 
     static constexpr float labelPadding = 8.0f;
@@ -281,6 +311,14 @@ private:
     static void drawGridLine(juce::Graphics& g, juce::Rectangle<float> plot,
                              float position, bool horizontal, float opacity)
     {
+        if (UiPreferences::simpleGui())
+        {
+            g.setColour(colours::display(colours::border).withAlpha(0.48f*opacity));
+            const auto pixel = juce::roundToInt(position);
+            if (horizontal) g.drawHorizontalLine(pixel, plot.getX(), plot.getRight());
+            else g.drawVerticalLine(pixel, plot.getY(), plot.getBottom());
+            return;
+        }
         const auto crossStart = horizontal ? plot.getY() : plot.getX();
         const auto crossLength = horizontal ? plot.getHeight() : plot.getWidth();
         const auto crossFade = gridFadeWidth(crossLength);
@@ -377,13 +415,13 @@ private:
 
     static void fill(juce::Graphics& g, const juce::Path& path, juce::Colour colour, float opacity)
     {
-        g.setColour(colour.withAlpha(opacity));
+        g.setColour(colours::display(colour).withAlpha(opacity));
         g.fillPath(path);
     }
 
     static void stroke(juce::Graphics& g, const juce::Path& path, juce::Colour colour)
     {
-        g.setColour(colour);
+        g.setColour(colours::display(colour));
         g.strokePath(path, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved,
                                                juce::PathStrokeType::rounded));
     }
@@ -404,7 +442,7 @@ private:
         if (active != fastTimer)
         {
             fastTimer = active;
-            startTimerHz(active ? history::refreshRate : idleRate);
+            if (!UiPreferences::simpleGui()) startTimerHz(active ? history::refreshRate : idleRate);
         }
         if (result.repaint && showing) repaint();
     }

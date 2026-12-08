@@ -15,13 +15,22 @@ public:
         dsp::SpectrumQueue::Frame stale;
         for (unsigned i = 0; i < dsp::SpectrumQueue::capacity && queue.pop(stale); ++i) {}
         queue.setListening(true);
-        startTimerHz(dsp::SpectrumFrame::framesPerSecond);
+        refreshRenderingMode();
     }
 
     ~SpectralView() override
     {
         stopTimer();
         history.spectrum().setListening(false);
+    }
+
+    void refreshRenderingMode()
+    {
+        DisplayFrame::resized();
+        const int rate = UiPreferences::simpleGui() ? 30 : dsp::SpectrumFrame::framesPerSecond;
+        history.spectrum().setFrameRate(static_cast<unsigned>(rate));
+        startTimerHz(rate);
+        repaint();
     }
 
     void paint(juce::Graphics& g) override

@@ -210,9 +210,9 @@ struct Scale
 // Both render passes use exactly the visible portion of each contiguous segment.
 // Limiter reduction belongs to (a.time, b.time].
 template <typename Samples, typename Callback>
-void visibleSegments(const Samples& samples, double right, Callback&& visit)
+void visibleSegments(const Samples& samples, double right, double duration, Callback&& visit)
 {
-    const double left = right - windowSeconds;
+    const double left = right - duration;
     for (std::size_t i = 1; i < samples.size(); ++i)
     {
         const auto& a = samples[i - 1];
@@ -232,6 +232,22 @@ inline constexpr int refreshRate = static_cast<int>(dsp::tuning::historyHz);
 class Timeline
 {
 public:
+    double duration() const noexcept { return window; }
+
+    void setDuration(double seconds)
+    {
+        if (seconds == window) return;
+        const bool shortened = seconds < window;
+        window = seconds;
+        if (shortened)
+        {
+            if (!samples.empty()) trim(samples.back().time);
+            // Some deque implementations retain all previously allocated blocks.
+            // Rebuilding releases their spare blocks as well as discarded samples.
+            std::deque<Sample>(samples.begin(), samples.end()).swap(samples);
+        }
+    }
+
     struct Update { bool repaint = false; std::uint32_t drained = 0; double interval = 0.0; };
     Update advance(double wall, float newTarget, dsp::HistoryQueue& queue, bool visible = true)
     {
@@ -264,13 +280,12 @@ public:
             if ((samples.empty() && !s.programmePresent) || (!samples.empty() && s.time <= samples.back().time)) continue;
             if (batchStart < 0.0) batchStart = s.time;
             samples.push_back(s);
+            trim(s.time);
             received = true;
         }
         if (received)
         {
             const auto newest = samples.back().time;
-            const auto oldest = newest - windowSeconds - 2.0*maximumGap;
-            while (samples.size() > 1 && samples[1].time <= oldest) samples.pop_front();
             lastArrival = wall;
             timeout = std::clamp(3.0*(newest-batchStart+1.0/refreshRate), 0.35, 3.0);
         }
@@ -289,7 +304,7 @@ public:
         if (!visible || (!received && clock.time == previousTime && !guideChanged)) return result;
         LevelRange range(target);
         float cutPeak = 0.0f, liftPeak = 0.0f;
-        visibleSegments(samples, clock.time, [&](const auto& a, const auto& b, float reduction)
+        visibleSegments(samples, clock.time, window, [&](const auto& a, const auto& b, float reduction)
         {
             const auto include = [&](const auto& point)
             {
@@ -318,6 +333,13 @@ public:
     GainScale cutScale, liftScale;
 
 private:
+    void trim(double newest)
+    {
+        const auto oldest = newest - window - 2.0*maximumGap;
+        while (samples.size() > 1 && samples[1].time <= oldest) samples.pop_front();
+    }
+
+    double window = windowSeconds;
     double lastTick = 0.0, lastArrival = -1.0, timeout = 0.35;
     std::uint32_t stream = 0;
 };

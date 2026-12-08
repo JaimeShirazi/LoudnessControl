@@ -103,6 +103,12 @@ public:
         }
     }
 
+    void releaseDecorations() override
+    {
+        GroupBase::releaseDecorations();
+        shadowMask = {};
+    }
+
 private:
     bool hasPanelDecoration() const override { return style.decoration == Decoration::panel; }
 

@@ -11,13 +11,31 @@ enum class UiLanguage { system = 1, english };
 class UiPreferences
 {
 public:
-    static bool simpleGui() { return file().getBoolValue("simpleGui", false); }
+    static bool simpleGui() { return simpleGuiChoice().load(std::memory_order_relaxed); }
 
     static void setSimpleGui(bool enabled)
     {
         auto& settings = file();
         settings.reload();
         settings.setValue("simpleGui", enabled);
+        settings.saveIfNeeded();
+        simpleGuiChoice().store(enabled, std::memory_order_relaxed);
+    }
+
+    static constexpr double minimumHistorySeconds = 1.0, maximumHistorySeconds = 10.0;
+    static constexpr double defaultHistorySeconds = 7.5;
+
+    static double historySeconds()
+    {
+        return juce::jlimit(minimumHistorySeconds, maximumHistorySeconds,
+                           file().getDoubleValue("historySeconds", defaultHistorySeconds));
+    }
+
+    static void setHistorySeconds(double seconds)
+    {
+        auto& settings = file();
+        settings.reload();
+        settings.setValue("historySeconds", seconds);
         settings.saveIfNeeded();
     }
 
@@ -47,9 +65,16 @@ public:
     {
         file().reload();
         languageChoice().store(readLanguage(), std::memory_order_relaxed);
+        simpleGuiChoice().store(file().getBoolValue("simpleGui", false), std::memory_order_relaxed);
     }
 
 private:
+    static std::atomic<bool>& simpleGuiChoice()
+    {
+        static std::atomic<bool> choice { file().getBoolValue("simpleGui", false) };
+        return choice;
+    }
+
     static UiLanguage readLanguage()
     {
         return file().getValue("language") == "en" ? UiLanguage::english : UiLanguage::system;

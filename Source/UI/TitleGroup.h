@@ -58,7 +58,7 @@ private:
         const auto titleArea = textArea.removeFromLeft(juce::jmin(textArea.getWidth(), titleWidth));
         if (!title.isEmpty() && !titleArea.isEmpty())
         {
-            if (title.equalsIgnoreCase("LOUDNESS Control"))
+            if (!UiPreferences::simpleGui() && title.equalsIgnoreCase("LOUDNESS Control"))
                 paintWordmark(g, titleFont, titleArea);
             else
             {

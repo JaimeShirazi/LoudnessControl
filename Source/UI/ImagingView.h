@@ -15,13 +15,22 @@ public:
         dsp::ImagingFrame stale;
         for (unsigned i = 0; i < dsp::ImagingQueue::capacity && queue.pop(stale); ++i) {}
         queue.setListening(true);
-        startTimerHz(dsp::ImagingFrame::framesPerSecond);
+        refreshRenderingMode();
     }
 
     ~ImagingView() override
     {
         stopTimer();
         history.imaging().setListening(false);
+    }
+
+    void refreshRenderingMode()
+    {
+        DisplayFrame::resized();
+        const int rate = UiPreferences::simpleGui() ? 30 : dsp::ImagingFrame::framesPerSecond;
+        history.imaging().setFrameRate(static_cast<unsigned>(rate));
+        startTimerHz(rate);
+        repaint();
     }
 
     void paint(juce::Graphics& g) override

@@ -183,6 +183,8 @@ public:
         settings.setTimingExport([&historyQueue] { copyTimings(historyQueue.timings); });
        #endif
         settings.onScaleChanged = [this](double value) { setBaseScale(value); };
+        settings.onHistoryChanged = [this](double seconds) { history.setHistoryDuration(seconds); };
+        settings.onSimpleGuiChanged = [this] { syncGuiPreferences(); };
         settings.onDismiss = [this] { showSettings(false); };
         refreshDependentControls();
     }
@@ -273,10 +275,30 @@ public:
     }
 
     double getBaseScale() const { return baseScale; }
-    void syncGuiScale()
+    void syncGuiPreferences()
     {
         const auto shared = UiPreferences::guiScale();
         if (!settings.isDraggingScale() && shared != baseScale) setBaseScale(shared);
+        if (!settings.isDraggingHistory())
+        {
+            const auto seconds = UiPreferences::historySeconds();
+            settings.setHistorySeconds(seconds);
+            history.setHistoryDuration(seconds);
+        }
+        const bool simple = UiPreferences::simpleGui();
+        if (simple == simpleRendering) return;
+        simpleRendering = simple;
+        if (simple)
+        {
+            for (auto* group : std::array<GroupBase*, 6> { &titleBar, &algorithm, &compress, &independence, &silenceGroup, &limit })
+                group->releaseDecorations();
+            for (std::size_t i = 0; i < dialAttachments.size(); ++i)
+                if (dialAttachments[i]) getDial(static_cast<DialId>(i)).releaseDecorations();
+        }
+        history.refreshRenderingMode();
+        imaging.refreshRenderingMode();
+        spectral.refreshRenderingMode();
+        root.repaint();
     }
     void bindDspVersion(std::function<void(dsp::DspVersion)> select)
     {
@@ -310,7 +332,7 @@ public:
                                   + juce::jmax(leftHeight, rightHeight) };
     }
 
-    void paint(juce::Graphics& g) override { g.fillAll(colours::background); }
+    void paint(juce::Graphics& g) override { g.fillAll(colours::display(colours::background)); }
 
     void resized() override
     {
@@ -458,7 +480,7 @@ private:
         if (visible)
         {
             settings.refreshUserSettings();
-            syncGuiScale();
+            syncGuiPreferences();
             settings.toFront(false);
             settings.focusDismiss();
         }
@@ -544,6 +566,7 @@ private:
     Fonts fonts;
     Layout layout;
     double baseScale = 1.0, effectiveScale = 1.0;
+    bool simpleRendering = UiPreferences::simpleGui();
     juce::Component root;
     // Groups are declared after their non-owning children, so groups die first.
     ValueDial target, speed, downward, upward, silence, pregain, limiterTarget;

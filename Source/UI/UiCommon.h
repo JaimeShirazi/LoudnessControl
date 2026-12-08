@@ -25,6 +25,26 @@ namespace colours
     inline const juce::Colour silence    { 0xffe8c75a };
     inline const juce::Colour limiter    { 0xffffa064 };
     inline const juce::Colour neutral    { 0xffbdcbd9 };
+
+    inline juce::Colour display(juce::Colour colour)
+    {
+        if (!UiPreferences::simpleGui()) return colour;
+        if (colour == background) return juce::Colour(0xff090f1b);
+        if (colour == panel)      return juce::Colour(0xff111b2a);
+        if (colour == plot)       return juce::Colour(0xff0b1422);
+        if (colour == border)     return juce::Colour(0xff687f9a);
+        if (colour == track)      return juce::Colour(0xff435974);
+        if (colour == text)       return juce::Colour(0xfff4f8ff);
+        if (colour == target)     return juce::Colour(0xff37daf1);
+        if (colour == bandwidth)  return juce::Colour(0xff619aff);
+        if (colour == tonal)      return juce::Colour(0xffae8aff);
+        if (colour == spatial)    return juce::Colour(0xffff78d0);
+        if (colour == downward)   return juce::Colour(0xffff6170);
+        if (colour == upward)     return juce::Colour(0xff58eb8c);
+        if (colour == limiter)    return juce::Colour(0xffffa14a);
+        if (colour == silence)    return juce::Colour(0xffffdb55);
+        return colour;
+    }
 }
 
 // Pass embedded typefaces in the editor constructor; no global font state.

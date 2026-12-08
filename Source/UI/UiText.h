@@ -37,6 +37,7 @@ namespace text
     inline constexpr auto previous = " (Previously used)";
     inline constexpr auto uiScale = "GUI Scale";
     inline constexpr auto gui = "GUI";
+    inline constexpr auto history = "History";
     inline constexpr auto scale = "Scale";
     inline constexpr auto simple = "Simple";
     inline constexpr auto dspVersion = "DSP version";

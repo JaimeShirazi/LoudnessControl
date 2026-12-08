@@ -11,6 +11,8 @@ class SettingsOverlay : public juce::Component
 public:
     static constexpr double minimumScale = 0.5, maximumScale = 1.75;
     std::function<void(double)> onScaleChanged;
+    std::function<void(double)> onHistoryChanged;
+    std::function<void()> onSimpleGuiChanged;
     std::function<void(dsp::DspVersion)> onDspVersionChanged;
     std::function<void()> onDismiss;
 
@@ -41,7 +43,24 @@ public:
             if (onDspVersionChanged)
                 onDspVersionChanged(static_cast<dsp::DspVersion>(dialog.dspVersion.getSelectedId()));
         };
-        dialog.simpleGui.onClick = [this] { UiPreferences::setSimpleGui(dialog.simpleGui.getToggleState()); };
+        dialog.simpleGui.onClick = [this]
+        {
+            UiPreferences::setSimpleGui(dialog.simpleGui.getToggleState());
+            if (onSimpleGuiChanged) onSimpleGuiChanged();
+        };
+        dialog.historyDuration.onDragStart = [this] { draggingHistory = true; };
+        dialog.historyDuration.onDragEnd = [this]
+        {
+            draggingHistory = false;
+            UiPreferences::setHistorySeconds(dialog.historyDuration.getValue());
+        };
+        dialog.historyDuration.onValueChange = [this]
+        {
+            const auto seconds = dialog.historyDuration.getValue();
+            if (!draggingHistory) UiPreferences::setHistorySeconds(seconds);
+            if (onHistoryChanged) onHistoryChanged(seconds);
+            dialog.repaint();
+        };
         dialog.language.onChange = [this]
         {
             UiPreferences::setLanguage(static_cast<UiLanguage>(dialog.language.getSelectedId()));
@@ -74,6 +93,14 @@ public:
     }
 
     bool isDraggingScale() const noexcept { return draggingScale; }
+    bool isDraggingHistory() const noexcept { return draggingHistory; }
+
+    void setHistorySeconds(double seconds)
+    {
+        if (dialog.historyDuration.getValue() == seconds) return;
+        dialog.historyDuration.setValue(seconds, juce::dontSendNotification);
+        dialog.repaint();
+    }
 
     void setBaseScale(double value)
     {
@@ -130,7 +157,7 @@ private:
         static constexpr int dividerY = versionY + rowHeight + sectionSize / 2;
         static constexpr int sharedY = dividerY + 1 + sectionSize / 2;
         static constexpr int guiY = sharedY + sectionHeight + sectionSize / 2 + 10; // Room for the legend.
-        static constexpr int languageY = guiY + 58;
+        static constexpr int languageY = guiY + 90;
         static constexpr int height = languageY + 94;
 
         explicit Dialog(const Fonts& f) : fonts(f), buttonLookAndFeel(f)
@@ -147,6 +174,18 @@ private:
             scale.setColour(juce::Slider::thumbColourId, colours::text);
             scale.setWantsKeyboardFocus(true);
             addAndMakeVisible(scale);
+            historyDuration.setName(tr(text::history));
+            historyDuration.setTitle(tr(text::history));
+            historyDuration.setSliderStyle(juce::Slider::LinearHorizontal);
+            historyDuration.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+            historyDuration.setRange(UiPreferences::minimumHistorySeconds, UiPreferences::maximumHistorySeconds, 0.1);
+            historyDuration.setValue(UiPreferences::historySeconds(), juce::dontSendNotification);
+            historyDuration.textFromValueFunction = [](double seconds) { return juce::String(seconds, 1) + " s"; };
+            historyDuration.setColour(juce::Slider::trackColourId, colours::target);
+            historyDuration.setColour(juce::Slider::backgroundColourId, colours::track);
+            historyDuration.setColour(juce::Slider::thumbColourId, colours::text);
+            historyDuration.setWantsKeyboardFocus(true);
+            addAndMakeVisible(historyDuration);
             const auto setupMenu = [this](juce::ComboBox& combo, const juce::String& label)
             {
                 combo.setName(label);
@@ -186,9 +225,9 @@ private:
         void paint(juce::Graphics& g) override
         {
             auto bounds = getLocalBounds().toFloat().reduced(0.5f);
-            g.setColour(colours::panel);
+            g.setColour(colours::display(colours::panel));
             g.fillRoundedRectangle(bounds, 8.0f);
-            g.setColour(colours::border);
+            g.setColour(colours::display(colours::border));
             g.drawRoundedRectangle(bounds, 8.0f, 1.0f);
             g.setColour(colours::text);
             g.setFont(fonts.make(static_cast<float>(titleSize)));
@@ -197,7 +236,7 @@ private:
             g.setColour(colours::neutral);
             g.drawText(tr(text::thisInstance), 16, instanceY, getWidth() - 32, sectionHeight, juce::Justification::centredLeft);
             g.drawText(tr(text::allInstances), 16, sharedY, getWidth() - 32, sectionHeight, juce::Justification::centredLeft);
-            g.setColour(colours::border);
+            g.setColour(colours::display(colours::border));
             g.drawHorizontalLine(dividerY, 16.0f, static_cast<float>(getWidth() - 16));
             const auto legend = tr(text::gui);
             const auto legendFont = fonts.make(17.0f);
@@ -205,7 +244,7 @@ private:
             {
                 juce::Graphics::ScopedSaveState state(g);
                 g.excludeClipRegion({ 26, guiY - 5, legendWidth + 10, 10 });
-                g.drawRoundedRectangle(16.5f, guiY + 0.5f, static_cast<float>(getWidth() - 33), 47.0f, 7.0f, 1.0f);
+                g.drawRoundedRectangle(16.5f, guiY + 0.5f, static_cast<float>(getWidth() - 33), 79.0f, 7.0f, 1.0f);
             }
             g.setColour(colours::text);
             g.setFont(legendFont);
@@ -215,12 +254,16 @@ private:
             g.drawText(tr(text::scale), 28, guiY + 15, 46, 24, juce::Justification::centredLeft);
             g.drawText(juce::String(juce::roundToInt(scale.getValue() * 100.0)) + "%",
                        getWidth() - 152, guiY + 15, 48, 24, juce::Justification::centredRight);
+            g.drawText(tr(text::history), 28, guiY + 47, 60, 24, juce::Justification::centredLeft);
+            g.drawText(historyDuration.getTextFromValue(historyDuration.getValue()),
+                       getWidth() - 92, guiY + 47, 64, 24, juce::Justification::centredRight);
         }
         void resized() override
         {
             dspVersion.setBounds(132, versionY, getWidth() - 148, rowHeight);
             scale.setBounds(77, guiY + 14, getWidth() - 232, 26);
             simpleGui.setBounds(getWidth() - 94, guiY + 12, 66, 30);
+            historyDuration.setBounds(91, guiY + 46, getWidth() - 185, 26);
             language.setBounds(132, languageY, getWidth() - 148, rowHeight);
            #if LOUDNESS_PROFILE
             copyTimings.setBounds(16, getHeight() - 56, 128, 40);
@@ -231,7 +274,7 @@ private:
         const Fonts& fonts;
         ButtonLookAndFeel buttonLookAndFeel;
     public:
-        juce::Slider scale;
+        juce::Slider scale, historyDuration;
         juce::ComboBox dspVersion, language;
         juce::ToggleButton simpleGui { tr(text::simple) };
         juce::TextButton dismiss { tr(text::done) };
@@ -240,6 +283,6 @@ private:
        #endif
     };
     Dialog dialog;
-    bool draggingScale = false;
+    bool draggingScale = false, draggingHistory = false;
 };
 }

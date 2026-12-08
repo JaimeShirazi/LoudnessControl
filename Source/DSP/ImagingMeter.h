@@ -27,15 +27,18 @@ public:
     void prepare(double rate, bool isStereo) noexcept
     {
         stereo = isStereo;
-        samplesPerSlice = std::max(1, static_cast<int>(std::lround(
-            rate / (ImagingFrame::framesPerSecond * ImagingFrame::slices))));
-        inverseCount = 1.0 / samplesPerSlice;
+        sampleRate = rate;
         setQueue(nullptr, 0);
     }
 
     void setQueue(ImagingQueue* next, std::uint32_t stream) noexcept
     {
-        if (next == queue && frame.stream == stream) return;
+        const auto cadence = next != nullptr ? next->getFrameRate() : ImagingFrame::framesPerSecond;
+        if (next == queue && frame.stream == stream && frameRate == cadence) return;
+        frameRate = cadence;
+        samplesPerSlice = std::max(1, static_cast<int>(std::lround(
+            sampleRate / (frameRate * ImagingFrame::slices))));
+        inverseCount = 1.0 / samplesPerSlice;
         queue = next;
         frame = {};
         frame.stream = stream;
@@ -76,7 +79,8 @@ private:
 
     ImagingQueue* queue = nullptr;
     ImagingFrame frame;
-    double inverseCount = 1.0;
+    double sampleRate = 48000.0, inverseCount = 1.0;
+    unsigned frameRate = 0;
     int samplesPerSlice = 1, position = 0, slice = 0;
     bool stereo = false;
 };

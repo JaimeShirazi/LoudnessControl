@@ -16,6 +16,8 @@ public:
 
     void setListening(bool enabled) noexcept { listening.store(enabled, std::memory_order_relaxed); }
     bool isListening() const noexcept { return listening.load(std::memory_order_relaxed); }
+    void setFrameRate(unsigned rate) noexcept { frameRate.store(rate, std::memory_order_relaxed); }
+    unsigned getFrameRate() const noexcept { return frameRate.load(std::memory_order_relaxed); }
 
     void publish(const Frame& frame) noexcept
     {
@@ -40,6 +42,7 @@ private:
     std::array<Frame, capacity> frames {};
     std::atomic<unsigned> read { 0 }, write { 0 };
     std::atomic<bool> listening { false };
+    std::atomic<unsigned> frameRate { MeterFrame::framesPerSecond };
 };
 
 }

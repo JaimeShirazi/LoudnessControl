@@ -41,15 +41,30 @@ public:
         const auto bounds = getLocalBounds().toFloat().reduced(0.5f);
         if (hasPanelDecoration() && !bounds.isEmpty())
         {
-            g.setColour(getPanelColour());
+            g.setColour(UiPreferences::simpleGui() ? colours::display(colours::panel) : getPanelColour());
             g.fillRoundedRectangle(bounds, panelCornerRadius);
-            paintPanelContents(g, bounds);
-            paintHeaderButtonLighting(g, bounds);
-            paintPanelLighting(g, bounds);
+            if (UiPreferences::simpleGui())
+            {
+                g.setColour(colours::display(colours::border));
+                g.drawRoundedRectangle(bounds, panelCornerRadius, 1.0f);
+            }
+            else
+            {
+                paintPanelContents(g, bounds);
+                paintHeaderButtonLighting(g, bounds);
+                paintPanelLighting(g, bounds);
+            }
         }
 
         const auto textArea = getHeaderTextArea();
         if (!textArea.isEmpty()) paintHeader(g, textArea);
+    }
+
+    virtual void releaseDecorations()
+    {
+        panelLightingMask = {};
+        for (const auto& button : leftButtons) button->releaseDecorations();
+        for (const auto& button : rightButtons) button.control->releaseDecorations();
     }
 
     void resized() override
@@ -425,11 +440,21 @@ public:
             if (area.isEmpty()) return;
             const auto radius = getFaceRadius(area);
             const float fillAmount = getFillAmount();
+            const bool simple = UiPreferences::simpleGui();
+            const auto accent = colours::display(style.accent);
             down |= amountAttachment != nullptr && pressSource.has_value();
 
             // A gently lit surface, with the same overhead light as the panel.
             const auto paintFace = [&](juce::Colour fill, juce::Colour outline)
             {
+                if (simple)
+                {
+                    g.setColour(fill);
+                    g.fillRoundedRectangle(area, radius);
+                    g.setColour(outline);
+                    g.drawRoundedRectangle(area.reduced(0.5f), juce::jmax(0.0f, radius - 0.5f), 1.0f);
+                    return;
+                }
                 const auto top = fill.interpolatedWith(juce::Colours::white.withAlpha(fill.getFloatAlpha()),
                                                        buttonFaceLight);
                 g.setGradientFill({ top, area.getCentreX(), area.getY(),
@@ -439,8 +464,8 @@ public:
                 g.drawRoundedRectangle(area.reduced(0.5f), juce::jmax(0.0f, radius - 0.5f), 1.0f);
             };
             if (fillAmount < 1.0f)
-                paintFace(colours::background.withAlpha(down ? 0.95f : highlighted ? 0.65f : 0.35f),
-                          colours::border.withAlpha(0.50f));
+                paintFace(simple ? colours::display(colours::panel) : colours::background.withAlpha(down ? 0.95f : highlighted ? 0.65f : 0.35f),
+                          colours::display(colours::border).withAlpha(simple ? 1.0f : 0.50f));
             if (fillAmount > 0.0f)
             {
                 juce::Graphics::ScopedSaveState save(g);
@@ -450,13 +475,14 @@ public:
                     clip.addRectangle(area.withTop(area.getBottom()-fillAmount*area.getHeight()));
                     g.reduceClipRegion(clip);
                 }
-                paintFace(style.accent.withAlpha(down ? 0.35f : highlighted ? 0.24f : 0.16f),
-                          style.accent.withAlpha(0.45f));
+                paintFace(simple ? accent.interpolatedWith(colours::display(colours::panel), 0.68f)
+                                 : style.accent.withAlpha(down ? 0.35f : highlighted ? 0.24f : 0.16f),
+                          simple ? accent : style.accent.withAlpha(0.45f));
             }
 
             // The bevel and inward scatter share the button's reflection colour.
             // The outward scatter is painted independently by the group.
-            if (ensureLightingMasks(g))
+            if (!simple && ensureLightingMasks(g))
             {
                 const auto reflection = juce::Colours::white.interpolatedWith(style.accent, fillAmount*buttonActiveReflectionTint);
                 g.setColour(reflection);
@@ -468,7 +494,7 @@ public:
                 g.drawRoundedRectangle(area.reduced(0.5f), juce::jmax(0.0f, radius - 0.5f), 1.0f);
             }
             g.setColour(colours::text.withAlpha(style.mode == ButtonMode::latching
-                ? (style.icon.isEmpty() ? 0.80f : 0.55f) : 1.0f).interpolatedWith(style.accent, fillAmount));
+                ? (style.icon.isEmpty() ? 0.80f : 0.55f) : 1.0f).interpolatedWith(accent, fillAmount));
             const auto& icon = fillAmount > 0.0f && !activeIcon.isEmpty() ? activeIcon : style.icon;
             if (!icon.isEmpty())
                 g.fillPath(icon, icon.getTransformToScaleToFit(area.reduced(8.0f), true));
@@ -482,10 +508,12 @@ public:
         // button's component clip. Tint the cached mask at composition time.
         void paintExteriorLighting(juce::Graphics& g)
         {
-            if (!isVisible() || !ensureLightingMasks(g)) return;
+            if (UiPreferences::simpleGui() || !isVisible() || !ensureLightingMasks(g)) return;
             g.setColour(juce::Colours::white.interpolatedWith(style.accent, getFillAmount()*buttonActiveExteriorTint));
             g.drawImage(exteriorMask, lightingBounds, juce::RectanglePlacement::stretchToFit, true);
         }
+
+        void releaseDecorations() { exteriorMask = {}; bevelMask = {}; }
 
     private:
         float getFillAmount() const noexcept

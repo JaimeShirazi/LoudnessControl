@@ -27,9 +27,9 @@ protected:
         const auto screen = bounds.reduced(rimFor(bounds));
         const auto radius = radiusFor(bounds);
         const auto screenRadius = juce::jmax(0.0f, radius - rimFor(bounds));
-        g.setColour(colours::panel);
+        g.setColour(colours::display(colours::panel));
         g.fillRoundedRectangle(bounds, radius);
-        g.setColour(colours::plot);
+        g.setColour(colours::display(colours::plot));
         g.fillRoundedRectangle(screen, screenRadius);
         juce::Path clip;
         clip.addRoundedRectangle(screen, screenRadius);
@@ -39,6 +39,15 @@ protected:
     void paintDisplayLighting(juce::Graphics& g)
     {
         const auto bounds = getLocalBounds().toFloat().reduced(0.5f);
+        if (UiPreferences::simpleGui())
+        {
+            g.setColour(colours::display(colours::border));
+            g.drawRoundedRectangle(bounds, radiusFor(bounds), 1.0f);
+            const auto rim = rimFor(bounds);
+            g.drawRoundedRectangle(bounds.reduced(juce::jmax(0.0f, rim - 0.5f)),
+                                   juce::jmax(0.0f, radiusFor(bounds) - rim), 1.0f);
+            return;
+        }
         paintFrameLighting(g, bounds, radiusFor(bounds), rimFor(bounds));
     }
 
@@ -57,7 +66,7 @@ protected:
             area.lineTo(to[i-1]);
             area.closeSubPath();
         }
-        g.setColour(colour.withAlpha(0.48f));
+        g.setColour(colours::display(colour).withAlpha(0.48f));
         g.fillPath(area);
     }
 
@@ -67,6 +76,13 @@ protected:
                                       juce::Justification alignment = juce::Justification::centredRight)
     {
         if (bounds.isEmpty()) return;
+        if (UiPreferences::simpleGui())
+        {
+            g.setColour(colour);
+            g.setFont(font);
+            g.drawFittedText(text, bounds.toNearestInt(), alignment, 1);
+            return;
+        }
         juce::GlyphArrangement glyphs;
         glyphs.addFittedText(font, text, bounds.getX(), bounds.getY(), bounds.getWidth(),
                              bounds.getHeight(), alignment, 1, 1.0f);

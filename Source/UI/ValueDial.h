@@ -186,6 +186,15 @@ public:
 
     bool hasShadow() const { return isVisible(); }
 
+    void releaseDecorations()
+    {
+        glowCache = {};
+        stadiumMaterial = {};
+        stadiumActiveStrip = {};
+        radialShadowFadeMask() = {};
+        if (headerButton) headerButton->releaseDecorations();
+    }
+
     // Called in dial-local coordinates. The group renders each part separately
     // so their alpha masks can be combined without accumulating darkness.
     void paintShadow(juce::Graphics& g, ShadowPart part = ShadowPart::all) const
@@ -258,14 +267,14 @@ public:
                 const auto readout = getReadout();
                 if (const auto stacked = getStackedReadout(geometry, readout))
                 {
-                    g.setColour(readout.colour);
+                    g.setColour(colours::display(readout.colour));
                     g.fillPath(stacked->primary);
                     g.setColour(colours::text.withAlpha(secondaryReadoutOpacity));
                     g.fillPath(stacked->secondary);
                 }
                 else
                 {
-                    g.setColour(readout.colour);
+                    g.setColour(colours::display(readout.colour));
                     g.setFont(fonts.make(geometry.fontHeight));
                     g.drawFittedText(getDisplayText(dragChangedValue), geometry.valueBounds.toNearestInt(),
                                      juce::Justification::centred, 1, 0.6f);
@@ -518,21 +527,28 @@ private:
     {
         const auto disc = geometry.bounds;
         const auto thickness = geometry.thickness;
+        const bool simple = UiPreferences::simpleGui();
+        const auto face = [&]
+        {
+            if (!simple) { drawRadialFace(g, disc, thickness); return; }
+            g.setColour(colours::display(colours::plot));
+            g.fillEllipse(disc.expanded(thickness));
+        };
         if (split)
         {
             const auto high = RadialArc::half(true, disc.getWidth()*0.5f, thickness);
             const auto low = RadialArc::half(false, disc.getWidth()*0.5f, thickness);
             const auto progress = [](ValueDial& d) { return static_cast<float>(d.valueToProportionOfLength(d.getDisplayedValue())); };
             const float a = progress(*upper), b = progress(*lower);
-            drawRadialInsetGlow(g, disc, thickness, high, a, low, b);
-            drawRadialFace(g, disc, thickness);
+            if (!simple) drawRadialInsetGlow(g, disc, thickness, high, a, low, b);
+            face();
             const auto drawHalf = [&](ValueDial& dial, RadialArc arc, float value)
             {
                 const auto [start, end] = arc.interval(1.0f);
                 juce::Path track;
                 track.addCentredArc(disc.getCentreX(), disc.getCentreY(), disc.getWidth()*0.5f,
                                     disc.getHeight()*0.5f, 0.0f, start, end, true);
-                g.setColour(colours::track);
+                g.setColour(colours::display(colours::track));
                 g.strokePath(track, juce::PathStrokeType(thickness, juce::PathStrokeType::curved,
                                                          juce::PathStrokeType::rounded));
                 dial.drawRadialProgress(g, disc, thickness, value, arc);
@@ -541,10 +557,16 @@ private:
             drawHalf(*lower, low, b);
             return;
         }
-        drawRadialInsetGlow(g, disc, thickness, {}, amount, {}, 0.0f);
-        drawRadialFace(g, disc, thickness);
-        g.setColour(colours::track);
-        g.drawEllipse(disc, thickness);
+        if (!simple) drawRadialInsetGlow(g, disc, thickness, {}, amount, {}, 0.0f);
+        face();
+        g.setColour(colours::display(colours::track));
+        if (simple)
+        {
+            juce::Path track;
+            track.addEllipse(disc);
+            g.strokePath(track, juce::PathStrokeType(thickness));
+        }
+        else g.drawEllipse(disc, thickness);
         if (amount > 0.0f) drawRadialProgress(g, disc, thickness, amount, {});
 
         if (hasKeyboardFocus(false))
@@ -556,6 +578,12 @@ private:
 
 
     juce::Font headingFont() const { return fonts.make(style.shape == Shape::radial ? 21.0f : 15.0f); }
+
+    static juce::Image& radialShadowFadeMask()
+    {
+        static juce::Image mask;
+        return mask;
+    }
 
     static void drawRadialShadow(juce::Graphics& g, juce::Rectangle<float> disc,
                                  float thickness)
@@ -584,7 +612,8 @@ private:
         }
 
         // Subtle fade applied to the gradient that weakens the shadow from above.
-        static const auto verticalMask = []
+        auto& verticalMask = radialShadowFadeMask();
+        if (!verticalMask.isValid()) verticalMask = []
         {
             constexpr float topStrength = 0.4f;
             constexpr float bottomStrength = 1.0f;
@@ -833,6 +862,14 @@ private:
 
         const auto bounds = geometry.valueBounds.toNearestInt().toFloat();
         if (bounds.isEmpty() || geometry.fontHeight <= 0.0f) return;
+        if (UiPreferences::simpleGui())
+        {
+            g.setColour(colours::display(getReadout().colour));
+            g.setFont(fonts.make(geometry.fontHeight));
+            g.drawFittedText(getDisplayText(dragChangedValue), bounds.toNearestInt(),
+                             juce::Justification::centred, 1, 0.6f);
+            return;
+        }
 
         juce::GlyphArrangement glyphs;
         glyphs.addFittedText(fonts.make(geometry.fontHeight), getDisplayText(dragChangedValue),
@@ -903,6 +940,16 @@ private:
         const auto halfWidth = thickness * 0.5f;
         const auto outerRadius = radius + halfWidth;
         if (halfWidth <= 0.0f || radius <= halfWidth || amount <= 0.0f) return;
+        if (UiPreferences::simpleGui())
+        {
+            const auto [start, end] = range.interval(amount);
+            juce::Path progress;
+            progress.addCentredArc(centre.x, centre.y, radius, radius, 0.0f, start, end, true);
+            g.setColour(colours::display(style.accent));
+            g.strokePath(progress, juce::PathStrokeType(thickness, juce::PathStrokeType::curved,
+                                                        juce::PathStrokeType::rounded));
+            return;
+        }
 
         const auto material = getRadialMaterial();
         const auto rim = material.rim;
@@ -1347,6 +1394,29 @@ private:
     {
         const auto material = getStadiumMaterialGeometry(geometry);
         if (material.glass.isEmpty() || material.ledge <= 0.0f) return;
+        if (UiPreferences::simpleGui())
+        {
+            const auto ring = makeStadiumRing(geometry.bounds, geometry.thickness);
+            g.setColour(colours::display(colours::plot));
+            g.fillPath(makeStadiumPath(material.glass));
+            g.setColour(colours::display(colours::track));
+            g.fillPath(ring);
+            if (amount > 0.0f)
+            {
+                juce::Graphics::ScopedSaveState save(g);
+                juce::Path clip;
+                clip.addRectangle(material.outer.withTrimmedTop(material.outer.getHeight()*(1.0f-amount)));
+                g.reduceClipRegion(clip);
+                g.setColour(colours::display(style.accent));
+                g.fillPath(ring);
+            }
+            if (hasKeyboardFocus(false))
+            {
+                g.setColour(colours::text);
+                g.fillPath(makeStadiumRing(material.glass.reduced(1.0f), 1.0f));
+            }
+            return;
+        }
         // A common supersampled grid reduces differences between the analytic
         // lighting mask and vector contours at fractional editor scales.
         const auto scale = juce::jmin(
