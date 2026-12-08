@@ -39,7 +39,7 @@ protected:
     void paintDisplayLighting(juce::Graphics& g, bool drawInnerOutline = true)
     {
         const auto bounds = getLocalBounds().toFloat().reduced(0.5f);
-        if (UiPreferences::simpleGui())
+        if (useFlatRendering(*this))
         {
             g.setColour(colours::display(colours::border));
             g.drawRoundedRectangle(bounds, radiusFor(bounds), 1.0f);
@@ -71,13 +71,13 @@ protected:
         g.fillPath(area);
     }
 
-    static void drawShadowedAxisLabel(juce::Graphics& g, const juce::Font& font,
-                                      const juce::String& text, juce::Rectangle<float> bounds,
-                                      juce::Colour colour,
-                                      juce::Justification alignment = juce::Justification::centredRight)
+    void drawShadowedAxisLabel(juce::Graphics& g, const juce::Font& font,
+                               const juce::String& text, juce::Rectangle<float> bounds,
+                               juce::Colour colour,
+                               juce::Justification alignment = juce::Justification::centredRight) const
     {
         if (bounds.isEmpty()) return;
-        if (UiPreferences::simpleGui())
+        if (useFlatRendering(*this))
         {
             g.setColour(colour);
             g.setFont(font);
@@ -112,8 +112,8 @@ protected:
         glyphs.draw(g);
     }
 
-    static void paintEdgeLabels(juce::Graphics& g, const juce::Font& font, const juce::Path& clip,
-                                const juce::String& upper, const juce::String& lower, bool onRight)
+    void paintEdgeLabels(juce::Graphics& g, const juce::Font& font, const juce::Path& clip,
+                         const juce::String& upper, const juce::String& lower, bool onRight) const
     {
         juce::Graphics::ScopedSaveState state(g);
         if (!g.reduceClipRegion(clip)) return;

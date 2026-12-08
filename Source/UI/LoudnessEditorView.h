@@ -17,7 +17,7 @@
 
 namespace loudness::ui
 {
-class LoudnessEditorView : public juce::Component
+class LoudnessEditorView : public EditorRenderRoot, private juce::Timer
 {
 public:
     using DialId = parameters::DialId;
@@ -196,6 +196,7 @@ public:
 
     ~LoudnessEditorView() override
     {
+        stopTimer();
         // End any open gesture while the parameter attachments still exist.
         speed.half(true).endInteraction();
         speed.half(false).endInteraction();
@@ -403,7 +404,7 @@ public:
     void paint(juce::Graphics& g) override
     {
         g.fillAll(colours::display(colours::background));
-        if (UiPreferences::simpleGui() || getLocalBounds().isEmpty()) return;
+        if (liveResize || UiPreferences::simpleGui() || getLocalBounds().isEmpty()) return;
         const auto scale = juce::jmin(g.getInternalContext().getPhysicalPixelScaleFactor(),
                                       2048.0f / juce::jmax(getWidth(), getHeight()));
         const auto width = juce::jmax(1, juce::roundToInt(scale * getWidth()));
@@ -420,6 +421,13 @@ public:
         backgroundShadows = {};
         const auto minimum = getMinimumLogicalSize();
         const auto fit = LayoutScale::calculate(getWidth(), getHeight(), minimum.x, minimum.y, baseScale);
+        if (!root.getBounds().isEmpty() && (fit.effective != effectiveScale
+            || fit.logicalWidth != root.getWidth() || fit.logicalHeight != root.getHeight()))
+        {
+            // Some plugin hosts only report new sizes, with no resize-end event.
+            startTimer(150);
+            setLiveResize(true);
+        }
         effectiveScale = fit.effective;
         root.setTransform(juce::AffineTransform::scale(static_cast<float>(effectiveScale)));
         root.setBounds(0, 0, fit.logicalWidth, fit.logicalHeight);
@@ -460,6 +468,20 @@ public:
     }
 
 private:
+    void timerCallback() override
+    {
+        stopTimer();
+        setLiveResize(false);
+    }
+
+    void setLiveResize(bool resizing)
+    {
+        if (liveResize == resizing) return;
+        liveResize = resizing;
+        history.refreshImageBuffering();
+        repaint();
+    }
+
     void rebuildBackgroundShadows(int width, int height)
     {
         juce::Image silhouette(juce::Image::SingleChannel, width, height, true, juce::SoftwareImageType());

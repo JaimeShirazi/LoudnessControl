@@ -22,7 +22,7 @@ public:
         queue.discardPending();
         timeline.target = target->load(std::memory_order_relaxed);
         // Dragging an adjacent control should not rebuild an unchanged plot.
-        setBufferedToImage(!UiPreferences::simpleGui());
+        refreshImageBuffering();
         startTimerHz(UiPreferences::simpleGui() ? 30 : idleRate);
     }
 
@@ -37,10 +37,12 @@ public:
     {
         DisplayFrame::resized();
         const bool simple = UiPreferences::simpleGui();
-        setBufferedToImage(!simple);
+        refreshImageBuffering();
         if (!frozen) startTimerHz(simple ? 30 : (fastTimer ? history::refreshRate : idleRate));
         repaint();
     }
+
+    void refreshImageBuffering() { setBufferedToImage(!useFlatRendering(*this)); }
 
     void setFrozen(bool next)
     {
@@ -321,7 +323,7 @@ private:
             glyphs.createPath(lettering);
             const auto offset = screen.getCentre() - lettering.getBounds().getCentre();
             lettering.applyTransform(juce::AffineTransform::translation(offset.x, offset.y));
-            if (!UiPreferences::simpleGui())
+            if (!useFlatRendering(*this))
                 juce::DropShadow(juce::Colours::black.withAlpha(0.85f), 7, { 0, 3 }).drawForPath(g, lettering);
             g.setColour(colours::text);
             g.fillPath(lettering);
@@ -363,10 +365,10 @@ private:
     // A separable vignette: the gradient fades along each line, and its
     // perpendicular position controls the opacity of the entire line.
     // No intermediate image, and no fading of labels or loudness traces.
-    static void drawGridLine(juce::Graphics& g, juce::Rectangle<float> plot,
-                             float position, bool horizontal, float opacity)
+    void drawGridLine(juce::Graphics& g, juce::Rectangle<float> plot,
+                      float position, bool horizontal, float opacity) const
     {
-        if (UiPreferences::simpleGui())
+        if (useFlatRendering(*this))
         {
             g.setColour(colours::display(colours::border).withAlpha(0.48f*opacity));
             const auto pixel = juce::roundToInt(position);

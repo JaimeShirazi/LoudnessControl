@@ -528,7 +528,7 @@ private:
     {
         const auto disc = geometry.bounds;
         const auto thickness = geometry.thickness;
-        const bool simple = UiPreferences::simpleGui();
+        const bool simple = useFlatRendering(*this);
         const auto face = [&]
         {
             if (!simple) { drawRadialFace(g, disc, thickness); return; }
@@ -868,7 +868,7 @@ private:
 
         const auto bounds = geometry.valueBounds.toNearestInt().toFloat();
         if (bounds.isEmpty() || geometry.fontHeight <= 0.0f) return;
-        if (UiPreferences::simpleGui())
+        if (useFlatRendering(*this))
         {
             g.setColour(colours::display(getReadout().colour));
             g.setFont(fonts.make(geometry.fontHeight));
@@ -946,7 +946,7 @@ private:
         const auto halfWidth = thickness * 0.5f;
         const auto outerRadius = radius + halfWidth;
         if (halfWidth <= 0.0f || radius <= halfWidth || amount <= 0.0f) return;
-        if (UiPreferences::simpleGui())
+        if (useFlatRendering(*this))
         {
             const auto [start, end] = range.interval(amount);
             juce::Path progress;
@@ -1400,7 +1400,7 @@ private:
     {
         const auto material = getStadiumMaterialGeometry(geometry);
         if (material.glass.isEmpty() || material.ledge <= 0.0f) return;
-        if (UiPreferences::simpleGui())
+        if (useFlatRendering(*this))
         {
             const auto ring = makeStadiumRing(geometry.bounds, geometry.thickness);
             g.setColour(colours::display(colours::plot));

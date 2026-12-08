@@ -47,7 +47,7 @@ public:
         {
             g.setColour(UiPreferences::simpleGui() ? colours::display(colours::panel) : getPanelColour());
             g.fillRoundedRectangle(bounds, panelCornerRadius);
-            if (UiPreferences::simpleGui())
+            if (useFlatRendering(*this))
             {
                 g.setColour(colours::display(colours::border));
                 g.drawRoundedRectangle(bounds, panelCornerRadius, 1.0f);
@@ -467,7 +467,7 @@ public:
             if (area.isEmpty()) return;
             const auto radius = getFaceRadius(area);
             const float fillAmount = getFillAmount();
-            const bool simple = UiPreferences::simpleGui();
+            const bool simple = useFlatRendering(*this);
             const auto accent = colours::display(style.accent);
             down |= amountAttachment != nullptr && pressSource.has_value();
 
@@ -548,7 +548,7 @@ public:
         // button's component clip. Tint the cached mask at composition time.
         void paintExteriorLighting(juce::Graphics& g)
         {
-            if (UiPreferences::simpleGui() || !isVisible() || !ensureLightingMasks(g)) return;
+            if (!isVisible() || useFlatRendering(*this) || !ensureLightingMasks(g)) return;
             g.setColour(juce::Colours::white.interpolatedWith(style.accent, getFillAmount()*buttonActiveExteriorTint));
             g.drawImage(exteriorMask, lightingBounds, juce::RectanglePlacement::stretchToFit, true);
         }

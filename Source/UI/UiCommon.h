@@ -6,6 +6,24 @@
 
 namespace loudness::ui
 {
+class EditorRenderRoot : public juce::Component
+{
+public:
+    bool isLiveResizing() const noexcept { return liveResize; }
+
+protected:
+    bool liveResize = false;
+};
+
+// Temporary paint quality is local to the editor. Layout and palette still
+// follow the actual Simple GUI preference.
+inline bool useFlatRendering(const juce::Component& component)
+{
+    if (UiPreferences::simpleGui()) return true;
+    const auto* editor = component.findParentComponentOfClass<EditorRenderRoot>();
+    return editor != nullptr && editor->isLiveResizing();
+}
+
 namespace colours
 {
     inline const juce::Colour background { 0xff101720 };
