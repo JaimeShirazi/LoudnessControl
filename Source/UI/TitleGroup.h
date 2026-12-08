@@ -101,9 +101,9 @@ private:
             const auto bounds = path.getBounds();
             if (bounds.isEmpty()) return;
             const auto white = juce::Colours::white;
-            juce::ColourGradient gradient(upward ? colours::upward : white,
+            juce::ColourGradient gradient(upward ? white : colours::downward,
                                           bounds.getCentreX(), bounds.getY(),
-                                          upward ? white : colours::downward,
+                                          upward ? colours::upward : white,
                                           bounds.getCentreX(), bounds.getBottom(), false);
             gradient.addColour(0.5, white);
             g.setGradientFill(gradient);

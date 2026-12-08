@@ -689,8 +689,7 @@ private:
         const auto one = glowColour(split ? upper->style.accent : style.accent);
         const auto two = glowColour(split ? lower->style.accent : style.accent);
         const float cap = std::asin(juce::jlimit(0.0f, 1.0f, thickness/disc.getWidth()));
-        const float spread = split ? std::max(0.001f, cap*0.9f)
-            : juce::jlimit(0.001f, pi*0.5f, glowWidth*insetAngularSpread*0.5f/lipRadius);
+        const float spread = juce::jlimit(0.001f, pi*0.5f, glowWidth*insetAngularSpread*0.5f/lipRadius);
         // One angular table and one annulus for both colours, including both lateral gaps.
         constexpr int angles = 1024;
         std::array<std::array<float, 2>, angles+1> coverage;

@@ -182,10 +182,12 @@ public:
        #if LOUDNESS_PROFILE
         settings.setTimingExport([&historyQueue] { copyTimings(historyQueue.timings); });
        #endif
-        settings.onScaleChanged = [this](double value) { setBaseScale(value); };
-        settings.onHistoryChanged = [this](double seconds) { history.setHistoryDuration(seconds); };
-        settings.onSimpleGuiChanged = [this] { syncGuiPreferences(); };
-        settings.onDismiss = [this] { showSettings(false); };
+        settings.onLiveChange = [this] { syncGuiPreferences(); };
+        settings.onDismiss = [this]
+        {
+            showSettings(false);
+            syncGuiPreferences();
+        };
         refreshDependentControls();
     }
 
@@ -278,16 +280,12 @@ public:
     void syncGuiPreferences()
     {
         const auto shared = UiPreferences::guiScale();
-        if (!settings.isDraggingScale() && shared != baseScale) setBaseScale(shared);
-        if (!settings.isDraggingHistory())
-        {
-            const auto seconds = UiPreferences::historySeconds();
-            settings.setHistorySeconds(seconds);
-            history.setHistoryDuration(seconds);
-        }
+        if (std::round(shared * 100.0) / 100.0 != baseScale) setBaseScale(shared);
+        history.setHistoryDuration(UiPreferences::historySeconds());
         const bool simple = UiPreferences::simpleGui();
         if (simple == simpleRendering) return;
         simpleRendering = simple;
+        backgroundShadows = {};
         if (simple)
         {
             for (auto* group : std::array<GroupBase*, 6> { &titleBar, &algorithm, &compress, &independence, &silenceGroup, &limit })
@@ -300,7 +298,7 @@ public:
         spectral.refreshRenderingMode();
         for (auto* group : { &algorithm, &compress, &independence, &silenceGroup, &limit })
             group->resized();
-        root.repaint();
+        repaint();
     }
     void bindDspVersion(std::function<void(dsp::DspVersion)> select)
     {
@@ -319,7 +317,6 @@ public:
     {
         baseScale = std::round(100.0 * juce::jlimit(SettingsOverlay::minimumScale,
                                                     SettingsOverlay::maximumScale, scale)) / 100.0;
-        settings.setBaseScale(baseScale);
         resized();
     }
 
@@ -334,11 +331,24 @@ public:
                                   + juce::jmax(leftHeight, rightHeight) };
     }
 
-    void paint(juce::Graphics& g) override { g.fillAll(colours::display(colours::background)); }
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(colours::display(colours::background));
+        if (UiPreferences::simpleGui() || getLocalBounds().isEmpty()) return;
+        const auto scale = juce::jmin(g.getInternalContext().getPhysicalPixelScaleFactor(),
+                                      2048.0f / juce::jmax(getWidth(), getHeight()));
+        const auto width = juce::jmax(1, juce::roundToInt(scale * getWidth()));
+        const auto height = juce::jmax(1, juce::roundToInt(scale * getHeight()));
+        if (!backgroundShadows.isValid() || backgroundShadows.getWidth() != width
+            || backgroundShadows.getHeight() != height)
+            rebuildBackgroundShadows(width, height);
+        g.drawImage(backgroundShadows, getLocalBounds().toFloat());
+    }
 
     void resized() override
     {
         if (getWidth() <= 0 || getHeight() <= 0) return;
+        backgroundShadows = {};
         const auto minimum = getMinimumLogicalSize();
         const auto fit = LayoutScale::calculate(getWidth(), getHeight(), minimum.x, minimum.y, baseScale);
         effectiveScale = fit.effective;
@@ -374,6 +384,32 @@ public:
     }
 
 private:
+    void rebuildBackgroundShadows(int width, int height)
+    {
+        juce::Image silhouette(juce::Image::SingleChannel, width, height, true, juce::SoftwareImageType());
+        const auto sx = static_cast<float>(width) / getWidth();
+        const auto sy = static_cast<float>(height) / getHeight();
+        {
+            juce::Graphics mask(silhouette);
+            mask.addTransform(juce::AffineTransform::scale(sx, sy));
+            mask.setColour(juce::Colours::white);
+            // A common silhouette needs one blur regardless of panel count.
+            for (const auto* group : std::array<const GroupBase*, 6> {
+                     &titleBar, &algorithm, &compress, &independence, &silenceGroup, &limit })
+            {
+                const auto bounds = getLocalArea(&root, group->getBounds().toFloat()).reduced(0.5f);
+                if (!bounds.isEmpty())
+                    mask.fillRoundedRectangle(bounds, static_cast<float>(effectiveScale)*GroupBase::outlineRadius());
+            }
+        }
+        backgroundShadows = juce::Image(juce::Image::ARGB, width, height, true, juce::SoftwareImageType());
+        juce::Graphics shadow(backgroundShadows);
+        const auto offset = ControlGroup::shadowOffset() * static_cast<float>(effectiveScale);
+        juce::DropShadow(juce::Colours::black.withAlpha(0.65f),
+                         juce::jmax(1, juce::roundToInt(12.0*effectiveScale*juce::jmin(sx, sy))),
+                         { juce::roundToInt(offset.x*sx), juce::roundToInt(offset.y*sy) }).drawForImage(shadow, silhouette);
+    }
+
    #if LOUDNESS_PROFILE
     static void copyTimings(dsp::profile::Trace& trace)
     {
@@ -484,7 +520,7 @@ private:
             settings.refreshUserSettings();
             syncGuiPreferences();
             settings.toFront(false);
-            settings.focusDismiss();
+            settings.focusDone();
         }
         else
             getSettingsButton().grabKeyboardFocus();
@@ -570,6 +606,7 @@ private:
     double baseScale = 1.0, effectiveScale = 1.0;
     bool simpleRendering = UiPreferences::simpleGui();
     juce::Component root;
+    juce::Image backgroundShadows;
     // Groups are declared after their non-owning children, so groups die first.
     ValueDial target, speed, downward, upward, silence, pregain, limiterTarget;
     ValueDial silenceCompress, stereoIndependence, spectralIndependence;

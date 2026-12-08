@@ -36,6 +36,8 @@ public:
 
     virtual int getPreferredHeight() const = 0;
 
+    static constexpr float outlineRadius() noexcept { return panelCornerRadius; }
+
     void paint(juce::Graphics& g) override final
     {
         const auto bounds = getLocalBounds().toFloat().reduced(0.5f);

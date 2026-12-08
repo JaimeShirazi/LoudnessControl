@@ -68,6 +68,7 @@ public:
 
     HeaderButton* getLeftButton() const { return getHeaderLeftButton(); }
     HeaderButton* getRightButton() const { return getHeaderRightButton(0); }
+    static constexpr juce::Point<float> shadowOffset() noexcept { return { shadowOffsetX, shadowOffsetY }; }
 
     void resized() override
     {

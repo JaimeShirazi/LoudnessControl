@@ -45,6 +45,7 @@ namespace text
     inline constexpr auto allInstances = "All instances for this user";
     inline constexpr auto simpleGui = "Simple GUI";
     inline constexpr auto done = "Done";
+    inline constexpr auto revert = "Revert";
     inline constexpr auto copyTimings = "Copy timings";
     inline constexpr auto waitingPlayback = "Waiting for playback";
     inline constexpr auto waitingSignal = "Waiting for signal";

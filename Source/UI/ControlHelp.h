@@ -36,7 +36,8 @@ namespace helpText
     inline constexpr auto liftSpeed = "Sets how quickly upward compression follows quiet passages.";
     inline constexpr auto history = "Shows the processed programme. During Delta audition the grey trace is hidden and the gain highlights are solid. Red and green show compression, orange shows limiting and yellow shows the silence contribution.";
     inline constexpr auto scale = "Changes the size of the plug-in controls.";
-    inline constexpr auto done = "Closes settings and returns to the main panel.";
+    inline constexpr auto doneSettings = "Closes Settings and keeps your changes.";
+    inline constexpr auto revertSettings = "Restores the values from when you opened Settings.";
     inline constexpr auto timings = "Copies audio and interface timing measurements to the clipboard.";
 }
 
