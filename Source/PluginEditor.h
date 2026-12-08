@@ -15,7 +15,7 @@
 //==============================================================================
 /**
 */
-class LoudnessControlAudioProcessorEditor  : public juce::AudioProcessorEditor
+class LoudnessControlAudioProcessorEditor : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
     LoudnessControlAudioProcessorEditor (LoudnessControlAudioProcessor&);
@@ -25,6 +25,8 @@ public:
     loudness::ui::LoudnessEditorView& getView() { return view; }
 
 private:
+    void timerCallback() override;
+    LoudnessControlAudioProcessor& processor;
     loudness::ui::LoudnessEditorView view;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LoudnessControlAudioProcessorEditor)

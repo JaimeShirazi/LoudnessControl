@@ -236,7 +236,7 @@ private:
 
         if (timeline.display != history::Display::graph)
         {
-            const auto message = timeline.display == history::Display::waitingForPlayback ? "Waiting for playback" : "Waiting for signal";
+            const auto message = timeline.display == history::Display::waitingForPlayback ? tr(text::waitingPlayback) : tr(text::waitingSignal);
             const float height = std::clamp(screen.getWidth()*0.085f, 24.0f, 36.0f);
             juce::GlyphArrangement glyphs;
             glyphs.addFittedText(fonts.make(height), message, screen.getX()+6.0f, screen.getY(),

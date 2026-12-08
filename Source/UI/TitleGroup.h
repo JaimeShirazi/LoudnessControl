@@ -23,12 +23,21 @@ public:
         for (const auto& button : styleToUse.leftButtons)
             addLeftButton(button);
         for (const auto& button : styleToUse.rightButtons)
-            addRightButton(button, button.icon.isEmpty() ? textButtonWidth : buttonWidth);
+            addRightButton(button, button.icon.isEmpty()
+                ? juce::jmax(textButtonWidth, textWidth(fonts.make(16.0f), button.name) + 16)
+                : buttonWidth);
     }
 
     int getPreferredHeight() const override { return headerHeight + 2 * titleBarPadding; }
     HeaderButton* getLeftButton(std::size_t index) const { return getHeaderLeftButton(index); }
     juce::Button* getRightButton(std::size_t index) const { return getHeaderRightButton(index); }
+    void setRightButtonVisible(std::size_t index, bool visible)
+    {
+        auto* button = getRightButton(index);
+        if (button == nullptr || button->isVisible() == visible) return;
+        button->setVisible(visible);
+        resized();
+    }
 
 private:
     bool hasPanelDecoration() const override { return true; }

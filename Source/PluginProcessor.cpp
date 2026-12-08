@@ -17,12 +17,12 @@ std::unique_ptr<juce::RangedAudioParameter> makeSpeedParameter(const loudness::p
 {
     using namespace loudness::parameters;
     const juce::ParameterID id { spec.id, 5 };
-    if (!spec.isPercent) return std::make_unique<juce::AudioParameterBool>(id, spec.name, defaultSpeedLane(spec) != 0.0f);
+    if (!spec.isPercent) return std::make_unique<juce::AudioParameterBool>(id, loudness::ui::tr(spec.name), defaultSpeedLane(spec) != 0.0f);
     // Unassigned lanes inherit the current shared speed, also during headless automation.
     const auto attributes = juce::AudioParameterFloatAttributes().withLabel("%")
-        .withStringFromValueFunction([](float v, int) { return v < 0.0f ? juce::String("Shared") : juce::String(v, 2); })
-        .withValueFromStringFunction([](const juce::String& text) { return text.trim().equalsIgnoreCase("Shared") ? sharedSpeedLane : text.getFloatValue(); });
-    return std::make_unique<juce::AudioParameterFloat>(id, spec.name,
+        .withStringFromValueFunction([](float v, int) { return v < 0.0f ? loudness::ui::tr(loudness::ui::text::shared) : juce::String(v, 2); })
+        .withValueFromStringFunction([](const juce::String& text) { return text.trim().equalsIgnoreCase(loudness::ui::tr(loudness::ui::text::shared)) ? sharedSpeedLane : text.getFloatValue(); });
+    return std::make_unique<juce::AudioParameterFloat>(id, loudness::ui::tr(spec.name),
         juce::NormalisableRange<float> { sharedSpeedLane, maxDirectionalSpeed }, defaultSpeedLane(spec), attributes);
 }
 
@@ -41,10 +41,10 @@ LoudnessControlAudioProcessor::LoudnessControlAudioProcessor()
      : AudioProcessor (BusesProperties()
                      #if ! JucePlugin_IsMidiEffect
                       #if ! JucePlugin_IsSynth
-                       .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
-                       .withInput  ("Sidechain", juce::AudioChannelSet::stereo(), false)
+                       .withInput  (loudness::ui::tr(loudness::ui::text::input),  juce::AudioChannelSet::stereo(), true)
+                       .withInput  (loudness::ui::tr(loudness::ui::text::sidechain), juce::AudioChannelSet::stereo(), false)
                       #endif
-                       .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
+                       .withOutput (loudness::ui::tr(loudness::ui::text::output), juce::AudioChannelSet::stereo(), true)
                      #endif
                        ),
 #else
@@ -59,7 +59,7 @@ LoudnessControlAudioProcessor::LoudnessControlAudioProcessor()
         const auto makePrivateToggle = [](const auto& spec)
         {
             return std::make_unique<juce::AudioParameterBool>(
-                juce::ParameterID { spec.id, spec.versionHint }, spec.name, spec.defaultValue);
+                juce::ParameterID { spec.id, spec.versionHint }, loudness::ui::tr(spec.name), spec.defaultValue);
         };
         editorOnlySidechain = makePrivateToggle(sidechainSpec);
     }
@@ -92,7 +92,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout LoudnessControlAudioProcesso
         {
             if ((spec.versionHint >= 3) != newGeneration) continue;
             layout.add(std::make_unique<juce::AudioParameterFloat>(
-                juce::ParameterID { spec.id, spec.versionHint }, spec.name,
+                juce::ParameterID { spec.id, spec.versionHint }, loudness::ui::tr(spec.name),
                 juce::NormalisableRange<float> { spec.minimum, spec.maximum, 0.0f },
                 spec.defaultValue,
                 juce::AudioParameterFloatAttributes().withLabel(spec.units)));
@@ -104,14 +104,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout LoudnessControlAudioProcesso
             if (spec.isPercent)
             {
                 layout.add(std::make_unique<juce::AudioParameterFloat>(
-                    juce::ParameterID { spec.id, spec.versionHint }, spec.name,
+                    juce::ParameterID { spec.id, spec.versionHint }, loudness::ui::tr(spec.name),
                     juce::NormalisableRange<float> { 0.0f, 100.0f },
                     spec.defaultValue ? 100.0f : 0.0f, juce::AudioParameterFloatAttributes().withLabel("%")));
                 continue;
             }
             layout.add(std::make_unique<juce::AudioParameterBool>(
                 juce::ParameterID { spec.id, spec.versionHint },
-                spec.name, spec.defaultValue));
+                loudness::ui::tr(spec.name), spec.defaultValue));
         }
     }
     if (publishOptionalToggles)
@@ -308,7 +308,7 @@ void LoudnessControlAudioProcessor::processAudio(juce::AudioBuffer<float>& buffe
             count = 0;
     }
     engine.process(main.getArrayOfWritePointers(), main.getNumChannels(), main.getNumSamples(),
-                   values, historyQueue, bypassed, key, count);
+                   values, historyQueue, bypassed, key, count, dspVersions.get().current);
 }
 
 void LoudnessControlAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -336,6 +336,7 @@ juce::AudioProcessorEditor* LoudnessControlAudioProcessor::createEditor()
 void LoudnessControlAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = parameters.copyState();
+    state.setProperty("dspVersion", static_cast<int>(loudness::dsp::versionId(dspVersions.get().current)), nullptr);
     if (editorOnlySidechain) state.appendChild(toggleState(sidechainSpec, editorOnlySidechain->get()), nullptr);
     state.setProperty("continuousControls", 1, nullptr);
     for (std::size_t i = 0; i < privateSpeed.size(); ++i)
@@ -426,6 +427,9 @@ void LoudnessControlAudioProcessor::setStateInformation (const void* data, int s
                 }
             }
             parameters.replaceState(saved);
+            using namespace loudness::dsp;
+            const int version = saved.getProperty("dspVersion", static_cast<int>(versionId(unversionedDspVersion)));
+            dspVersions.restore(version > 0 && version <= 0xffff ? static_cast<DspVersion>(version) : latestDspVersion);
         }
 }
 

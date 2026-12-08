@@ -67,6 +67,8 @@ public:
     juce::AudioParameterBool* getEditorOnlySidechain() noexcept { return editorOnlySidechain.get(); }
     const auto& getSpeedParameters() const noexcept { return speedParameters; }
     loudness::dsp::HistoryQueue& getHistoryQueue() noexcept { return historyQueue; }
+    loudness::dsp::DspVersionSelection getDspVersions() const noexcept { return dspVersions.get(); }
+    void selectDspVersion(loudness::dsp::DspVersion version) noexcept { dspVersions.select(version); }
 
 private:
     void updateTransport(int blockSamples) noexcept;
@@ -76,6 +78,7 @@ private:
     int previousLength = 0;
     std::atomic<bool> deltaMonitoring { false };
     loudness::dsp::AudioEngine engine;
+    loudness::dsp::DspVersionState dspVersions;
     loudness::dsp::HistoryQueue historyQueue;
     std::unique_ptr<juce::AudioParameterBool> editorOnlySidechain;
     std::array<std::unique_ptr<juce::RangedAudioParameter>, loudness::parameters::speedControls.size()> privateSpeed;

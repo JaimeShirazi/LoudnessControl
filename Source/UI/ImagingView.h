@@ -34,7 +34,7 @@ public:
                 paintProfile(g, clip.getBounds().reduced(1.0f));
         }
         paintDisplayLighting(g);
-        paintEdgeLabels(g, labelFont, clip, "Right", "Left", false);
+        paintEdgeLabels(g, labelFont, clip, tr(text::right), tr(text::left), false);
     }
 
 private:

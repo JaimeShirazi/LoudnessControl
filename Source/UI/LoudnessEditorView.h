@@ -41,28 +41,28 @@ public:
                        dsp::HistoryQueue& historyQueue,
                        Fonts fontsToUse, juce::String version, Layout layoutToUse)
         : fonts(std::move(fontsToUse)), layout(layoutToUse),
-          target(fonts, "Target", dialStyle(DialId::target, ValueDial::Shape::radial, colours::target)),
-          speed(fonts, "Speed", dialStyle(DialId::speed, ValueDial::Shape::radial, colours::neutral)),
-          downward(fonts, "Downward", dialStyle(DialId::downward, ValueDial::Shape::radial, colours::downward)),
-          upward(fonts, "Upward", dialStyle(DialId::upward, ValueDial::Shape::radial, colours::upward)),
-          silence(fonts, "Threshold", dialStyle(DialId::silence, ValueDial::Shape::vertical, colours::silence)),
-          pregain(fonts, "Pregain", dialStyle(DialId::pregain, ValueDial::Shape::vertical, colours::pregain)),
-          limiterTarget(fonts, "Limit", dialStyle(DialId::limiterTarget, ValueDial::Shape::vertical, colours::limiter)),
-          silenceCompress(fonts, "Compress", dialStyle(DialId::silenceCompress, ValueDial::Shape::vertical, colours::silence)),
-          stereoIndependence(fonts, "Spatial", dialStyle(DialId::stereoIndependence, ValueDial::Shape::vertical, colours::spatial)),
-          spectralIndependence(fonts, "Tonal", dialStyle(DialId::spectralIndependence, ValueDial::Shape::vertical, colours::tonal)),
+          target(fonts, tr(text::target), dialStyle(DialId::target, ValueDial::Shape::radial, colours::target)),
+          speed(fonts, tr(text::speed), dialStyle(DialId::speed, ValueDial::Shape::radial, colours::neutral)),
+          downward(fonts, tr(text::downward), dialStyle(DialId::downward, ValueDial::Shape::radial, colours::downward)),
+          upward(fonts, tr(text::upward), dialStyle(DialId::upward, ValueDial::Shape::radial, colours::upward)),
+          silence(fonts, tr(text::threshold), dialStyle(DialId::silence, ValueDial::Shape::vertical, colours::silence)),
+          pregain(fonts, tr(text::pregain), dialStyle(DialId::pregain, ValueDial::Shape::vertical, colours::pregain)),
+          limiterTarget(fonts, tr(text::limit), dialStyle(DialId::limiterTarget, ValueDial::Shape::vertical, colours::limiter)),
+          silenceCompress(fonts, tr(text::compress), dialStyle(DialId::silenceCompress, ValueDial::Shape::vertical, colours::silence)),
+          stereoIndependence(fonts, tr(text::spatial), dialStyle(DialId::stereoIndependence, ValueDial::Shape::vertical, colours::spatial)),
+          spectralIndependence(fonts, tr(text::tonal), dialStyle(DialId::spectralIndependence, ValueDial::Shape::vertical, colours::tonal)),
           titleBar(fonts, "LOUDNESS control", std::move(version), titleStyle(), loudness::ui::Fonts::Style::headerBold, loudness::ui::Fonts::Style::headerVersion),
-          algorithm(fonts, "Algorithm", verticalStyle()),
-          compress(fonts, "Compress", verticalStyle()),
-          independence(fonts, "Balance", independenceStyle()),
-          silenceGroup(fonts, "Silence", silenceStyle()),
-          limit(fonts, "I/O", limiterStyle()),
+          algorithm(fonts, tr(text::algorithm), verticalStyle()),
+          compress(fonts, tr(text::compress), verticalStyle()),
+          independence(fonts, tr(text::balance), independenceStyle()),
+          silenceGroup(fonts, tr(text::silence), silenceStyle()),
+          limit(fonts, tr(text::io), limiterStyle()),
           history(fonts, state, historyQueue), imaging(fonts, historyQueue), spectral(fonts, historyQueue),
           settings(fonts), help(*this, fonts)
     {
-        sidechainButton = &target.addHeaderButton({ "SC", {}, GroupBase::ButtonMode::latching,
+        sidechainButton = &target.addHeaderButton({ tr(text::sc), {}, GroupBase::ButtonMode::latching,
                                                    false, colours::neutral });
-        speed.enableSplitOption("Downward speed", colours::downward, "Upward speed", colours::upward);
+        speed.enableSplitOption(tr(text::downwardSpeed), colours::downward, tr(text::upwardSpeed), colours::upward);
         ControlHelp::describe(speed.getSplitButton(), helpText::splitSpeed);
         ControlHelp::describe(speed.half(true), helpText::cutSpeed);
         ControlHelp::describe(speed.half(false), helpText::liftSpeed);
@@ -119,12 +119,20 @@ public:
         ControlHelp::describe(wand, helpText::generator);
         ControlHelp::describe(getDeltaButton(), helpText::delta);
         ControlHelp::describe(getHelpButton(), helpText::help);
+        auto& legacy = *titleBar.getRightButton(legacyButtonIndex);
+        legacy.setClickingTogglesState(false);
+        ControlHelp::describe(legacy, text::legacyHelp);
+        legacy.onClick = [this]
+        {
+            if (settings.onDspVersionChanged) settings.onDspVersionChanged(dsp::latestDspVersion);
+        };
+        titleBar.setRightButtonVisible(legacyButtonIndex, false);
         ControlHelp::describe(*sidechainButton, helpText::sidechain);
         ControlHelp::describe(getSettingsButton(), helpText::settings);
         ControlHelp::describe(getSilenceButton(), helpText::silence);
         ControlHelp::describe(getSilenceLinkButton(), helpText::silenceLink);
         ControlHelp::describe(getLimiterButton(), helpText::limiter);
-        ControlHelp::describe(getPowerButton(), "Enable Loudness Control. Switch off to hear the dry signal.");
+        ControlHelp::describe(getPowerButton(), text::powerHelp);
         ControlHelp::describe(history, helpText::history);
         getHelpButton().onClick = [this] { help.enableHelp(getHelpButton().getToggleState(), getHelpButton()); };
 
@@ -265,6 +273,18 @@ public:
     }
 
     double getBaseScale() const { return baseScale; }
+    void bindDspVersion(std::function<void(dsp::DspVersion)> select)
+    {
+        settings.onDspVersionChanged = std::move(select);
+    }
+
+    void setDspVersions(dsp::DspVersionSelection choice)
+    {
+        if (displayedDspVersions == choice) return;
+        displayedDspVersions = choice;
+        settings.setDspVersions(choice);
+        titleBar.setRightButtonVisible(legacyButtonIndex, choice.current != dsp::latestDspVersion);
+    }
     double getEffectiveScale() const { return effectiveScale; }
     void setBaseScale(double scale)
     {
@@ -432,6 +452,7 @@ private:
         settings.setVisible(visible);
         if (visible)
         {
+            settings.refreshUserSettings();
             settings.toFront(false);
             settings.focusDismiss();
         }
@@ -467,18 +488,19 @@ private:
 
     static ControlGroup::Style verticalStyle() { return {}; }
     enum TitleLeftButtonIndex : std::size_t { powerButtonIndex, deltaButtonIndex };
-    enum TitleRightButtonIndex : std::size_t { helpButtonIndex, settingsButtonIndex };
+    enum TitleRightButtonIndex : std::size_t { legacyButtonIndex, helpButtonIndex, settingsButtonIndex };
 
     static TitleGroup::Style titleStyle()
     {
         TitleGroup::Style s;
         s.leftButtons = {
-            { "Enable Loudness Control", icons::power(), TitleGroup::ButtonMode::latching, true, colours::neutral },
-            { "Delta", icons::ear(), TitleGroup::ButtonMode::latching }
+            { tr(text::enableAudio), icons::power(), TitleGroup::ButtonMode::latching, true, colours::neutral },
+            { tr(text::delta), icons::ear(), TitleGroup::ButtonMode::latching }
         };
         s.rightButtons = {
-            { "Show tooltips", icons::question(), TitleGroup::ButtonMode::latching },
-            { "Settings", icons::gear() }
+            { tr(text::legacyMode), {}, TitleGroup::ButtonMode::latching, true, colours::silence },
+            { tr(text::showTooltips), icons::question(), TitleGroup::ButtonMode::latching },
+            { tr(text::settings), icons::gear() }
         };
         return s;
     }
@@ -491,16 +513,16 @@ private:
     static ControlGroup::Style independenceStyle()
     {
         auto s = horizontalStyle();
-        s.rightButton = ControlGroup::ButtonStyle { "Generate missing bandwidth", icons::wand(),
+        s.rightButton = ControlGroup::ButtonStyle { tr(text::generateBandwidth), icons::wand(),
             ControlGroup::ButtonMode::latching, true, colours::bandwidth };
         return s;
     }
     static ControlGroup::Style silenceStyle()
     {
         auto s = horizontalStyle();
-        s.leftButton = ControlGroup::ButtonStyle { "Enable silence threshold", icons::power(),
+        s.leftButton = ControlGroup::ButtonStyle { tr(text::enableSilence), icons::power(),
             ControlGroup::ButtonMode::latching, true, colours::silence };
-        s.rightButton = ControlGroup::ButtonStyle { "Link silence compression to upward compression", icons::link(),
+        s.rightButton = ControlGroup::ButtonStyle { tr(text::linkSilence), icons::link(),
             ControlGroup::ButtonMode::latching, true, colours::upward };
         return s;
     }
@@ -508,7 +530,7 @@ private:
     {
         ControlGroup::Style s;
         s.layout = ControlGroup::Layout::horizontal;
-        s.rightButton = ControlGroup::ButtonStyle { "Enable limiter", icons::power(),
+        s.rightButton = ControlGroup::ButtonStyle { tr(text::enableLimiter), icons::power(),
             ControlGroup::ButtonMode::latching, true, colours::limiter };
         return s;
     }
@@ -527,6 +549,7 @@ private:
     SpectralView spectral;
     juce::Button* sidechainButton = nullptr;
     SettingsOverlay settings;
+    std::optional<dsp::DspVersionSelection> displayedDspVersions;
     ControlHelp help;
     // Destroy attachments before the controls they reference.
     bool speedSplit = false;

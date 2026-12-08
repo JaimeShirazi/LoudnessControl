@@ -60,8 +60,9 @@ public:
 
     static void describe(juce::Component& control, const char* message)
     {
-        control.getProperties().set(property(), juce::String(message));
-        control.setDescription(message);
+        const auto translated = tr(message);
+        control.getProperties().set(property(), translated);
+        control.setDescription(translated);
     }
 
     void enableHelp(bool on, juce::Component& button)

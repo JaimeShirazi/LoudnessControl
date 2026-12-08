@@ -64,7 +64,7 @@ public:
         };
         upper = makeHalf(std::move(upperName), upperAccent, true);
         lower = makeHalf(std::move(lowerName), lowerAccent, false);
-        addHeaderButton({ "Split " + title, icons::splitDirections(false),
+        addHeaderButton({ trControl(text::splitControl, title), icons::splitDirections(false),
             GroupBase::ButtonMode::latching, false, colours::neutral })
             .setActiveIcon(icons::splitDirections(true));
     }
@@ -111,8 +111,8 @@ public:
         setWantsKeyboardFocus(true);
         setScrollWheelEnabled(false);
 
-        editor.setName(title + " value");
-        editor.setTitle(title + " value");
+        editor.setName(trControl(text::controlValue, title));
+        editor.setTitle(trControl(text::controlValue, title));
         editor.setJustification(juce::Justification::centred);
         editor.setSelectAllWhenFocused(true);
         editor.setIndents(2, 0);

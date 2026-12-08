@@ -47,9 +47,30 @@ void AudioEngine::releaseResources() noexcept
 
 void AudioEngine::process(float* const* audio, int channelCount, int samples,
                           const parameters::Values& p, HistoryQueue& history, bool bypassed,
-                          const float* const* sidechain, int sidechainChannels) noexcept
+                          const float* const* sidechain, int sidechainChannels, DspVersion version) noexcept
 {
     if (dryDelay.empty() || channelCount != channels || samples <= 0) return;
+    if (!supports(version)) version = latestDspVersion;
+    if (activeVersion != version)
+    {
+        activeVersion = version;
+        reset();
+        history.beginStream();
+    }
+    switch (version)
+    {
+        case DspVersion::v1_0:
+            processVersion<DspVersion::v1_0>(audio, samples, p, history, bypassed, sidechain, sidechainChannels);
+            break;
+        case DspVersion::none: break;
+    }
+}
+
+template <DspVersion version>
+void AudioEngine::processVersion(float* const* audio, int samples, const parameters::Values& p,
+                                 HistoryQueue& history, bool bypassed,
+                                 const float* const* sidechain, int sidechainChannels) noexcept
+{
     const int keys = p.sidechain && sidechain != nullptr && (sidechainChannels == 1 || sidechainChannels == 2)
                    ? sidechainChannels : 0;
     const auto playback = history.playback();

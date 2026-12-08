@@ -46,11 +46,18 @@ loudness::ui::Fonts makeFonts()
 
 //==============================================================================
 LoudnessControlAudioProcessorEditor::LoudnessControlAudioProcessorEditor (LoudnessControlAudioProcessor& p)
-    : AudioProcessorEditor (&p), view (p.parameters, p.getHistoryQueue(), makeFonts())
+    : AudioProcessorEditor (&p), processor(p), view (p.parameters, p.getHistoryQueue(), makeFonts())
 {
     if (auto* localSidechain = p.getEditorOnlySidechain())
         view.bindEditorOnlySidechain(*localSidechain);
     view.bindSpeedControls(p.getSpeedParameters());
+    view.bindDspVersion([this](loudness::dsp::DspVersion version)
+    {
+        processor.selectDspVersion(version);
+        timerCallback();
+    });
+    timerCallback();
+    startTimerHz(12);
     auto& delta = view.getDeltaButton();
     delta.setToggleState(p.isDeltaMonitoringEnabled(), juce::dontSendNotification);
     delta.onClick = [this, &p] { p.setDeltaMonitoringEnabled(view.getDeltaButton().getToggleState()); };
@@ -66,4 +73,9 @@ LoudnessControlAudioProcessorEditor::LoudnessControlAudioProcessorEditor (Loudne
 void LoudnessControlAudioProcessorEditor::resized()
 {
     view.setBounds(getLocalBounds());
+}
+
+void LoudnessControlAudioProcessorEditor::timerCallback()
+{
+    view.setDspVersions(processor.getDspVersions());
 }

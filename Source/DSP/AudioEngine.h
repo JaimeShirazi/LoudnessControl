@@ -1,6 +1,7 @@
 #pragma once
 
 #include "LoudnessLeveller.h"
+#include "DspVersion.h"
 #include "PeakLimiter.h"
 #include "OutputHistoryMeter.h"
 
@@ -35,11 +36,19 @@ public:
 
     void process(float* const* audio, int channelCount, int samples, const parameters::Values&,
                  HistoryQueue&, bool bypassed = false,
-                 const float* const* sidechain = nullptr, int sidechainChannels = 0) noexcept;
+                 const float* const* sidechain = nullptr, int sidechainChannels = 0,
+                 DspVersion version = latestDspVersion) noexcept;
 
     int getLatencySamples() const noexcept { return static_cast<int>(dryDelay.size()); }
 
 private:
+    // Versioned DSP starts at this block boundary. A new version can select
+    // different stages here while keeping the old path and its latency intact.
+    template <DspVersion version>
+    void processVersion(float* const*, int samples, const parameters::Values&, HistoryQueue&,
+                        bool bypassed, const float* const* sidechain, int sidechainChannels) noexcept;
+
+    DspVersion activeVersion = latestDspVersion;
     OutputHistoryMeter outputMeter;
     std::uint64_t clock = 0, firstHistoryClock = 0;
     LoudnessLeveller leveller;

@@ -51,7 +51,7 @@ public:
         auto textArea = getHeaderBounds();
         textArea.removeFromLeft(static_cast<int>(leftButtons.size()) * (buttonWidth + gap));
         for (const auto& button : rightButtons)
-            textArea.removeFromRight(button.width + gap);
+            if (button.control->isVisible()) textArea.removeFromRight(button.width + gap);
         if (!textArea.isEmpty()) paintHeader(g, textArea);
     }
 
@@ -67,6 +67,7 @@ public:
         // The right-button list is ordered visually, from left to right.
         for (auto it = rightButtons.rbegin(); it != rightButtons.rend(); ++it)
         {
+            if (!it->control->isVisible()) continue;
             it->control->setBounds(header.removeFromRight(it->width));
             header.removeFromRight(gap);
         }
@@ -292,8 +293,8 @@ public:
             amountAttachment->sendInitialUpdate();
 
             amountEditor = std::make_unique<juce::TextEditor>();
-            amountEditor->setName(style.name + " amount");
-            amountEditor->setTitle(style.name + " amount");
+            amountEditor->setName(trControl(text::controlAmount, style.name));
+            amountEditor->setTitle(trControl(text::controlAmount, style.name));
             amountEditor->setFont(fonts.make(14.0f));
             amountEditor->setJustification(juce::Justification::centred);
             amountEditor->setIndents(1, 0);

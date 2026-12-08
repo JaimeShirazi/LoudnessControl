@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "UiText.h"
 #include <cmath>
 
 namespace loudness::ui

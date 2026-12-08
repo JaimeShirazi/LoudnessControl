@@ -1,0 +1,89 @@
+#pragma once
+
+#include "UiPreferences.h"
+
+namespace loudness::ui
+{
+namespace text
+{
+    inline constexpr auto target = "Target";
+    inline constexpr auto speed = "Speed";
+    inline constexpr auto downward = "Downward";
+    inline constexpr auto upward = "Upward";
+    inline constexpr auto threshold = "Threshold";
+    inline constexpr auto pregain = "Pregain";
+    inline constexpr auto limit = "Limit";
+    inline constexpr auto compress = "Compress";
+    inline constexpr auto spatial = "Spatial";
+    inline constexpr auto tonal = "Tonal";
+    inline constexpr auto algorithm = "Algorithm";
+    inline constexpr auto balance = "Balance";
+    inline constexpr auto silence = "Silence";
+    inline constexpr auto io = "I/O";
+    inline constexpr auto sc = "SC";
+    inline constexpr auto downwardSpeed = "Downward speed";
+    inline constexpr auto upwardSpeed = "Upward speed";
+    inline constexpr auto enableAudio = "Enable Loudness Control";
+    inline constexpr auto delta = "Delta";
+    inline constexpr auto legacyMode = "Legacy Mode";
+    inline constexpr auto showTooltips = "Show tooltips";
+    inline constexpr auto settings = "Settings";
+    inline constexpr auto generateBandwidth = "Generate missing bandwidth";
+    inline constexpr auto enableSilence = "Enable silence threshold";
+    inline constexpr auto linkSilence = "Link silence compression to upward compression";
+    inline constexpr auto enableLimiter = "Enable limiter";
+    inline constexpr auto latestPrevious = " (Latest, previously used)";
+    inline constexpr auto latest = " (Latest)";
+    inline constexpr auto previous = " (Previously used)";
+    inline constexpr auto uiScale = "UI scale";
+    inline constexpr auto dspVersion = "DSP version";
+    inline constexpr auto thisInstance = "This instance";
+    inline constexpr auto allInstances = "All instances for this user";
+    inline constexpr auto simpleGui = "Simple GUI";
+    inline constexpr auto done = "Done";
+    inline constexpr auto copyTimings = "Copy timings";
+    inline constexpr auto waitingPlayback = "Waiting for playback";
+    inline constexpr auto waitingSignal = "Waiting for signal";
+    inline constexpr auto right = "Right";
+    inline constexpr auto left = "Left";
+    inline constexpr auto language = "Language";
+    inline constexpr auto sameAsSystem = "Same as system";
+    inline constexpr auto english = "English";
+    inline constexpr auto shared = "Shared";
+    inline constexpr auto input = "Input";
+    inline constexpr auto sidechain = "Sidechain";
+    inline constexpr auto output = "Output";
+    inline constexpr auto splitControl = "Split {control}";
+    inline constexpr auto controlValue = "{control} value";
+    inline constexpr auto controlAmount = "{control} amount";
+    inline constexpr auto powerHelp = "Enable Loudness Control. Switch off to hear the dry signal.";
+    inline constexpr auto legacyHelp = "Legacy Mode applies to the audio processing only. The interface stays current. Updating to the latest DSP is recommended. You can change versions at any time in Settings.";
+}
+
+// Keep the English source strings as lookup keys. New language branches can
+// use a private JUCE LocalisedStrings catalog without changing host-global
+// translation state. Unsupported system languages fall back to English.
+inline UiLanguage resolvedUiLanguage(UiLanguage choice)
+{
+    if (choice != UiLanguage::system) return choice;
+    static const auto systemLanguage = juce::SystemStats::getUserLanguage();
+    if (systemLanguage.startsWithIgnoreCase("en")) return UiLanguage::english;
+    return UiLanguage::english;
+}
+
+inline juce::String tr(const char* source)
+{
+    switch (resolvedUiLanguage(UiPreferences::language()))
+    {
+        case UiLanguage::english:
+        case UiLanguage::system:
+            return juce::String::fromUTF8(source);
+    }
+    return juce::String::fromUTF8(source);
+}
+
+inline juce::String trControl(const char* source, const juce::String& control)
+{
+    return tr(source).replace("{control}", control);
+}
+}
