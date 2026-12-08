@@ -151,6 +151,16 @@ namespace icons
         return result;
     }
 
+    inline juce::Path horizontalChevron(bool forwards)
+    {
+        const float direction = forwards ? 1.0f : -1.0f;
+        juce::Path path;
+        path.startNewSubPath(12.0f - 3.5f*direction, 4.0f);
+        path.lineTo(12.0f + 3.5f*direction, 12.0f);
+        path.lineTo(12.0f - 3.5f*direction, 20.0f);
+        return outline(path, 2.8f);
+    }
+
     inline juce::Path power()
     {
         juce::Path p;
@@ -192,6 +202,27 @@ namespace icons
         auto p = outline(hook, 2.6f);
         p.addEllipse(10.2f, 19.0f, 3.2f, 3.2f);
         return p;
+    }
+
+    inline juce::Path key()
+    {
+        return juce::Drawable::parseSVGPath(
+            "M8.72,13.72Q9.42,13.01 9.42,12T8.72,10.28T7,9.58T5.28,10.28T4.58,12"
+            "t0.71,1.72T7,14.42t1.72-0.71Z"
+            "M7,17.37q-2.25,0-3.81-1.56T1.63,12T3.19,8.19T7,6.63q1.86,0 3.24,1.05"
+            "t1.85,2.56H20.8l1.73,1.73L19.55,15.3l-2.16-1.68l-1.91,1.72l-1.78-1.6h-1.6"
+            "q-0.49,1.57-1.89,2.59T7,17.37Z");
+    }
+
+    inline juce::Path keyOff()
+    {
+        return juce::Drawable::parseSVGPath(
+            "M19.79,21.91l-7.53-7.53H11.82q-0.6,1.28-1.88,2.13T7,17.37q-2.25,0-3.81-1.56"
+            "T1.63,12q0-1.71 0.95-3.02T5,7.13L2.09,4.21L3.16,3.16l17.68,17.7l-1.05,1.05Z"
+            "M20.8,10.25l1.73,1.73L19.23,15.3l-1.84-1.68l-0.54,0.41l-1.29-1.29l-0.73-0.73"
+            "l-1.76-1.76H20.8Z"
+            "M7,14.42q0.9,0 1.56-0.58t0.8-1.4q0-0.12-0.39-0.57T8.08,10.92T7.12,10.03T6.55,9.64"
+            "Q5.67,9.78 5.12,10.46T4.58,12q0,1.01 0.71,1.72T7,14.42Z");
     }
 
     inline juce::Path bandwidthExtension()

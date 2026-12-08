@@ -38,8 +38,20 @@ public:
         DisplayFrame::resized();
         const bool simple = UiPreferences::simpleGui();
         setBufferedToImage(!simple);
-        startTimerHz(simple ? 30 : (fastTimer ? history::refreshRate : idleRate));
+        if (!frozen) startTimerHz(simple ? 30 : (fastTimer ? history::refreshRate : idleRate));
         repaint();
+    }
+
+    void setFrozen(bool next)
+    {
+        if (frozen == next) return;
+        frozen = next;
+        if (frozen) stopTimer();
+        else
+        {
+            queue.discardPending();
+            refreshRenderingMode();
+        }
     }
 
     void setGainLaneHeight(int logicalHeight)
@@ -494,7 +506,7 @@ private:
     dsp::HistoryQueue& queue;
     const std::atomic<float>* target;
     history::Timeline timeline;
-    bool fastTimer = false;
+    bool fastTimer = false, frozen = false;
     int tick = 0, laneHeight = 0;
     std::array<Band, 2> downwardAreas, upwardAreas, limiterAreas;
     Trace audibleLine, downwardLine, upwardLine, limiterLine, quietCutLine, quietLiftLine;

@@ -23,14 +23,20 @@ public:
         for (const auto& button : styleToUse.leftButtons)
             addLeftButton(button);
         for (const auto& button : styleToUse.rightButtons)
-            addRightButton(button, button.icon.isEmpty()
+            addRightButton(button, button.width > 0 ? button.width : button.icon.isEmpty()
                 ? juce::jmax(textButtonWidth, textWidth(fonts.make(16.0f), button.name) + 16)
                 : buttonWidth);
     }
 
     int getPreferredHeight() const override { return headerHeight + 2 * titleBarPadding; }
     HeaderButton* getLeftButton(std::size_t index) const { return getHeaderLeftButton(index); }
-    juce::Button* getRightButton(std::size_t index) const { return getHeaderRightButton(index); }
+    HeaderButton* getRightButton(std::size_t index) const { return getHeaderRightButton(index); }
+    void setSubtitle(juce::String value)
+    {
+        if (subtitle == value) return;
+        subtitle = std::move(value);
+        repaint();
+    }
     void setRightButtonVisible(std::size_t index, bool visible)
     {
         auto* button = getRightButton(index);
@@ -114,7 +120,7 @@ private:
     }
 
     static constexpr int titleBarPadding = 8;
-    const juce::String subtitle;
+    juce::String subtitle;
     Fonts::Style titleStyle, subtitleStyle;
 };
 }

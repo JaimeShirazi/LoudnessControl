@@ -29,8 +29,27 @@ public:
         DisplayFrame::resized();
         const int rate = UiPreferences::simpleGui() ? 30 : dsp::SpectrumFrame::framesPerSecond;
         history.spectrum().setFrameRate(static_cast<unsigned>(rate));
-        startTimerHz(rate);
+        if (!frozen) startTimerHz(rate);
         repaint();
+    }
+
+    void setFrozen(bool next)
+    {
+        if (frozen == next) return;
+        frozen = next;
+        auto& queue = history.spectrum();
+        if (frozen)
+        {
+            stopTimer();
+            queue.setListening(false);
+        }
+        else
+        {
+            dsp::SpectrumFrame stale;
+            for (unsigned i = 0; i < dsp::SpectrumQueue::capacity && queue.pop(stale); ++i) {}
+            queue.setListening(true);
+            refreshRenderingMode();
+        }
     }
 
     void paint(juce::Graphics& g) override
@@ -126,6 +145,6 @@ private:
     unsigned labelRate = 0;
     Queue::Frame latest;
     int idle = 0;
-    bool hasFrame = false;
+    bool hasFrame = false, frozen = false;
 };
 }

@@ -9,6 +9,7 @@
 #include "ImagingView.h"
 #include "LayoutScale.h"
 #include "SettingsOverlay.h"
+#include "PresetBrowser.h"
 #include "ValueDial.h"
 #include <array>
 #include <memory>
@@ -25,7 +26,7 @@ public:
     struct Layout
     {
         int sideWidth = 224;
-        int centreMinWidth = 280;
+        int centreMinWidth = 420;
         int padding = 8;
         int gap = 8;
         int largeDialHeight = 226;
@@ -58,10 +59,12 @@ public:
           silenceGroup(fonts, tr(text::silence), silenceStyle()),
           limit(fonts, tr(text::io), limiterStyle()),
           history(fonts, state, historyQueue), imaging(fonts, historyQueue), spectral(fonts, historyQueue),
-          settings(fonts), help(*this, fonts)
+          presets(fonts), settings(fonts), help(*this, fonts)
     {
-        sidechainButton = &target.addHeaderButton({ tr(text::sc), {}, GroupBase::ButtonMode::latching,
-                                                   false, colours::neutral });
+        auto& sidechain = target.addHeaderButton({ tr(text::sidechain), icons::keyOff(),
+                                                   GroupBase::ButtonMode::latching, false, colours::neutral });
+        sidechain.setActiveIcon(icons::key());
+        sidechainButton = &sidechain;
         speed.enableSplitOption(tr(text::downwardSpeed), colours::downward, tr(text::upwardSpeed), colours::upward);
         ControlHelp::describe(speed.getSplitButton(), helpText::splitSpeed);
         ControlHelp::describe(speed.half(true), helpText::cutSpeed);
@@ -277,6 +280,68 @@ public:
     }
 
     double getBaseScale() const { return baseScale; }
+
+    void bindPresets(std::function<juce::String()> capture, std::function<bool(const juce::String&)> restore)
+    {
+        presets.bind(*titleBar.getRightButton(presetButtonIndex), root, std::move(capture), std::move(restore));
+        auto& previous = *titleBar.getRightButton(previousPresetButtonIndex);
+        auto& next = *titleBar.getRightButton(nextPresetButtonIndex);
+        previous.onClick = [this] { presets.cycle(false); };
+        next.onClick = [this] { presets.cycle(true); };
+        ControlHelp::describe(previous, text::previousPreset);
+        ControlHelp::describe(next, text::nextPreset);
+    }
+
+    void enableVirtualMicBar(std::function<std::vector<DropdownMenu::Row>()> listDevices,
+                             std::function<void(bool)> setPreview)
+    {
+        TitleGroup::Style style;
+        style.leftButtons = { { tr(text::virtualMic), icons::power(), GroupBase::ButtonMode::latching } };
+        style.rightButtons = {
+            { tr(text::inputDevice), {}, GroupBase::ButtonMode::instant, false, colours::neutral, 235 },
+            { tr(text::preview), {}, GroupBase::ButtonMode::latching }
+        };
+        virtualMicBar = std::make_unique<TitleGroup>(fonts, tr(text::virtualMic),
+            tr(text::latencyUnavailable), std::move(style), Fonts::Style::regular, Fonts::Style::regular);
+        deviceMenu = std::make_unique<DropdownMenu>(fonts);
+        root.addAndMakeVisible(*virtualMicBar);
+        ControlHelp::describe(*virtualMicBar, text::virtualMicLatencyHelp);
+        ControlHelp::describe(*virtualMicBar->getLeftButton(0), text::virtualMicPreview);
+        auto& preview = *virtualMicBar->getRightButton(1);
+        ControlHelp::describe(preview, text::previewHelp);
+        preview.onClick = [setPreview = std::move(setPreview), button = &preview]
+        {
+            setPreview(button->getToggleState());
+        };
+        auto& input = *virtualMicBar->getRightButton(0);
+        input.setDropdownCaption(tr(text::inputDevice));
+        input.onClick = [this, listDevices = std::move(listDevices), button = &input]
+        {
+            deviceMenu->replaceRows(listDevices());
+            deviceMenu->open(*button, root);
+        };
+        resized();
+    }
+
+    void closeDeviceMenu() { if (deviceMenu) deviceMenu->close(); }
+
+    void updateVirtualMicBar(const juce::String& device, double milliseconds, bool focused)
+    {
+        if (!virtualMicBar) return;
+        const auto name = device.isNotEmpty() ? device : tr(text::inputDevice);
+        if (name != displayedInput)
+        {
+            displayedInput = name;
+            virtualMicBar->getRightButton(0)->setDropdownCaption(name);
+        }
+        virtualMicBar->setSubtitle(milliseconds >= 0.0
+            ? tr(text::latencyFormat).replace("{ms}", juce::String(milliseconds, 1))
+            : tr(text::latencyUnavailable));
+        const bool frozen = virtualMicBar->getLeftButton(0)->getToggleState() && !focused;
+        history.setFrozen(frozen);
+        imaging.setFrozen(frozen);
+        spectral.setFrozen(frozen);
+    }
     void syncGuiPreferences()
     {
         if (preferenceRevision == UiPreferences::revision()) return;
@@ -292,6 +357,7 @@ public:
         {
             for (auto* group : std::array<GroupBase*, 6> { &titleBar, &algorithm, &compress, &independence, &silenceGroup, &limit })
                 group->releaseDecorations();
+            if (virtualMicBar) virtualMicBar->releaseDecorations();
             for (std::size_t i = 0; i < dialAttachments.size(); ++i)
                 if (dialAttachments[i]) getDial(static_cast<DialId>(i)).releaseDecorations();
         }
@@ -330,6 +396,7 @@ public:
                               + limit.getPreferredHeight() + 2 * layout.gap;
         return { 2 * layout.padding + 2 * layout.sideWidth + 2 * layout.gap + layout.centreMinWidth,
                  2 * layout.padding + titleBar.getPreferredHeight() + layout.gap
+                    + (virtualMicBar ? virtualMicBar->getPreferredHeight() + layout.gap : 0)
                                   + juce::jmax(leftHeight, rightHeight) };
     }
 
@@ -360,6 +427,11 @@ public:
         auto remaining = root.getLocalBounds().reduced(layout.padding);
         titleBar.setBounds(remaining.removeFromTop(titleBar.getPreferredHeight()));
         remaining.removeFromTop(layout.gap);
+        if (virtualMicBar)
+        {
+            virtualMicBar->setBounds(remaining.removeFromBottom(virtualMicBar->getPreferredHeight()));
+            remaining.removeFromBottom(layout.gap);
+        }
         auto left = remaining.removeFromLeft(layout.sideWidth);
         remaining.removeFromLeft(layout.gap);
         auto right = remaining.removeFromRight(layout.sideWidth);
@@ -381,6 +453,8 @@ public:
         silenceGroup.setBounds(right.removeFromTop(silenceGroup.getPreferredHeight()));
         right.removeFromTop(layout.gap);
         limit.setBounds(right.removeFromTop(limit.getPreferredHeight()));
+        if (presets.isVisible()) presets.setBounds(root.getLocalBounds());
+        if (deviceMenu && deviceMenu->isVisible()) deviceMenu->setBounds(root.getLocalBounds());
         settings.setBounds(getLocalBounds());
         help.updateLayout(effectiveScale);
     }
@@ -396,9 +470,10 @@ private:
             mask.addTransform(juce::AffineTransform::scale(sx, sy));
             mask.setColour(juce::Colours::white);
             // A common silhouette needs one blur regardless of panel count.
-            for (const auto* group : std::array<const GroupBase*, 6> {
-                     &titleBar, &algorithm, &compress, &independence, &silenceGroup, &limit })
+            for (const auto* group : std::array<const GroupBase*, 7> {
+                     &titleBar, &algorithm, &compress, &independence, &silenceGroup, &limit, virtualMicBar.get() })
             {
+                if (group == nullptr) continue;
                 const auto bounds = getLocalArea(&root, group->getBounds().toFloat()).reduced(0.5f);
                 if (!bounds.isEmpty())
                     mask.fillRoundedRectangle(bounds, static_cast<float>(effectiveScale)*GroupBase::outlineRadius());
@@ -556,7 +631,11 @@ private:
 
     static ControlGroup::Style verticalStyle() { return {}; }
     enum TitleLeftButtonIndex : std::size_t { powerButtonIndex, deltaButtonIndex };
-    enum TitleRightButtonIndex : std::size_t { legacyButtonIndex, helpButtonIndex, settingsButtonIndex };
+    enum TitleRightButtonIndex : std::size_t
+    {
+        previousPresetButtonIndex, presetButtonIndex, nextPresetButtonIndex,
+        legacyButtonIndex, helpButtonIndex, settingsButtonIndex
+    };
 
     static TitleGroup::Style titleStyle()
     {
@@ -566,6 +645,9 @@ private:
             { tr(text::delta), icons::ear(), TitleGroup::ButtonMode::latching }
         };
         s.rightButtons = {
+            { tr(text::previousPreset), icons::horizontalChevron(false), TitleGroup::ButtonMode::instant, false, colours::neutral, 34 },
+            { tr(text::presets), {}, TitleGroup::ButtonMode::instant, false, colours::neutral, 160, 2 },
+            { tr(text::nextPreset), icons::horizontalChevron(true), TitleGroup::ButtonMode::instant, false, colours::neutral, 34, 2 },
             { tr(text::legacyMode), {}, TitleGroup::ButtonMode::latching, true, colours::silence },
             { tr(text::showTooltips), icons::question(), TitleGroup::ButtonMode::latching },
             { tr(text::settings), icons::gear() }
@@ -618,6 +700,10 @@ private:
     HistoryView history;
     ImagingView imaging;
     SpectralView spectral;
+    PresetBrowser presets;
+    std::unique_ptr<TitleGroup> virtualMicBar;
+    std::unique_ptr<DropdownMenu> deviceMenu;
+    juce::String displayedInput;
     juce::Button* sidechainButton = nullptr;
     SettingsOverlay settings;
     std::optional<dsp::DspVersionSelection> displayedDspVersions;

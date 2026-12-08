@@ -25,6 +25,8 @@ public:
         ButtonMode mode = ButtonMode::instant;
         bool initiallyOn = false;
         juce::Colour accent = colours::target;
+        int width = 0; // Optional fixed width in a title row.
+        int gapBefore = -1; // Negative uses the standard gap.
     };
 
     ~GroupBase() override
@@ -83,7 +85,7 @@ public:
         {
             if (!it->control->isVisible()) continue;
             it->control->setBounds(header.removeFromRight(it->width));
-            header.removeFromRight(gap);
+            header.removeFromRight(it->gapBefore);
         }
         repaint();
     }
@@ -112,7 +114,8 @@ protected:
 
     void addRightButton(const ButtonStyle& buttonStyle, int width = buttonWidth)
     {
-        rightButtons.push_back({ createButton(buttonStyle), width });
+        rightButtons.push_back({ createButton(buttonStyle), width,
+                                 buttonStyle.gapBefore < 0 ? gap : buttonStyle.gapBefore });
     }
 
     HeaderButton* getHeaderLeftButton(std::size_t index = 0) const
@@ -129,7 +132,7 @@ protected:
         auto textArea = getHeaderBounds();
         textArea.removeFromLeft(static_cast<int>(leftButtons.size()) * (buttonWidth + gap));
         for (const auto& button : rightButtons)
-            if (button.control->isVisible()) textArea.removeFromRight(button.width + gap);
+            if (button.control->isVisible()) textArea.removeFromRight(button.width + button.gapBefore);
         return textArea;
     }
 
@@ -283,6 +286,8 @@ public:
     class HeaderButton final : public juce::Button
     {
     public:
+        enum class MenuMark { none, closed, open };
+
         HeaderButton(const ButtonStyle& s, const Fonts& f) : juce::Button(s.name), style(s), fonts(f)
         {
             setTitle(s.name);
@@ -347,6 +352,14 @@ public:
             repaint();
         }
         void setActiveIcon(juce::Path path) { activeIcon = std::move(path); repaint(); }
+        void setPlainMenuRow(MenuMark mark) { menuMark = mark; repaint(); }
+        void setDropdownCaption(juce::String caption)
+        {
+            dropdownCaption = std::move(caption);
+            setTitle(style.name + ": " + *dropdownCaption);
+            repaint();
+        }
+        std::function<void()> onContext;
 
         void mouseEnter(const juce::MouseEvent& e) override
         {
@@ -360,6 +373,7 @@ public:
 
         void mouseDown(const juce::MouseEvent& e) override
         {
+            if (onContext && e.mods.isPopupMenu()) return;
             if (!isEnabled() || pressSource || (e.source.isMouse() && !e.mods.isLeftButtonDown())) return;
             pressSource = e.source;
             if (amountAttachment)
@@ -391,6 +405,12 @@ public:
 
         void mouseUp(const juce::MouseEvent& e) override
         {
+            if (isEnabled() && onContext && e.mods.isPopupMenu()
+                && getLocalBounds().toFloat().contains(e.position) && !e.mouseWasDraggedSinceMouseDown())
+            {
+                onContext();
+                return;
+            }
             if (!pressSource || *pressSource != e.source) return;
             pressSource.reset();
             if (amountAttachment)
@@ -438,6 +458,11 @@ public:
 
         void paintButton(juce::Graphics& g, bool highlighted, bool down) override
         {
+            if (menuMark)
+            {
+                paintMenuRow(g, highlighted);
+                return;
+            }
             const auto area = getFaceBounds();
             if (area.isEmpty()) return;
             const auto radius = getFaceRadius(area);
@@ -503,7 +528,20 @@ public:
             else
             {
                 g.setFont(fonts.make(16.0f));
-                g.drawText(style.name, area.toNearestInt(), juce::Justification::centred, false);
+                if (!dropdownCaption)
+                    g.drawFittedText(getButtonText(), area.toNearestInt().reduced(4, 0), juce::Justification::centred, 1);
+                else
+                {
+                    auto label = area.toNearestInt().reduced(8, 0);
+                    const auto caret = label.removeFromRight(12).toFloat().getCentre();
+                    juce::Path arrow;
+                    arrow.startNewSubPath(caret.x-4.0f, caret.y-2.0f);
+                    arrow.lineTo(caret.x+4.0f, caret.y-2.0f);
+                    arrow.lineTo(caret.x, caret.y+3.0f);
+                    arrow.closeSubPath();
+                    g.fillPath(arrow);
+                    g.drawFittedText(*dropdownCaption, label, juce::Justification::centredLeft, 1);
+                }
             }
         }
         // Called in button-local coordinates by the group, without the
@@ -518,6 +556,34 @@ public:
         void releaseDecorations() { exteriorMask = {}; bevelMask = {}; }
 
     private:
+        void paintMenuRow(juce::Graphics& g, bool highlighted)
+        {
+            auto bounds = getLocalBounds().reduced(5, 0);
+            const auto marker = bounds.removeFromLeft(15).toFloat().getCentre();
+            g.setColour(colours::display(getToggleState() || highlighted || hasKeyboardFocus(false)
+                ? colours::target : colours::text).withAlpha(isEnabled() ? 1.0f : 0.55f));
+            if (*menuMark != MenuMark::none)
+            {
+                juce::Path arrow;
+                if (*menuMark == MenuMark::open)
+                {
+                    arrow.startNewSubPath(marker.x-4.0f, marker.y-2.0f);
+                    arrow.lineTo(marker.x+4.0f, marker.y-2.0f);
+                    arrow.lineTo(marker.x, marker.y+3.0f);
+                }
+                else
+                {
+                    arrow.startNewSubPath(marker.x-2.0f, marker.y-4.0f);
+                    arrow.lineTo(marker.x+3.0f, marker.y);
+                    arrow.lineTo(marker.x-2.0f, marker.y+4.0f);
+                }
+                arrow.closeSubPath();
+                g.fillPath(arrow);
+            }
+            g.setFont(fonts.make(16.0f));
+            g.drawFittedText(getButtonText(), bounds, juce::Justification::centredLeft, 1);
+        }
+
         float getFillAmount() const noexcept
         {
             return amountAttachment ? amount*0.01f : (style.mode == ButtonMode::latching && getToggleState() ? 1.0f : 0.0f);
@@ -683,6 +749,8 @@ public:
         juce::Rectangle<float> lightingBounds;
         ButtonStyle style;
         juce::Path activeIcon;
+        std::optional<MenuMark> menuMark;
+        std::optional<juce::String> dropdownCaption;
         const Fonts& fonts;
         std::optional<juce::MouseInputSource> pressSource;
         std::unique_ptr<juce::ParameterAttachment> amountAttachment;
@@ -731,7 +799,7 @@ private:
     static constexpr float panelGlowOpacity = 0.15f;
     static constexpr float panelGlowPower = 1.4f;
     static constexpr float panelGlowAmbient = 0.28f;
-    struct RightButton { std::unique_ptr<HeaderButton> control; int width; };
+    struct RightButton { std::unique_ptr<HeaderButton> control; int width, gapBefore; };
     juce::Image panelLightingMask;
     std::vector<std::unique_ptr<HeaderButton>> leftButtons;
     std::vector<RightButton> rightButtons;

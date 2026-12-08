@@ -206,6 +206,10 @@ void LoudnessControlAudioProcessor::changeProgramName (int index, const juce::St
 void LoudnessControlAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     transportPlaying = havePosition = false;
+#if JUCE_WINDOWS
+    if (wrapperType == wrapperType_Standalone)
+        standaloneMonitorGain.reset(sampleRate, 0.005);
+#endif
     engine.prepare(sampleRate, samplesPerBlock, getMainBusNumOutputChannels());
     if (sampleRate > 0.0) historyQueue.setSampleRate(static_cast<unsigned>(std::lround(sampleRate)));
     historyQueue.setPlayback(loudness::dsp::Playback::unknown);
@@ -309,6 +313,18 @@ void LoudnessControlAudioProcessor::processAudio(juce::AudioBuffer<float>& buffe
     }
     engine.process(main.getArrayOfWritePointers(), main.getNumChannels(), main.getNumSamples(),
                    values, historyQueue, bypassed, key, count, dspVersions.get().current);
+#if JUCE_WINDOWS
+    if (wrapperType == wrapperType_Standalone)
+    {
+        // Preview controls the physical output after DSP and metering.
+        const bool preview = standalonePreview.load(std::memory_order_relaxed);
+        standaloneMonitorGain.setTargetValue(preview ? 1.0f : 0.0f);
+        if (standaloneMonitorGain.isSmoothing())
+            standaloneMonitorGain.applyGain(main, main.getNumSamples());
+        else if (!preview)
+            main.clear();
+    }
+#endif
 }
 
 void LoudnessControlAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -355,82 +371,110 @@ void LoudnessControlAudioProcessor::setStateInformation (const void* data, int s
 {
     if (auto xml = getXmlFromBinary(data, sizeInBytes))
         if (xml->hasTagName(parameters.state.getType().toString()))
-        {
-            auto saved = juce::ValueTree::fromXml(*xml);
-            if (!saved.hasProperty("continuousControls"))
-                for (const auto& spec : loudness::parameters::toggles)
-                    if (spec.isPercent)
-                    {
-                        auto child = saved.getChildWithProperty("id", spec.id);
-                        if (child.isValid())
-                            child.setProperty("value", static_cast<float>(child.getProperty("value")) >= 0.5f ? 100.0f : 0.0f, nullptr);
-                    }
-            const auto& wet = loudness::parameters::spec(loudness::parameters::DialId::wetMix);
-            if (auto dry = saved.getChildWithProperty("id", "dryMix"); dry.isValid())
+            restoreState(juce::ValueTree::fromXml(*xml), false);
+}
+
+juce::String LoudnessControlAudioProcessor::capturePreset()
+{
+    juce::MemoryBlock state;
+    getStateInformation(state);
+    if (auto xml = getXmlFromBinary(state.getData(), static_cast<int>(state.getSize())))
+    {
+        xml->removeAttribute("dspVersion");
+        xml->setAttribute("presetSchema", 1);
+        return xml->toString();
+    }
+    return {};
+}
+
+bool LoudnessControlAudioProcessor::applyPreset(const juce::String& text)
+{
+    auto xml = juce::parseXML(text);
+    if (!xml || !xml->hasTagName(parameters.state.getType().toString())) return false;
+    restoreState(juce::ValueTree::fromXml(*xml), true);
+    return true;
+}
+
+void LoudnessControlAudioProcessor::restoreState(juce::ValueTree saved, bool preset)
+{
+    saved.removeProperty("presetSchema", nullptr);
+    if (preset) saved.removeProperty("dspVersion", nullptr);
+    if (!saved.hasProperty("continuousControls"))
+        for (const auto& spec : loudness::parameters::toggles)
+            if (spec.isPercent)
             {
-                if (!saved.getChildWithProperty("id", wet.id).isValid())
-                {
-                    dry.setProperty("id", wet.id, nullptr);
-                    dry.setProperty("value", 100.0f-static_cast<float>(dry.getProperty("value")), nullptr);
-                }
-                else saved.removeChild(dry, nullptr);
-            }
-            if (!saved.getChildWithProperty("id", sidechainSpec.id).isValid())
-                saved.appendChild(toggleState(sidechainSpec, sidechainSpec.defaultValue), nullptr);
-            // Older sessions have no nodes for the new lanes. Restore their
-            // declared defaults rather than retaining values from another preset.
-            const auto ensureDefault = [&saved](const auto& spec)
-            {
-                if (spec.versionHint < 3 || saved.getChildWithProperty("id", spec.id).isValid()) return;
-                juce::ValueTree node("PARAM");
-                node.setProperty("id", spec.id, nullptr);
-                node.setProperty("value", static_cast<float>(spec.defaultValue), nullptr);
-                saved.appendChild(node, nullptr);
-            };
-            for (const auto& spec : loudness::parameters::dials) ensureDefault(spec);
-            for (const auto& spec : loudness::parameters::toggles)
-            {
-                const bool missing = !saved.getChildWithProperty("id", spec.id).isValid();
-                if (missing && spec.isPercent)
-                {
-                    auto node = toggleState(spec, spec.defaultValue);
-                    node.setProperty("value", spec.defaultValue ? 100.0f : 0.0f, nullptr);
-                    saved.appendChild(node, nullptr);
-                }
-                else ensureDefault(spec);
-            }
-            saved.setProperty("continuousControls", 1, nullptr);
-            const auto restorePrivateToggle = [&saved](const auto& spec, auto* parameter)
-            {
-                if (parameter == nullptr) return;
                 auto child = saved.getChildWithProperty("id", spec.id);
-                *parameter = static_cast<float>(child.getProperty("value", float(spec.defaultValue))) >= 0.5f;
-                saved.removeChild(child, nullptr);
-            };
-            restorePrivateToggle(sidechainSpec, editorOnlySidechain.get());
-            for (std::size_t i = 0; i < speedParameters.size(); ++i)
-            {
-                auto& p = *speedParameters[i];
-                const auto id = loudness::parameters::speedControls[i].id;
-                auto child = saved.getChildWithProperty("id", id);
-                if (!child.isValid())
-                {
-                    child = juce::ValueTree("PARAM");
-                    child.setProperty("id", id, nullptr);
-                    child.setProperty("value", p.convertFrom0to1(p.getDefaultValue()), nullptr);
-                    saved.appendChild(child, nullptr);
-                }
-                if (privateSpeed[i])
-                {
-                    p.setValueNotifyingHost(p.convertTo0to1(static_cast<float>(child.getProperty("value"))));
-                    saved.removeChild(child, nullptr);
-                }
+                if (child.isValid())
+                    child.setProperty("value", static_cast<float>(child.getProperty("value")) >= 0.5f ? 100.0f : 0.0f, nullptr);
             }
-            parameters.replaceState(saved);
-            using namespace loudness::dsp;
-            const int version = saved.getProperty("dspVersion", static_cast<int>(versionId(unversionedDspVersion)));
-            dspVersions.restore(version > 0 && version <= 0xffff ? static_cast<DspVersion>(version) : latestDspVersion);
+    const auto& wet = loudness::parameters::spec(loudness::parameters::DialId::wetMix);
+    if (auto dry = saved.getChildWithProperty("id", "dryMix"); dry.isValid())
+    {
+        if (!saved.getChildWithProperty("id", wet.id).isValid())
+        {
+            dry.setProperty("id", wet.id, nullptr);
+            dry.setProperty("value", 100.0f-static_cast<float>(dry.getProperty("value")), nullptr);
         }
+        else saved.removeChild(dry, nullptr);
+    }
+    if (!saved.getChildWithProperty("id", sidechainSpec.id).isValid())
+        saved.appendChild(toggleState(sidechainSpec, sidechainSpec.defaultValue), nullptr);
+    // Older sessions have no nodes for the new lanes. Restore their
+    // declared defaults rather than retaining values from another preset.
+    const auto ensureDefault = [&saved, preset](const auto& spec)
+    {
+        if ((!preset && spec.versionHint < 3) || saved.getChildWithProperty("id", spec.id).isValid()) return;
+        juce::ValueTree node("PARAM");
+        node.setProperty("id", spec.id, nullptr);
+        node.setProperty("value", static_cast<float>(spec.defaultValue), nullptr);
+        saved.appendChild(node, nullptr);
+    };
+    for (const auto& spec : loudness::parameters::dials) ensureDefault(spec);
+    for (const auto& spec : loudness::parameters::toggles)
+    {
+        const bool missing = !saved.getChildWithProperty("id", spec.id).isValid();
+        if (missing && spec.isPercent)
+        {
+            auto node = toggleState(spec, spec.defaultValue);
+            node.setProperty("value", spec.defaultValue ? 100.0f : 0.0f, nullptr);
+            saved.appendChild(node, nullptr);
+        }
+        else ensureDefault(spec);
+    }
+    saved.setProperty("continuousControls", 1, nullptr);
+    const auto restorePrivateToggle = [&saved](const auto& spec, auto* parameter)
+    {
+        if (parameter == nullptr) return;
+        auto child = saved.getChildWithProperty("id", spec.id);
+        *parameter = static_cast<float>(child.getProperty("value", float(spec.defaultValue))) >= 0.5f;
+        saved.removeChild(child, nullptr);
+    };
+    restorePrivateToggle(sidechainSpec, editorOnlySidechain.get());
+    for (std::size_t i = 0; i < speedParameters.size(); ++i)
+    {
+        auto& p = *speedParameters[i];
+        const auto id = loudness::parameters::speedControls[i].id;
+        auto child = saved.getChildWithProperty("id", id);
+        if (!child.isValid())
+        {
+            child = juce::ValueTree("PARAM");
+            child.setProperty("id", id, nullptr);
+            child.setProperty("value", p.convertFrom0to1(p.getDefaultValue()), nullptr);
+            saved.appendChild(child, nullptr);
+        }
+        if (privateSpeed[i])
+        {
+            p.setValueNotifyingHost(p.convertTo0to1(static_cast<float>(child.getProperty("value"))));
+            saved.removeChild(child, nullptr);
+        }
+    }
+    parameters.replaceState(saved);
+    if (!preset)
+    {
+        using namespace loudness::dsp;
+        const int version = saved.getProperty("dspVersion", static_cast<int>(versionId(unversionedDspVersion)));
+        dspVersions.restore(version > 0 && version <= 0xffff ? static_cast<DspVersion>(version) : latestDspVersion);
+    }
 }
 
 //==============================================================================

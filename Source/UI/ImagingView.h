@@ -29,8 +29,27 @@ public:
         DisplayFrame::resized();
         const int rate = UiPreferences::simpleGui() ? 30 : dsp::ImagingFrame::framesPerSecond;
         history.imaging().setFrameRate(static_cast<unsigned>(rate));
-        startTimerHz(rate);
+        if (!frozen) startTimerHz(rate);
         repaint();
+    }
+
+    void setFrozen(bool next)
+    {
+        if (frozen == next) return;
+        frozen = next;
+        auto& queue = history.imaging();
+        if (frozen)
+        {
+            stopTimer();
+            queue.setListening(false);
+        }
+        else
+        {
+            dsp::ImagingFrame stale;
+            for (unsigned i = 0; i < dsp::ImagingQueue::capacity && queue.pop(stale); ++i) {}
+            queue.setListening(true);
+            refreshRenderingMode();
+        }
     }
 
     void paint(juce::Graphics& g) override
@@ -165,5 +184,6 @@ private:
     Profile before {}, after {};
     std::uint32_t activeStream = 0;
     int idle = 6;
+    bool frozen = false;
 };
 }

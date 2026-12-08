@@ -11,6 +11,7 @@
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 #include "UI/LoudnessEditorView.h"
+#include <optional>
 
 //==============================================================================
 /**
@@ -19,6 +20,7 @@ class LoudnessControlAudioProcessorEditor : public juce::AudioProcessorEditor, p
 {
 public:
     LoudnessControlAudioProcessorEditor (LoudnessControlAudioProcessor&);
+    ~LoudnessControlAudioProcessorEditor() override;
 
     //==============================================================================
     void resized() override;
@@ -26,6 +28,10 @@ public:
 
 private:
     void timerCallback() override;
+#if JUCE_WINDOWS
+    void setStandalonePreview(bool enabled);
+    std::optional<bool> standaloneMuteBeforePreview;
+#endif
     LoudnessControlAudioProcessor& processor;
     loudness::ui::LoudnessEditorView view;
 
