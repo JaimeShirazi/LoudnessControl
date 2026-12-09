@@ -293,6 +293,7 @@ public:
         ControlHelp::describe(next, text::nextPreset);
     }
 
+    // Kept for future standalone work. The shipping editor leaves this bar unmounted.
     void enableVirtualMicBar(std::function<std::vector<DropdownMenu::Row>()> listDevices,
                              std::function<void(bool)> setPreview, std::function<void(bool)> setMic)
     {

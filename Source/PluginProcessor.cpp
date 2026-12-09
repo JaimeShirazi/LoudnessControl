@@ -206,10 +206,6 @@ void LoudnessControlAudioProcessor::changeProgramName (int index, const juce::St
 void LoudnessControlAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     transportPlaying = havePosition = false;
-#if JUCE_WINDOWS
-    if (wrapperType == wrapperType_Standalone)
-        standaloneMonitorGain.reset(sampleRate, 0.005);
-#endif
     engine.prepare(sampleRate, samplesPerBlock, getMainBusNumOutputChannels());
     if (sampleRate > 0.0) historyQueue.setSampleRate(static_cast<unsigned>(std::lround(sampleRate)));
     historyQueue.setPlayback(loudness::dsp::Playback::unknown);
@@ -313,19 +309,6 @@ void LoudnessControlAudioProcessor::processAudio(juce::AudioBuffer<float>& buffe
     }
     engine.process(main.getArrayOfWritePointers(), main.getNumChannels(), main.getNumSamples(),
                    values, historyQueue, bypassed, key, count, dspVersions.get().current);
-#if JUCE_WINDOWS
-    if (wrapperType == wrapperType_Standalone)
-    {
-        // Preview controls the physical output after DSP and metering.
-        if (micPublisher) micPublisher->publish(main, getSampleRate());
-        const bool preview = standalonePreview.load(std::memory_order_relaxed);
-        standaloneMonitorGain.setTargetValue(preview ? 1.0f : 0.0f);
-        if (standaloneMonitorGain.isSmoothing())
-            standaloneMonitorGain.applyGain(main, main.getNumSamples());
-        else if (!preview)
-            main.clear();
-    }
-#endif
 }
 
 void LoudnessControlAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
