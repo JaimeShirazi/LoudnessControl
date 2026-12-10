@@ -4,6 +4,8 @@
 
 Loudness-based dynamics processor and quick mastering assistant. Multi-platform and open source!
 
+<img alt="Plug-in screenshot" src="Resources/Branding/Screenshot1.png">
+
 This plug-in prioritises ease of use to get you to a "good enough" result quickly and intuitively. Its core features include upward and downward compression toward a LUFS target.
 
 - A silence threshold with a separate gain control for very quiet material
