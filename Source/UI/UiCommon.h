@@ -245,12 +245,9 @@ namespace icons
 
     inline juce::Path horizontalChevron(bool forwards)
     {
-        const float direction = forwards ? 1.0f : -1.0f;
-        juce::Path path;
-        path.startNewSubPath(12.0f - 3.5f*direction, 4.0f);
-        path.lineTo(12.0f + 3.5f*direction, 12.0f);
-        path.lineTo(12.0f - 3.5f*direction, 20.0f);
-        return outline(path, 2.8f);
+        auto path = juce::Drawable::parseSVGPath("M7.78,19l5-7l-5-7h2.45l5,7l-5,7H7.78Z");
+        if (!forwards) path.applyTransform(juce::AffineTransform::scale(-1.0f, 1.0f, 12.0f, 12.0f));
+        return path;
     }
 
     inline juce::Path power()

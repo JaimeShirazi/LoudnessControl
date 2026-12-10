@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(LoudnessControl VERSION 0.1.0 LANGUAGES C CXX)
+project(LoudnessControl VERSION 0.1.1 LANGUAGES C CXX)
 
 # C++17 baseline; JUCE module targets raise the minimum if required.
 set(CMAKE_CXX_STANDARD 17)
@@ -163,6 +163,12 @@ juce_add_binary_data(LoudnessControlResources
         Resources/Fonts/M_PLUS_1/OFL.txt
         Resources/Fonts/Noto_Sans_SC/NotoSansSC-Medium.ttf
         Resources/Fonts/Noto_Sans_SC/OFL.txt
+        Resources/Presets/GentlePolish.xml
+        Resources/Presets/UnifyClips.xml
+        Resources/Presets/FullySmashed.xml
+        Resources/Presets/Safeguard.xml
+        Resources/Presets/Balancer.xml
+        Resources/Presets/BasicVoice.xml
 )
 
 # juce_add_plugin supplies juce_audio_plugin_client for the format wrappers.

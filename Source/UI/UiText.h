@@ -14,7 +14,7 @@ namespace text
     inline constexpr auto pregain = "Pregain";
     inline constexpr auto limit = "Limit";
     inline constexpr auto quietGain = "Gain";
-    inline constexpr auto compress = "Compress";
+    inline constexpr auto compress = "Compression";
     inline constexpr auto spatial = "Spatial";
     inline constexpr auto tonal = "Tonal";
     inline constexpr auto algorithm = "Algorithm";
@@ -25,15 +25,17 @@ namespace text
     inline constexpr auto upwardSpeed = "Upward speed";
     inline constexpr auto enableAudio = "Enable Loudness Control";
     inline constexpr auto delta = "Delta";
-    inline constexpr auto legacyMode = "Legacy Mode";
+    inline constexpr auto legacyMode = "Legacy DSP";
     inline constexpr auto showTooltips = "Show tooltips";
     inline constexpr auto settings = "Settings";
    #if JUCE_WINDOWS || JUCE_MAC
     inline constexpr auto updateAvailable = "Update available";
     inline constexpr auto update = "Update";
-    inline constexpr auto promptForUpdates = "Check GitHub for updates automatically?";
-    inline constexpr auto enableUpdates = "Enable automatic checks";
-    inline constexpr auto skipUpdates = "Not now";
+    inline constexpr auto clickToUpdate = "Click to update";
+    inline constexpr auto newVersionFormat = "New Version: {version}";
+    inline constexpr auto promptForUpdates = "Check GitHub for updates automatically? This can be changed later in settings.";
+    inline constexpr auto enableUpdates = "Yes";
+    inline constexpr auto skipUpdates = "No";
     inline constexpr auto automaticUpdates = "Automatic checks on GitHub";
     inline constexpr auto checkNow = "Check now";
     inline constexpr auto checkingUpdates = "Checking GitHub...";
@@ -46,10 +48,15 @@ namespace text
     inline constexpr auto nextPreset = "Load the next preset";
     inline constexpr auto factoryPresets = "Factory";
     inline constexpr auto userPresets = "User";
-    inline constexpr auto presetName = "New preset name";
-    inline constexpr auto presetDefault = "Default";
-    inline constexpr auto presetGentle = "Gentle levelling";
-    inline constexpr auto presetTonal = "Tonal balance";
+    inline constexpr auto presetName = "Preset name";
+    inline constexpr auto createPreset = "Create New Preset";
+    inline constexpr auto cancelPresetName = "Cancel";
+    inline constexpr auto presetGentlePolish = "Gentle Polish";
+    inline constexpr auto presetUnifyClips = "Unify Clips";
+    inline constexpr auto presetFullySmashed = "Fully Smashed";
+    inline constexpr auto presetSafeguard = "Safeguard";
+    inline constexpr auto presetBalancer = "Balancer";
+    inline constexpr auto presetBasicVoice = "Basic Voice";
     inline constexpr auto overwritePreset = "Overwrite with current settings";
     inline constexpr auto renamePreset = "Rename";
     inline constexpr auto confirmRename = "OK";
@@ -58,6 +65,7 @@ namespace text
     inline constexpr auto presetSaveError = "The preset could not be saved.";
     inline constexpr auto presetTrashError = "The preset could not be moved to the Recycle Bin.";
     inline constexpr auto presetNameExists = "A preset already has that name.";
+    inline constexpr auto presetNameRequired = "Enter a preset name.";
     inline constexpr auto virtualMic = "Virtual Mic";
     inline constexpr auto virtualMicPreview = "Enable the standalone virtual microphone.";
     inline constexpr auto virtualMicLatencyHelp = "Estimated delay from microphone input to virtual microphone output.";
@@ -99,7 +107,7 @@ namespace text
     inline constexpr auto splitControl = "Split {control}";
     inline constexpr auto controlValue = "{control} value";
     inline constexpr auto powerHelp = "Enable Loudness Control. Switch off to hear the dry signal.";
-    inline constexpr auto legacyHelp = "Legacy Mode applies to the audio processing only. The interface stays current. Updating to the latest DSP is recommended. You can change versions at any time in Settings.";
+    inline constexpr auto legacyHelp = "This instance was added with an older version of Loudness Control. Click to switch to a newer sound engine, which may sound different.";
 }
 
 UiLanguage resolvedUiLanguage(UiLanguage choice);

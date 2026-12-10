@@ -80,6 +80,11 @@ public:
             root.addAndMakeVisible(*component);
         addChildComponent(settings); // Above the root, initially hidden.
         addChildComponent(help);
+        root.addChildComponent(legacyOverlay);
+       #if JUCE_WINDOWS || JUCE_MAC
+        addChildComponent(updateConsent);
+        root.addChildComponent(updateOverlay);
+       #endif
 
         algorithm.addControl(target, layout.largeDialHeight);
         algorithm.addControl(speed, layout.largeDialHeight);
@@ -130,9 +135,15 @@ public:
         ControlHelp::describe(getHelpButton(), helpText::help);
         auto& legacy = *titleBar.getRightButton(legacyButtonIndex);
         legacy.setClickingTogglesState(false);
-        ControlHelp::describe(legacy, text::legacyHelp);
+        legacy.setDescription(tr(text::legacyHelp));
+        legacy.onHover = [this, button = &legacy](bool hovering)
+        {
+            if (hovering) legacyOverlay.show(*button, tr(text::legacyHelp));
+            else legacyOverlay.setVisible(false);
+        };
         legacy.onClick = [this]
         {
+            legacyOverlay.setVisible(false);
             if (settings.onDspVersionChanged) settings.onDspVersionChanged(dsp::latestDspVersion);
         };
         titleBar.setRightButtonVisible(legacyButtonIndex, false);
@@ -216,17 +227,25 @@ public:
     {
         updateFormat = ReleaseUpdates::formatFor(wrapper);
         if (updateFormat == nullptr) return;
-        updateMenu = std::make_unique<UpdateMenu>(fonts);
-        titleBar.addUpdateButton().onClick = [this]
+        auto& button = titleBar.addUpdateButton();
+        button.onHover = [this](bool hovering)
         {
-            if (const auto release = updates->availableFor(updateFormat))
+            if (const auto release = hovering && updates != nullptr ? updates->availableFor(updateFormat) : std::nullopt)
             {
-                std::vector<DropdownMenu::Row> rows;
-                rows.push_back({ juce::String::fromUTF8("v" JucePlugin_VersionString " \xe2\x86\x92 ") + release->tag });
-                for (const auto& note : release->notes) rows.push_back({ juce::String::fromUTF8("\xe2\x80\xa2 ") + note });
-                updateMenu->show(*titleBar.getUpdateButton(), root, std::move(rows), tr(text::update),
-                    [tag = release->tag] { ReleaseUpdates::openRelease(tag); });
+                juce::StringArray notes;
+                const auto bullet = juce::String::fromUTF8("\xe2\x80\xa2 ");
+                for (const auto& note : release->notes) notes.add(bullet + note);
+                updateOverlay.show(*titleBar.getUpdateButton(), notes.joinIntoString("\n"),
+                    tr(text::newVersionFormat).replace("{version}", release->tag), tr(text::clickToUpdate));
             }
+            else
+                updateOverlay.setVisible(false);
+        };
+        button.onClick = [this]
+        {
+            updateOverlay.setVisible(false);
+            if (updates != nullptr)
+                if (const auto release = updates->availableFor(updateFormat)) ReleaseUpdates::openRelease(release->tag);
         };
         settings.bindUpdates([this](bool enabled)
         {
@@ -250,8 +269,7 @@ public:
         }
         const auto state = updates->poll();
         const bool available = updates->availableFor(updateFormat).has_value();
-        auto* button = titleBar.getUpdateButton();
-        if (!available && button->isVisible()) updateMenu->close();
+        if (!available) updateOverlay.setVisible(false);
         titleBar.showUpdateButton(available);
 
         juce::String status;
@@ -271,13 +289,12 @@ public:
 
         if (isShowing() && !settings.isVisible() && updates->claimConsentPrompt())
         {
-            const auto choose = [this](bool enabled)
+            updateConsent.show([this](std::optional<bool> enabled)
             {
-                updates->setAutomatic(enabled);
+                if (enabled.has_value())
+                    updates->setAutomatic(*enabled);
                 getSettingsButton().grabKeyboardFocus();
-            };
-            updateMenu->show(*titleBar.getRightButton(settingsButtonIndex), root, { { tr(text::promptForUpdates) } },
-                tr(text::enableUpdates), [choose] { choose(true); }, tr(text::skipUpdates), [choose] { choose(false); });
+            });
         }
     }
    #endif
@@ -443,19 +460,21 @@ public:
                      &titleBar, &algorithm, &compress, &independence, &silenceGroup, &limit, virtualMicBar.get() })
                 if (group != nullptr) group->refreshLanguage();
             if (deviceMenu) deviceMenu->close();
-            presets.refreshLanguage(fonts);
+            presets.refreshLanguage();
             settings.refreshLanguage();
             if (displayedDspVersions) settings.setDspVersions(*displayedDspVersions);
+            titleBar.getRightButton(legacyButtonIndex)->setDescription(tr(text::legacyHelp));
+            legacyOverlay.setVisible(false);
            #if JUCE_WINDOWS || JUCE_MAC
             if (auto* button = titleBar.getUpdateButton())
             {
                 button->refreshLanguage();
-                button->setTooltip(button->getButtonText());
+                button->setDescription(tr(text::update));
             }
-            if (updateMenu) updateMenu->close();
+            updateOverlay.setVisible(false);
            #endif
             ControlHelp::refreshDescriptions(*this);
-            help.updateLayout(effectiveScale);
+            resized();
             repaint();
         }
         const auto shared = UiPreferences::guiScale();
@@ -490,7 +509,9 @@ public:
         if (displayedDspVersions == choice) return;
         displayedDspVersions = choice;
         settings.setDspVersions(choice);
-        titleBar.setRightButtonVisible(legacyButtonIndex, choice.current != dsp::latestDspVersion);
+        const auto isLegacy = choice.current != dsp::latestDspVersion;
+        if (!isLegacy) legacyOverlay.setVisible(false);
+        titleBar.setRightButtonVisible(legacyButtonIndex, isLegacy);
     }
     double getEffectiveScale() const { return effectiveScale; }
     void setBaseScale(double scale)
@@ -506,7 +527,8 @@ public:
                              + limit.getPreferredHeight() + 2 * layout.gap;
         const int rightHeight = compress.getPreferredHeight() + silenceGroup.getPreferredHeight()
                               + limit.getPreferredHeight() + 2 * layout.gap;
-        return { 2 * layout.padding + 2 * layout.sideWidth + 2 * layout.gap + layout.centreMinWidth,
+        const int contentWidth = 2 * layout.sideWidth + 2 * layout.gap + layout.centreMinWidth;
+        return { 2 * layout.padding + juce::jmax(contentWidth, titleBar.getMinimumWidth()),
                  2 * layout.padding + titleBar.getPreferredHeight() + layout.gap
                     + (virtualMicBar ? virtualMicBar->getPreferredHeight() + layout.gap : 0)
                                   + juce::jmax(leftHeight, rightHeight) };
@@ -574,8 +596,10 @@ public:
         limit.setBounds(right.removeFromTop(limit.getPreferredHeight()));
         if (presets.isVisible()) presets.setBounds(root.getLocalBounds());
         if (deviceMenu && deviceMenu->isVisible()) deviceMenu->setBounds(root.getLocalBounds());
+        if (legacyOverlay.isVisible()) legacyOverlay.positionBy(*titleBar.getRightButton(legacyButtonIndex));
        #if JUCE_WINDOWS || JUCE_MAC
-        if (updateMenu && updateMenu->isVisible()) updateMenu->setBounds(root.getLocalBounds());
+        if (updateOverlay.isVisible()) updateOverlay.positionBy(*titleBar.getUpdateButton());
+        updateConsent.setBounds(getLocalBounds());
        #endif
         settings.setBounds(getLocalBounds());
         help.updateLayout(effectiveScale);
@@ -583,46 +607,163 @@ public:
 
 private:
    #if JUCE_WINDOWS || JUCE_MAC
-    class UpdateMenu final : public DropdownMenu
+    class UpdateConsentDialog final : public juce::Component
     {
-        struct Footer : juce::Component
-        {
-            Footer()
-            {
-                primary.setColour(juce::TextButton::buttonColourId, juce::Colour(0xffffbd48));
-                primary.setColour(juce::TextButton::textColourOffId, juce::Colours::black);
-                addAndMakeVisible(primary);
-                addChildComponent(secondary);
-            }
-
-            void resized() override
-            {
-                auto area = getLocalBounds().reduced(2);
-                if (secondary.isVisible()) secondary.setBounds(area.removeFromRight(area.getWidth() / 3).reduced(3, 0));
-                primary.setBounds(area);
-            }
-
-            juce::TextButton primary, secondary;
-        } footer;
-
     public:
-        explicit UpdateMenu(const Fonts& fonts) : DropdownMenu(fonts, true) { setFooter(footer); }
-
-        void show(GroupBase::HeaderButton& anchor, juce::Component& parent, std::vector<Row> rows,
-                  const juce::String& primary, std::function<void()> action,
-                  const juce::String& secondary = {}, std::function<void()> decline = {})
+        explicit UpdateConsentDialog(const Fonts& f) : fonts(f)
         {
-            replaceRows(std::move(rows));
-            footer.primary.setButtonText(primary);
-            footer.primary.onClick = [this, action = std::move(action)] { close(); action(); };
-            footer.secondary.setVisible(static_cast<bool>(decline));
-            footer.secondary.setButtonText(secondary);
-            footer.secondary.onClick = [this, decline = std::move(decline)] { close(); if (decline) decline(); };
-            footer.resized();
-            open(anchor, parent);
+            no.setColour(juce::TextButton::textColourOffId, colours::text);
+            yes.setColour(juce::TextButton::textColourOffId, juce::Colours::black);
+            addAndMakeVisible(no);
+            addAndMakeVisible(yes);
+            no.onClick = [this] { dismiss(false); };
+            yes.onClick = [this] { dismiss(true); };
+            setAlwaysOnTop(true);
+            setFocusContainerType(FocusContainerType::keyboardFocusContainer);
         }
+
+        void show(std::function<void(std::optional<bool>)> onDismiss)
+        {
+            choose = std::move(onDismiss);
+            no.setButtonText(tr(text::skipUpdates));
+            yes.setButtonText(tr(text::enableUpdates));
+            no.setColour(juce::TextButton::buttonColourId, colours::display(colours::track));
+            yes.setColour(juce::TextButton::buttonColourId, colours::display(colours::target));
+            setVisible(true);
+            resized();
+            toFront(false);
+            no.grabKeyboardFocus();
+        }
+
+        void resized() override
+        {
+            if (!isVisible()) return;
+            const auto width = juce::jmin(440, getWidth() - 24);
+            if (width <= 2 * padding) return;
+            const auto language = resolvedUiLanguage(UiPreferences::language());
+            juce::AttributedString message;
+            message.setJustification(juce::Justification::centred);
+            if (language == UiLanguage::japanese || language == UiLanguage::simplifiedChinese)
+                message.setWordWrap(juce::AttributedString::byChar);
+            message.append(tr(text::promptForUpdates), fonts.make(20.0f), colours::display(colours::text));
+            messageLayout.createLayout(message, static_cast<float>(width - 2 * padding));
+            const auto textHeight = static_cast<int>(std::ceil(messageLayout.getHeight()));
+            panel = getLocalBounds().withSizeKeepingCentre(width, textHeight + 3 * padding + buttonHeight);
+            auto inside = panel.reduced(padding);
+            messageBounds = inside.removeFromTop(textHeight);
+            auto buttons = inside.removeFromBottom(buttonHeight).withSizeKeepingCentre(192, buttonHeight);
+            no.setBounds(buttons.removeFromLeft(90));
+            yes.setBounds(buttons.removeFromRight(90));
+        }
+
+        void paint(juce::Graphics& g) override
+        {
+            g.fillAll(juce::Colours::black.withAlpha(0.68f));
+            const auto bounds = panel.toFloat().reduced(0.5f);
+            g.setColour(colours::display(colours::panel));
+            g.fillRoundedRectangle(bounds, 9.0f);
+            g.setColour(colours::display(colours::border));
+            g.drawRoundedRectangle(bounds, 9.0f, 1.0f);
+            messageLayout.draw(g, messageBounds.toFloat());
+        }
+
+        bool keyPressed(const juce::KeyPress& key) override
+        {
+            if (key != juce::KeyPress::escapeKey) return false;
+            dismiss(std::nullopt);
+            return true;
+        }
+
+    private:
+        void dismiss(std::optional<bool> enabled)
+        {
+            setVisible(false);
+            choose(enabled);
+        }
+
+        static constexpr int padding = 20, buttonHeight = 36;
+        const Fonts& fonts;
+        juce::TextButton no, yes;
+        juce::TextLayout messageLayout;
+        juce::Rectangle<int> panel, messageBounds;
+        std::function<void(std::optional<bool>)> choose;
     };
+
    #endif
+
+    class HoverOverlay final : public juce::Component
+    {
+    public:
+        explicit HoverOverlay(const Fonts& f, bool keepSquare = false) : fonts(f), square(keepSquare)
+        {
+            setInterceptsMouseClicks(false, false);
+            setAlwaysOnTop(true);
+        }
+
+        void show(const juce::Component& anchor, juce::String message,
+                  juce::String heading = {}, juce::String caption = {})
+        {
+            body = std::move(message);
+            title = std::move(heading);
+            hint = std::move(caption);
+            positionBy(anchor);
+            setVisible(true);
+            toFront(false);
+            repaint();
+        }
+
+        void positionBy(const juce::Component& anchor)
+        {
+            const auto& parent = *getParentComponent();
+            const auto available = parent.getLocalBounds().reduced(6);
+            const auto button = parent.getLocalArea(&anchor, anchor.getLocalBounds());
+            const auto width = juce::jmin(256, available.getWidth(), available.getHeight());
+            const auto headerHeight = (hint.isEmpty() ? 0 : 18) + (title.isEmpty() ? 0 : 38);
+            juce::AttributedString message;
+            const auto language = resolvedUiLanguage(UiPreferences::language());
+            if (language == UiLanguage::japanese || language == UiLanguage::simplifiedChinese)
+                message.setWordWrap(juce::AttributedString::byChar);
+            message.append(body, fonts.make(16.0f), colours::display(colours::text));
+            bodyLayout.createLayout(message, static_cast<float>(width - 2 * padding),
+                                    static_cast<float>(width - 2 * padding - headerHeight));
+            const auto height = square ? width : 2 * padding + headerHeight + juce::roundToInt(std::ceil(bodyLayout.getHeight()));
+            setBounds(juce::Rectangle<int>(button.getCentreX() - width / 2, button.getBottom() + 4,
+                                           width, height).constrainedWithin(available));
+        }
+
+        void paint(juce::Graphics& g) override
+        {
+            const auto panel = getLocalBounds().toFloat().reduced(0.5f);
+            g.setColour(colours::display(colours::panel));
+            g.fillRoundedRectangle(panel, 9.0f);
+            g.setColour(colours::display(colours::border));
+            g.drawRoundedRectangle(panel, 9.0f, 1.0f);
+
+            auto content = getLocalBounds().reduced(padding);
+            const auto colour = colours::display(colours::text);
+            if (hint.isNotEmpty())
+            {
+                g.setColour(colour.withAlpha(0.65f));
+                g.setFont(fonts.make(14.0f));
+                g.drawFittedText(hint, content.removeFromTop(18), juce::Justification::centredLeft, 1);
+            }
+            if (title.isNotEmpty())
+            {
+                g.setColour(colour);
+                g.setFont(fonts.make(24.0f));
+                g.drawFittedText(title, content.removeFromTop(30), juce::Justification::centredLeft, 1);
+                content.removeFromTop(8);
+            }
+            bodyLayout.draw(g, content.toFloat());
+        }
+
+    private:
+        static constexpr int padding = 16;
+        const Fonts& fonts;
+        const bool square;
+        juce::String body, title, hint;
+        juce::TextLayout bodyLayout;
+    };
 
     void timerCallback() override
     {
@@ -768,8 +909,9 @@ private:
 
     void showSettings(bool visible)
     {
+        legacyOverlay.setVisible(false);
        #if JUCE_WINDOWS || JUCE_MAC
-        if (updateMenu != nullptr) updateMenu->close();
+        updateOverlay.setVisible(false);
         manualCheck = false;
        #endif
         root.setEnabled(!visible);
@@ -818,22 +960,23 @@ private:
     enum TitleLeftButtonIndex : std::size_t { powerButtonIndex, deltaButtonIndex };
     enum TitleRightButtonIndex : std::size_t
     {
-        previousPresetButtonIndex, presetButtonIndex, nextPresetButtonIndex,
-        legacyButtonIndex, helpButtonIndex, settingsButtonIndex
+        legacyButtonIndex, previousPresetButtonIndex, presetButtonIndex,
+        nextPresetButtonIndex, helpButtonIndex, settingsButtonIndex
     };
 
     static TitleGroup::Style titleStyle()
     {
+        constexpr float presetArrowScale = 0.8f;
         TitleGroup::Style s;
         s.leftButtons = {
             { text::enableAudio, icons::power(), TitleGroup::ButtonMode::latching, true, colours::neutral },
             { text::delta, icons::ear(), TitleGroup::ButtonMode::latching }
         };
         s.rightButtons = {
-            { text::previousPreset, icons::horizontalChevron(false), TitleGroup::ButtonMode::instant, false, colours::neutral, 34 },
-            { text::presets, {}, TitleGroup::ButtonMode::instant, false, colours::neutral, 160, 2 },
-            { text::nextPreset, icons::horizontalChevron(true), TitleGroup::ButtonMode::instant, false, colours::neutral, 34, 2 },
             { text::legacyMode, {}, TitleGroup::ButtonMode::latching, true, colours::silence },
+            { text::previousPreset, icons::horizontalChevron(false), TitleGroup::ButtonMode::instant, false, colours::neutral, 34, -1, presetArrowScale },
+            { text::presets, {}, TitleGroup::ButtonMode::instant, false, colours::neutral, 160, 2 },
+            { text::nextPreset, icons::horizontalChevron(true), TitleGroup::ButtonMode::instant, false, colours::neutral, 34, 2, presetArrowScale },
             { text::showTooltips, icons::question(), TitleGroup::ButtonMode::latching },
             { text::settings, icons::gear() }
         };
@@ -893,9 +1036,11 @@ private:
     juce::String displayedInput;
     juce::Button* sidechainButton = nullptr;
     SettingsOverlay settings;
+    HoverOverlay legacyOverlay { fonts };
    #if JUCE_WINDOWS || JUCE_MAC
     std::shared_ptr<ReleaseUpdates> updates;
-    std::unique_ptr<UpdateMenu> updateMenu;
+    HoverOverlay updateOverlay { fonts, true };
+    UpdateConsentDialog updateConsent { fonts };
     const char* updateFormat = nullptr;
     bool manualCheck = false;
    #endif

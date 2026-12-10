@@ -29,6 +29,19 @@ public:
     }
 
     int getPreferredHeight() const override { return headerHeight + 2 * titleBarPadding; }
+    int getMinimumWidth() const
+    {
+        const auto titleWidth = textWidth(fonts.make(25.0f, titleStyle), title);
+        const auto versionWidth = textWidth(fonts.make(16.0f, subtitleStyle), subtitle);
+        const auto titleMinimum = static_cast<int>(std::ceil(0.85f * titleWidth));
+        int width = 2 * headerHorizontalPadding + getHeaderControlsWidth() + titleMinimum + versionWidth;
+        if (!title.isEmpty() && !subtitle.isEmpty()) width += subtitleGap;
+       #if JUCE_WINDOWS || JUCE_MAC
+        width += buttonWidth + updateGap;
+       #endif
+        return width;
+    }
+
     HeaderButton* getLeftButton(std::size_t index) const { return getHeaderLeftButton(index); }
     HeaderButton* getRightButton(std::size_t index) const { return getHeaderRightButton(index); }
     void setSubtitle(juce::String value)
@@ -51,20 +64,13 @@ public:
    #if JUCE_WINDOWS || JUCE_MAC
     HeaderButton& addUpdateButton()
     {
-        juce::Path arrow;
-        arrow.startNewSubPath(0.0f, 5.0f);
-        arrow.lineTo(6.0f, 0.0f);
-        arrow.lineTo(12.0f, 5.0f);
-        arrow.lineTo(8.0f, 5.0f);
-        arrow.lineTo(8.0f, 12.0f);
-        arrow.lineTo(4.0f, 12.0f);
-        arrow.lineTo(4.0f, 5.0f);
-        arrow.closeSubPath();
-        const auto name = tr(text::updateAvailable);
-        updateButton = std::make_unique<HeaderButton>(ButtonStyle { text::updateAvailable, arrow, ButtonMode::latching,
+        // Google Material Symbols Outlined, Upgrade (Apache-2.0).
+        const auto upgrade = juce::Drawable::parseSVGPath(
+            "M7 20v-1.5h10v1.5H7Zm4.25-4.25v-8.9L8.225 9.875l-1.05-1.05 4.825-4.825 4.825 4.825-1.05 1.05-3.025-3.025v8.9h-1.5Z");
+        updateButton = std::make_unique<HeaderButton>(ButtonStyle { text::updateAvailable, upgrade, ButtonMode::latching,
             true, juce::Colour(0xffffbd48) }, fonts);
         updateButton->setClickingTogglesState(false);
-        updateButton->setTooltip(name);
+        updateButton->setDescription(tr(text::update));
         addChildComponent(*updateButton);
         return *updateButton;
     }
@@ -83,10 +89,10 @@ public:
         GroupBase::resized();
         if (updateButton == nullptr || !updateButton->isVisible()) return;
         const auto area = getHeaderTextArea();
-        const int width = juce::jmin(36, area.getWidth());
+        const int side = juce::jmin(buttonWidth, area.getWidth(), area.getHeight());
         const int textEnd = area.getX() + textWidth(fonts.make(25.0f, titleStyle), title)
-            + textWidth(fonts.make(16.0f, subtitleStyle), subtitle) + 12;
-        updateButton->setBounds(juce::jmin(textEnd, area.getRight() - width), area.getY(), width, area.getHeight());
+            + textWidth(fonts.make(16.0f, subtitleStyle), subtitle) + subtitleGap + updateGap;
+        updateButton->setBounds(juce::jmin(textEnd, area.getRight() - side), area.getCentreY() - side / 2, side, side);
     }
    #endif
 
@@ -104,16 +110,13 @@ private:
     {
         const auto titleFont = fonts.make(25.0f, titleStyle);
         const auto subtitleFont = fonts.make(16.0f, subtitleStyle);
-        int titleWidth = textWidth(titleFont, title);
-        const int separation = !title.isEmpty() && !subtitle.isEmpty() ? 6 : 0;
+        const int separation = !title.isEmpty() && !subtitle.isEmpty() ? subtitleGap : 0;
        #if JUCE_WINDOWS || JUCE_MAC
         if (updateButton != nullptr && updateButton->isVisible())
-        {
-            textArea.setRight(juce::jmax(textArea.getX(), updateButton->getX() - 6));
-            const int versionWidth = juce::jmin(textWidth(subtitleFont, subtitle), textArea.getWidth() / 3);
-            titleWidth = juce::jlimit(0, titleWidth, textArea.getWidth() - separation - versionWidth);
-        }
+            textArea.setRight(juce::jmax(textArea.getX(), updateButton->getX() - updateGap));
        #endif
+        const int versionWidth = textWidth(subtitleFont, subtitle);
+        const int titleWidth = juce::jlimit(0, textWidth(titleFont, title), textArea.getWidth() - separation - versionWidth);
         const auto titleArea = textArea.removeFromLeft(juce::jmin(textArea.getWidth(), titleWidth));
         if (!title.isEmpty() && !titleArea.isEmpty())
         {
@@ -172,10 +175,11 @@ private:
         fillWord(control, true);
     }
 
-    static constexpr int titleBarPadding = 8;
+    static constexpr int titleBarPadding = 8, subtitleGap = 6;
     juce::String subtitle;
     Fonts::Style titleStyle, subtitleStyle;
    #if JUCE_WINDOWS || JUCE_MAC
+    static constexpr int updateGap = 6;
     std::unique_ptr<HeaderButton> updateButton;
    #endif
 };

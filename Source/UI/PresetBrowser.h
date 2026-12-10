@@ -1,7 +1,7 @@
 #pragma once
 
 #include "DropdownMenu.h"
-#include "../Parameters.h"
+#include <BinaryData.h>
 
 namespace loudness::ui
 {
@@ -9,19 +9,8 @@ class PresetBrowser final : public DropdownMenu
 {
 public:
     explicit PresetBrowser(const Fonts& fonts) : DropdownMenu(fonts, true),
-        footer(fonts), presetsFolder(juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                                        .getChildFile("LoudnessControl").getChildFile("Presets"))
-    {
-        refreshLanguage(fonts);
-        setFooter(footer);
-        footer.add.onClick = [this] { saveFromFooter(); };
-        footer.name.onReturnKey = [this] { saveFromFooter(); };
-        footer.name.onEscapeKey = [this]
-        {
-            if (renameTarget.existsAsFile()) clearFooter();
-            else close();
-        };
-    }
+        presetsFolder(juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                         .getChildFile("LoudnessControl").getChildFile("Presets")) {}
 
     void bind(GroupBase::HeaderButton& button, juce::Component& parent,
               std::function<juce::String()> capture, std::function<bool(const juce::String&)> restore)
@@ -38,12 +27,8 @@ public:
         };
     }
 
-    void refreshLanguage(const Fonts& fonts)
+    void refreshLanguage()
     {
-        footer.name.applyFontToAllText(fonts.make(16.0f));
-        footer.name.setTitle(tr(text::presetName));
-        footer.name.setTextToShowWhenEmpty(tr(text::presetName), colours::neutral);
-        footer.add.setButtonText(renameTarget == juce::File() ? "+" : tr(text::confirmRename));
         updateCaption();
         if (isShowing()) rebuild();
     }
@@ -52,7 +37,7 @@ public:
     {
         std::vector<Row> choices;
         for (const auto& preset : factory)
-            addFactory(choices, preset.title, preset.down, preset.up, preset.tonal);
+            addFactory(choices, preset);
         appendUserChoices(choices, presetsFolder);
         if (choices.empty()) return;
         const auto selected = std::find_if(choices.begin(), choices.end(), [](const Row& row) { return row.selected; });
@@ -68,39 +53,19 @@ public:
 
 private:
     using MenuMark = GroupBase::HeaderButton::MenuMark;
-    struct FactoryPreset { const char* title; float down, up, tonal; };
-    static constexpr FactoryPreset factory[] {
-        { text::presetDefault, 50.0f, 50.0f, 0.0f },
-        { text::presetGentle, 25.0f, 20.0f, 0.0f },
-        { text::presetTonal, 0.0f, 0.0f, 100.0f }
-    };
-
-    struct Footer : juce::Component
-    {
-        explicit Footer(const Fonts& fonts)
-            : add({ "+", {}, GroupBase::ButtonMode::instant }, fonts)
-        {
-            name.setColour(juce::TextEditor::backgroundColourId, colours::display(colours::plot));
-            name.setColour(juce::TextEditor::textColourId, colours::text);
-            name.setInputRestrictions(80);
-            addAndMakeVisible(name);
-            addAndMakeVisible(add);
-        }
-        void resized() override
-        {
-            auto row = getLocalBounds().withTrimmedTop(5);
-            add.setBounds(row.removeFromRight(40));
-            row.removeFromRight(4);
-            name.setBounds(row.reduced(0, 3));
-        }
-        juce::TextEditor name;
-        GroupBase::HeaderButton add;
+    struct FactoryPreset { const char* title; const char* xml; int size; };
+    static inline const FactoryPreset factory[] {
+        { text::presetGentlePolish, BinaryData::GentlePolish_xml, BinaryData::GentlePolish_xmlSize },
+        { text::presetUnifyClips, BinaryData::UnifyClips_xml, BinaryData::UnifyClips_xmlSize },
+        { text::presetFullySmashed, BinaryData::FullySmashed_xml, BinaryData::FullySmashed_xmlSize },
+        { text::presetSafeguard, BinaryData::Safeguard_xml, BinaryData::Safeguard_xmlSize },
+        { text::presetBalancer, BinaryData::Balancer_xml, BinaryData::Balancer_xmlSize },
+        { text::presetBasicVoice, BinaryData::BasicVoice_xml, BinaryData::BasicVoice_xmlSize }
     };
 
     void show()
     {
         if (anchor == nullptr || surface == nullptr) return;
-        clearFooter();
         rebuild();
         open(*anchor, *surface);
     }
@@ -165,40 +130,19 @@ private:
         if (factoryExpanded)
         {
             for (const auto& preset : factory)
-                addFactory(rows, preset.title, preset.down, preset.up, preset.tonal);
+                addFactory(rows, preset);
         }
         addDirectory(rows, tr(text::userPresets), presetsFolder, 0);
+        if (isExpanded(openFolders, presetsFolder))
+            rows.push_back({ "+ " + tr(text::createPreset), 1, false, [this] { showNameDialog({}, {}); } });
         replaceRows(std::move(rows));
     }
 
-    void addFactory(std::vector<Row>& rows, const char* title, float down, float up, float tonal)
+    void addFactory(std::vector<Row>& rows, const FactoryPreset& preset)
     {
-        const auto name = tr(title);
-        rows.push_back({ name, 1, selectedFactory == title,
-                         [this, title, down, up, tonal]
+        rows.push_back({ tr(preset.title), 1, selectedFactory == preset.title, [this, preset]
         {
-            using namespace parameters;
-            juce::ValueTree tree("LoudnessControlParameters");
-            tree.setProperty("continuousControls", 1, nullptr);
-            const auto add = [&tree](const char* id, float value)
-            {
-                juce::ValueTree node("PARAM");
-                node.setProperty("id", id, nullptr);
-                node.setProperty("value", value, nullptr);
-                tree.appendChild(node, nullptr);
-            };
-            for (const auto& dial : dials)
-            {
-                float value = dial.defaultValue;
-                if (&dial == &spec(DialId::downward)) value = down;
-                if (&dial == &spec(DialId::upward)) value = up;
-                if (&dial == &spec(DialId::spectralIndependence)) value = tonal;
-                add(dial.id, value);
-            }
-            for (const auto& control : toggles)
-                add(control.id, control.defaultValue ? (control.isPercent ? 100.0f : 1.0f) : 0.0f);
-            for (const auto& speed : speedControls) add(speed.id, defaultSpeedLane(speed));
-            load(tree.createXml()->toString(), title, {});
+            load(juce::String::fromUTF8(preset.xml, preset.size), preset.title, {});
         }, {} });
     }
 
@@ -234,16 +178,8 @@ private:
 
     void applyContextAction(const juce::File& file, int action)
     {
-        if (action == 1) write(file);
-        if (action == 2)
-        {
-            if (!isVisible()) show();
-            renameTarget = file;
-            footer.add.setButtonText(tr(text::confirmRename));
-            footer.name.setText(file.getFileNameWithoutExtension());
-            footer.name.grabKeyboardFocus();
-            footer.name.selectAll();
-        }
+        if (action == 1 && !write(file)) showError(text::presetSaveError);
+        if (action == 2) showNameDialog(file, file.getFileNameWithoutExtension());
         if (action == 3)
         {
             if (!file.moveToTrash()) { showError(text::presetTrashError); return; }
@@ -252,35 +188,72 @@ private:
                 selectedFile = {};
                 updateCaption();
             }
-            if (renameTarget == file) clearFooter();
             rebuild();
         }
     }
 
-    void write(const juce::File& file)
+    bool write(const juce::File& file)
     {
         const auto state = capturePreset ? capturePreset() : juce::String();
-        if (state.isEmpty() || !file.replaceWithText(state)) { showError(text::presetSaveError); return; }
+        if (state.isEmpty() || !file.replaceWithText(state)) return false;
         selectSaved(file);
+        return true;
     }
 
-    void saveFromFooter()
+    void showNameDialog(const juce::File& renameTarget, const juce::String& initialName, const char* error = nullptr)
     {
-        const auto name = juce::File::createLegalFileName(footer.name.getText().trim()).trimCharactersAtEnd(". ").trim();
-        if (name.isEmpty()) return;
-        const bool rename = isUserPreset(renameTarget);
+        if (nameDialog != nullptr || anchor == nullptr || surface == nullptr) return;
+        close();
+        const auto title = tr(renameTarget == juce::File() ? text::createPreset : text::renamePreset);
+        // On desktop, use a separate window so the host's editor shortcuts do not handle typing.
+        nameDialog = std::make_unique<juce::AlertWindow>(title, error != nullptr ? tr(error) : juce::String(),
+            error != nullptr ? juce::MessageBoxIconType::WarningIcon : juce::MessageBoxIconType::NoIcon);
+        nameDialog->setLookAndFeel(&surface->getLookAndFeel());
+        nameDialog->addTextEditor("name", initialName, tr(text::presetName));
+        auto* nameEditor = nameDialog->getTextEditor("name");
+        nameEditor->setTitle(tr(text::presetName));
+        nameEditor->setInputRestrictions(80);
+        nameDialog->addButton(tr(text::cancelPresetName), 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        nameDialog->addButton(tr(text::confirmRename), 1, juce::KeyPress(juce::KeyPress::returnKey));
+       #if JUCE_IOS
+        // AUv3 must present text input inside the editor view supplied by its host.
+        nameDialog->removeFromDesktop();
+        surface->addChildComponent(*nameDialog);
+        nameDialog->setCentrePosition(surface->getLocalBounds().getCentre());
+       #else
+        nameDialog->centreAroundComponent(surface, nameDialog->getWidth(), nameDialog->getHeight());
+       #endif
+        nameDialog->enterModalState(true, juce::ModalCallbackFunction::create(
+            [safe = juce::Component::SafePointer<PresetBrowser>(this), renameTarget](int result)
+            {
+                if (safe == nullptr || safe->nameDialog == nullptr) return;
+                const auto name = safe->nameDialog->getTextEditorContents("name");
+                safe->nameDialog.reset();
+                if (result != 1) return;
+                if (const auto* failure = safe->saveNamedPreset(renameTarget, name))
+                    safe->showNameDialog(renameTarget, name, failure);
+            }));
+        nameEditor->grabKeyboardFocus();
+    }
+
+    const char* saveNamedPreset(const juce::File& renameTarget, const juce::String& enteredName)
+    {
+        const auto name = juce::File::createLegalFileName(enteredName.trim()).trimCharactersAtEnd(". ").trim();
+        if (name.isEmpty()) return text::presetNameRequired;
+        const bool rename = renameTarget != juce::File();
+        if (rename && !isUserPreset(renameTarget)) return text::presetSaveError;
         const auto folder = rename ? renameTarget.getParentDirectory() : presetsFolder;
         const auto file = folder.getChildFile(name + ".xml");
-        if (rename && file == renameTarget) { clearFooter(); return; }
-        if (file.exists()) { showError(text::presetNameExists); return; }
+        if (rename && file == renameTarget) return nullptr;
+        if (file.exists()) return text::presetNameExists;
         if (rename)
         {
-            if (!renameTarget.moveFileTo(file)) { showError(text::presetSaveError); return; }
+            if (!renameTarget.moveFileTo(file)) return text::presetSaveError;
             if (selectedFile == renameTarget) selectSaved(file);
-            else { clearFooter(); rebuild(); }
+            else rebuild();
         }
-        else if (folder.createDirectory().wasOk()) write(file);
-        else showError(text::presetSaveError);
+        else if (folder.createDirectory().failed() || !write(file)) return text::presetSaveError;
+        return nullptr;
     }
 
     void selectSaved(const juce::File& file)
@@ -288,17 +261,9 @@ private:
         selectedFile = file;
         selectedFactory = nullptr;
         updateCaption();
-        clearFooter();
         if (!isExpanded(openFolders, file.getParentDirectory()))
             openFolders.add(file.getParentDirectory().getFullPathName());
         rebuild();
-    }
-
-    void clearFooter()
-    {
-        renameTarget = {};
-        footer.add.setButtonText("+");
-        footer.name.clear();
     }
 
     void showError(const char* message)
@@ -307,8 +272,7 @@ private:
                                                tr(text::presets), tr(message), tr(text::confirmRename), this);
     }
 
-    Footer footer;
-    juce::File presetsFolder, selectedFile, renameTarget;
+    juce::File presetsFolder, selectedFile;
     const char* selectedFactory = nullptr;
     juce::StringArray openFolders { presetsFolder.getFullPathName() };
     bool factoryExpanded = true;
@@ -316,5 +280,6 @@ private:
     juce::Component* surface = nullptr;
     std::function<juce::String()> capturePreset;
     std::function<bool(const juce::String&)> restorePreset;
+    std::unique_ptr<juce::AlertWindow> nameDialog;
 };
 }

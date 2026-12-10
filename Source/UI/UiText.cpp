@@ -113,19 +113,24 @@ constexpr Translation catalog[] {
     // Opens that release on GitHub for manual installation.
     { text::update,
       "配布ページを開く", "Release öffnen", "打开发布页", "Voir la version", "Ver versión" },
+    { text::clickToUpdate,
+      "クリックして更新", "Zum Aktualisieren klicken", "点击更新", "Cliquez pour mettre à jour", "Haz clic para actualizar" },
+    { text::newVersionFormat,
+      "新しいバージョン：{version}", "Neue Version: {version}", "新版本：{version}",
+      "Nouvelle version : {version}", "Nueva versión: {version}" },
     // Requests consent for recurring desktop update checks.
     { text::promptForUpdates,
-      "GitHub で更新を自動確認しますか？",
-      "Automatisch auf GitHub nach Updates suchen?",
-      "自动在 GitHub 上检查更新？",
-      "Rechercher les mises à jour sur GitHub automatiquement ?",
-      "¿Buscar actualizaciones en GitHub automáticamente?" },
+      "GitHub で更新を自動確認しますか？ 後で設定から変更できます。",
+      "Automatisch auf GitHub nach Updates suchen? Das lässt sich später in den Einstellungen ändern.",
+      "自动在 GitHub 上检查更新？稍后可在设置中更改。",
+      "Rechercher automatiquement les mises à jour sur GitHub ? Vous pourrez modifier ce choix plus tard dans les paramètres.",
+      "¿Buscar actualizaciones en GitHub automáticamente? Puedes cambiar esta opción más tarde en la configuración." },
     // Saves consent and starts a check.
     { text::enableUpdates,
-      "自動確認する", "Aktivieren", "开启自动检查", "Activer", "Activar" },
+      "はい", "Ja", "是", "Oui", "Sí" },
     // Leaves checks manual until automatic checks are enabled in Settings.
     { text::skipUpdates,
-      "手動で確認", "Nur manuell", "仅手动检查", "Manuellement", "Solo manual" },
+      "いいえ", "Nein", "否", "Non", "No" },
     // Checkbox controlling recurring GitHub checks.
     { text::automaticUpdates,
       "GitHub で更新を自動確認", "GitHub automatisch prüfen", "自动检查 GitHub 更新", "Recherche auto sur GitHub", "Búsqueda auto en GitHub" },
@@ -160,18 +165,33 @@ constexpr Translation catalog[] {
     // Expandable category of presets stored under the user's presets folder.
     { text::userPresets,
       "ユーザー", "Eigene Presets", "用户预设", "Personnels", "De usuario" },
-    // Placeholder and accessible title for the name entry.
+    // Label and accessible title for the name entry.
     { text::presetName,
-      "新規プリセット名", "Neuer Presetname", "新预设名称", "Nom du préréglage", "Nombre del preajuste" },
-    // Factory preset using the parameter defaults.
-    { text::presetDefault,
-      "初期設定", "Standard", "默认", "Par défaut", "Predeterminado" },
-    // Factory preset with gentle downward and upward compression.
-    { text::presetGentle,
-      "穏やかなレベリング", "Sanfter Pegelausgleich", "柔和电平调整", "Nivellement doux", "Nivelación suave" },
-    // Factory preset with tonal correction and both compression amounts at zero.
-    { text::presetTonal,
-      "音色バランス", "Klangbalance", "音色平衡", "Équilibre tonal", "Equilibrio tonal" },
+      "プリセット名", "Presetname", "预设名称", "Nom du préréglage", "Nombre del preajuste" },
+    { text::createPreset,
+      "新しいプリセットを作成", "Neues Preset erstellen", "创建新预设", "Créer un nouveau préréglage", "Crear un nuevo preajuste" },
+    { text::cancelPresetName,
+      "キャンセル", "Abbrechen", "取消", "Annuler", "Cancelar" },
+    // Gentle finishing for a modern, polished mix.
+    { text::presetGentlePolish,
+      "やさしい仕上げ", "Sanfter Feinschliff", "轻柔润色", "Finition douce", "Pulido suave" },
+    // Matches loudness across clips recorded at different levels.
+    { text::presetUnifyClips,
+      "クリップ間の音量統一", "Clip-Lautstärken angleichen", "统一片段响度",
+      "Harmoniser les niveaux des clips", "Igualar el nivel de los clips" },
+    // Extreme compression for very little variation in loudness.
+    { text::presetFullySmashed,
+      "徹底圧縮", "Maximal verdichtet", "极限压缩", "Compression maximale", "Compresión extrema" },
+    // Controls loud peaks in otherwise even material.
+    { text::presetSafeguard,
+      "大音量ガード", "Pegelspitzenschutz", "过响防护", "Protection contre les crêtes", "Protección contra picos" },
+    // Balances spatial and tonal characteristics without dynamics processing.
+    { text::presetBalancer,
+      "音場・音色バランス", "Raum- und Klangbalance", "空间与音色平衡", "Équilibre spatial et tonal", "Equilibrio espacial y tonal" },
+    // Starting point for raw voice-over recordings.
+    { text::presetBasicVoice,
+      "ナレーション基本処理", "Basis für Sprachaufnahmen", "旁白基础处理",
+      "Réglage de base pour voix off", "Ajuste básico de voz en off" },
     // Replaces the chosen user preset with the current settings.
     { text::overwritePreset,
       "現在の設定で上書き", "Mit aktuellen Werten überschreiben", "用当前设置覆盖", "Écraser avec les réglages actuels", "Sobrescribir con los ajustes actuales" },
@@ -200,6 +220,9 @@ constexpr Translation catalog[] {
     // A file with the proposed name already exists.
     { text::presetNameExists,
       "同名のプリセットがあります。", "Ein Preset mit diesem Namen existiert bereits.", "已有同名预设。", "Ce nom de préréglage existe déjà.", "Ya hay un preajuste con ese nombre." },
+    { text::presetNameRequired,
+      "プリセット名を入力してください。", "Gib einen Presetnamen ein.", "请输入预设名称。",
+      "Saisissez un nom de préréglage.", "Introduce un nombre para el preajuste." },
     // Heading for the optional standalone microphone bar.
     { text::virtualMic,
       "仮想マイク", "Virtuelles Mikrofon", "虚拟麦克风", "Micro virtuel", "Micro virtual" },
@@ -340,13 +363,13 @@ constexpr Translation catalog[] {
       "开启处理。关闭可监听原始信号。",
       "Active le traitement. Désactivez-le pour écouter le signal d’origine.",
       "Activa el procesamiento. Desactívalo para escuchar la señal original." },
-    // DSP selection changes processing only. The legacy badge selects the latest version.
+    // Explains the older engine and the effect of switching to the latest one.
     { text::legacyHelp,
-      "音声処理には旧 DSP を使用中です。画面は最新版です。ここを押すと推奨の最新 DSP に切り替わります。設定でいつでも変更できます。",
-      "Nur die Signalverarbeitung nutzt die ältere Version. Die Oberfläche bleibt aktuell. Antippen wechselt zum empfohlenen neuesten DSP. Die Version ist in den Einstellungen jederzeit wählbar.",
-      "旧版模式仅影响音频处理，界面始终为当前版本。轻点此处可切换到推荐的最新版 DSP，也可随时在设置中选择版本。",
-      "Seul le traitement audio utilise l’ancienne version. L’interface reste à jour. Touchez ici pour passer au DSP le plus récent (recommandé). La version reste modifiable dans les réglages.",
-      "Solo el audio usa la versión anterior. La interfaz sigue al día. Pulsa aquí para usar el DSP más reciente (recomendado). Puedes cambiar de versión en los ajustes." },
+      "このインスタンスは旧バージョンの Loudness Control で追加されました。ここを押すと新しい音声処理エンジンに切り替わり、音が変わる場合があります。",
+      "Diese Instanz wurde mit einer älteren Version von Loudness Control hinzugefügt. Ein Klick wechselt zur neueren Klangverarbeitung, die anders klingen kann.",
+      "此实例是用旧版 Loudness Control 添加的。点击即可切换到较新的音频引擎，声音可能会有所不同。",
+      "Cette instance a été ajoutée avec une ancienne version de Loudness Control. Cliquez pour passer à un moteur audio plus récent, dont le rendu sonore peut être différent.",
+      "Esta instancia se añadió con una versión anterior de Loudness Control. Pulsa para cambiar a un motor de audio más reciente, que puede sonar diferente." },
 
     // Target in LUFS.
     { helpText::dials[static_cast<size_t>(parameters::DialId::target)],

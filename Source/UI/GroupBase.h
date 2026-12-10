@@ -35,6 +35,7 @@ public:
         juce::Colour accent = colours::target;
         int width = 0; // Optional fixed width in a title row.
         int gapBefore = -1; // Negative uses the standard gap.
+        float iconScale = 1.0f;
     };
 
     ~GroupBase() override
@@ -157,6 +158,13 @@ protected:
         for (const auto& button : rightButtons)
             if (button.control->isVisible()) textArea.removeFromRight(button.width + button.gapBefore);
         return textArea;
+    }
+
+    int getHeaderControlsWidth() const
+    {
+        auto width = static_cast<int>(leftButtons.size()) * (buttonWidth + gap);
+        for (const auto& button : rightButtons) width += button.width + button.gapBefore;
+        return width;
     }
 
     juce::Rectangle<int> getHeaderArea() const
@@ -399,15 +407,18 @@ public:
             repaint();
         }
         std::function<void()> onContext;
+        std::function<void(bool)> onHover;
 
         void mouseEnter(const juce::MouseEvent& e) override
         {
             if (!pressSource || *pressSource == e.source) juce::Button::mouseEnter(e);
+            if (onHover && e.source.canHover()) onHover(true);
         }
 
         void mouseExit(const juce::MouseEvent& e) override
         {
             if (!pressSource || *pressSource == e.source) juce::Button::mouseExit(e);
+            if (onHover && e.source.canHover()) onHover(false);
         }
 
         void mouseDown(const juce::MouseEvent& e) override
@@ -563,7 +574,12 @@ public:
                 ? (style.icon.isEmpty() ? 0.80f : 0.55f) : 1.0f).interpolatedWith(accent, fillAmount));
             const auto& icon = fillAmount > 0.0f && !activeIcon.isEmpty() ? activeIcon : style.icon;
             if (!icon.isEmpty())
-                g.fillPath(icon, icon.getTransformToScaleToFit(area.reduced(8.0f), true));
+            {
+                const auto bounds = area.reduced(8.0f);
+                const auto iconArea = bounds.withSizeKeepingCentre(bounds.getWidth() * style.iconScale,
+                                                                  bounds.getHeight() * style.iconScale);
+                g.fillPath(icon, icon.getTransformToScaleToFit(iconArea, true));
+            }
             else
             {
                 g.setFont(fonts.make(16.0f));

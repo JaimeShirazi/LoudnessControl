@@ -4,6 +4,7 @@ function(loudness_write_notices output_dir formats)
     set(notices "${output_dir}/LoudnessControl-Notices.txt")
     string(ASCII 239 187 191 bom)
     file(WRITE "${notices}" "${bom}Loudness Control distribution notices\n\nCopyright and warranty terms are included in the following texts.\n")
+    file(APPEND "${notices}" "\nThe Material Symbols Outlined Upgrade icon is copyright Google LLC and licensed under Apache License 2.0, reproduced below in the SheenBidi license entry.\nhttps://github.com/google/material-design-icons\n")
     set(texts
         LICENSE.txt
         JUCE/LICENSE.md

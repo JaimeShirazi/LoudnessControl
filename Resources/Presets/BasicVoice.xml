@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<LoudnessControlParameters continuousControls="1" presetSchema="1">
+  <PARAM id="target" value="-14.0"/>
+  <PARAM id="speed" value="100.0"/>
+  <PARAM id="downward" value="90.0"/>
+  <PARAM id="upward" value="30.00000190734863"/>
+  <PARAM id="silence" value="-39.99999618530273"/>
+  <PARAM id="pregain" value="0.0"/>
+  <PARAM id="limiterTarget" value="-0.1000003814697266"/>
+  <PARAM id="limiterSpeed" value="50.0"/>
+  <PARAM id="silenceCompress" value="0.0"/>
+  <PARAM id="stereoIndependence" value="100.0"/>
+  <PARAM id="spectralIndependence" value="20.0"/>
+  <PARAM id="wetMix" value="100.0"/>
+  <PARAM id="silenceEnabled" value="100.0"/>
+  <PARAM id="limiterEnabled" value="100.0"/>
+  <PARAM id="limiterSpeedLinked" value="1.0"/>
+  <PARAM id="sidechain" value="0.0"/>
+  <PARAM id="silenceCompressLinked" value="0.0"/>
+  <PARAM id="bandwidthExtension" value="100.0"/>
+  <PARAM id="splitSpeed" value="1.0"/>
+  <PARAM id="downwardSpeed" value="80.0"/>
+  <PARAM id="upwardSpeed" value="60.0"/>
+  <PARAM id="limiterLinkUp" value="0.0"/>
+</LoudnessControlParameters>

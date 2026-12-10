@@ -89,17 +89,15 @@ public:
         if (bounds.isEmpty() || anchor == nullptr) return;
         const auto origin = getLocalArea(anchor.getComponent(), anchor->getLocalBounds());
         const auto width = juce::jmin(380, bounds.getWidth());
-        const auto footerHeight = footer != nullptr ? 45 : 0;
         const auto rowsHeight = static_cast<int>(entries.size()) * rowHeight;
         const auto below = juce::jmax(0, bounds.getBottom() - origin.getBottom());
         const auto above = juce::jmax(0, origin.getY() - bounds.getY());
-        const auto desired = juce::jmin(310, rowsHeight + footerHeight + 12);
+        const auto desired = juce::jmin(310, rowsHeight + 12);
         const bool opensAbove = below < desired && above > below;
         const auto height = juce::jmin(opensAbove ? above : below, desired);
         const auto x = juce::jlimit(bounds.getX(), bounds.getRight() - width, origin.getRight() - width);
         body.setBounds(x, opensAbove ? origin.getY() - height : origin.getBottom(), width, height);
-        auto inside = body.getLocalBounds().reduced(6);
-        if (footer != nullptr) footer->setBounds(inside.removeFromBottom(footerHeight));
+        const auto inside = body.getLocalBounds().reduced(6);
         viewport.setBounds(inside);
         list.setSize(juce::jmax(0, inside.getWidth() - (rowsHeight > inside.getHeight()
                                 ? viewport.getScrollBarThickness() : 0)), rowsHeight);
@@ -109,13 +107,6 @@ public:
             entries[i].button->setBounds(indent, static_cast<int>(i)*rowHeight,
                                          list.getWidth()-indent, rowHeight);
         }
-    }
-
-protected:
-    void setFooter(juce::Component& component)
-    {
-        footer = &component;
-        body.addAndMakeVisible(component);
     }
 
 private:
@@ -138,7 +129,6 @@ private:
     juce::Viewport viewport;
     std::vector<Entry> entries;
     juce::Component::SafePointer<GroupBase::HeaderButton> anchor;
-    juce::Component* footer = nullptr;
     const bool plain;
     static constexpr int rowHeight = 33;
 };
