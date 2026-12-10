@@ -10,7 +10,7 @@
             "name": "windows",
             "displayName": "Windows x64 | VST3, AAX, Standalone",
             "generator": "Visual Studio 17 2022",
-            "binaryDir": "${sourceDir}/build/cmake/${presetName}",
+            "binaryDir": "${sourceDir}/build/$penv{LOUDNESS_CMAKE_SCOPE}cmake/${presetName}",
             "condition": {
                 "type": "equals",
                 "lhs": "${hostSystemName}",
@@ -26,7 +26,7 @@
             "name": "macos",
             "displayName": "macOS universal | VST3, AU, AUv3, AAX, Standalone",
             "generator": "Xcode",
-            "binaryDir": "${sourceDir}/build/cmake/${presetName}",
+            "binaryDir": "${sourceDir}/build/$penv{LOUDNESS_CMAKE_SCOPE}cmake/${presetName}",
             "condition": {
                 "type": "equals",
                 "lhs": "${hostSystemName}",
@@ -42,7 +42,7 @@
             "name": "ipados",
             "displayName": "iPadOS device | AUv3 and Standalone",
             "generator": "Xcode",
-            "binaryDir": "${sourceDir}/build/cmake/${presetName}",
+            "binaryDir": "${sourceDir}/build/$penv{LOUDNESS_CMAKE_SCOPE}cmake/${presetName}",
             "condition": {
                 "type": "equals",
                 "lhs": "${hostSystemName}",

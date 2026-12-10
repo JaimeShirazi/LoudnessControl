@@ -43,14 +43,31 @@ endif()
 set(LOUDNESS_BUNDLE_ID "com.JaimeShirazi.LoudnessControl" CACHE STRING "Plugin bundle identifier")
 set(LOUDNESS_AAX_IDENTIFIER "${LOUDNESS_BUNDLE_ID}" CACHE STRING "AAX identifier")
 
+set(_app_icon "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Branding/AppIcon.png")
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(_app_icon "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Branding/AppIcon-iPadOS.png")
+    set(LOUDNESS_IPADOS_BUILD_VERSION "" CACHE STRING "Optional iPad App Store build number")
+    set(LOUDNESS_IPADOS_ASSETS "" CACHE PATH "Optional Xcode asset catalog for the iPad app")
+    set(_ipados_args TARGETED_DEVICE_FAMILY "2")
+    if(LOUDNESS_IPADOS_BUILD_VERSION)
+        list(APPEND _ipados_args BUILD_VERSION "${LOUDNESS_IPADOS_BUILD_VERSION}")
+    endif()
+    if(LOUDNESS_IPADOS_ASSETS)
+        list(APPEND _ipados_args CUSTOM_XCASSETS_FOLDER "${LOUDNESS_IPADOS_ASSETS}")
+    endif()
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_app_icon}")
+
 juce_add_plugin(LoudnessControl
     VERSION ${PROJECT_VERSION}
+    ${_ipados_args}
     COMPANY_NAME "Jaime Shirazi"
     COMPANY_WEBSITE "https://jaimeshirazi.com"
     COMPANY_EMAIL "jaimeshiraziinquiries@gmail.com"
     PRODUCT_NAME "${_product_name}"
     PLUGIN_NAME "Loudness Control"
     DESCRIPTION "Loudness Control"
+    ICON_BIG "${_app_icon}"
     BUNDLE_ID "${LOUDNESS_BUNDLE_ID}"
     AAX_IDENTIFIER "${LOUDNESS_AAX_IDENTIFIER}"
     PLUGIN_MANUFACTURER_CODE Jsap
@@ -71,6 +88,13 @@ juce_add_plugin(LoudnessControl
     MICROPHONE_PERMISSION_TEXT "Loudness Control needs audio input for standalone processing."
     COPY_PLUGIN_AFTER_BUILD ${LOUDNESS_COPY_PLUGIN_AFTER_BUILD}
 )
+
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND TARGET LoudnessControl_Standalone)
+    include(packaging/Notices.cmake)
+    set(_notices_dir "${CMAKE_CURRENT_BINARY_DIR}/DistributionNotices")
+    loudness_write_notices("${_notices_dir}" "${LOUDNESS_FORMATS}")
+    juce_add_bundle_resources_directory(LoudnessControl_Standalone "${_notices_dir}")
+endif()
 
 # Match all files currently registered in LoudnessControl.jucer.
 # Add new .cpp/.h files here as development continues.
@@ -115,6 +139,9 @@ set(LOUDNESS_SOURCES
     Source/PluginEditor.cpp
     Source/PluginEditor.h
 )
+if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    list(APPEND LOUDNESS_SOURCES Source/UI/ReleaseUpdates.cpp Source/UI/ReleaseUpdates.h)
+endif()
 target_sources(LoudnessControl PRIVATE ${LOUDNESS_SOURCES})
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/Source" PREFIX Source FILES ${LOUDNESS_SOURCES})
 

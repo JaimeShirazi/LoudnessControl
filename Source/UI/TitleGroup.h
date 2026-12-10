@@ -35,6 +35,9 @@ public:
     {
         if (subtitle == value) return;
         subtitle = std::move(value);
+       #if JUCE_WINDOWS || JUCE_MAC
+        if (updateButton != nullptr && updateButton->isVisible()) resized();
+       #endif
         repaint();
     }
     void setRightButtonVisible(std::size_t index, bool visible)
@@ -44,6 +47,48 @@ public:
         button->setVisible(visible);
         resized();
     }
+
+   #if JUCE_WINDOWS || JUCE_MAC
+    HeaderButton& addUpdateButton()
+    {
+        juce::Path arrow;
+        arrow.startNewSubPath(0.0f, 5.0f);
+        arrow.lineTo(6.0f, 0.0f);
+        arrow.lineTo(12.0f, 5.0f);
+        arrow.lineTo(8.0f, 5.0f);
+        arrow.lineTo(8.0f, 12.0f);
+        arrow.lineTo(4.0f, 12.0f);
+        arrow.lineTo(4.0f, 5.0f);
+        arrow.closeSubPath();
+        const auto name = tr(text::updateAvailable);
+        updateButton = std::make_unique<HeaderButton>(ButtonStyle { name, arrow, ButtonMode::latching,
+            true, juce::Colour(0xffffbd48) }, fonts);
+        updateButton->setClickingTogglesState(false);
+        updateButton->setTooltip(name);
+        addChildComponent(*updateButton);
+        return *updateButton;
+    }
+
+    HeaderButton* getUpdateButton() const { return updateButton.get(); }
+
+    void showUpdateButton(bool visible)
+    {
+        if (updateButton == nullptr || updateButton->isVisible() == visible) return;
+        updateButton->setVisible(visible);
+        resized();
+    }
+
+    void resized() override
+    {
+        GroupBase::resized();
+        if (updateButton == nullptr || !updateButton->isVisible()) return;
+        const auto area = getHeaderTextArea();
+        const int width = juce::jmin(36, area.getWidth());
+        const int textEnd = area.getX() + textWidth(fonts.make(25.0f, titleStyle), title)
+            + textWidth(fonts.make(16.0f, subtitleStyle), subtitle) + 12;
+        updateButton->setBounds(juce::jmin(textEnd, area.getRight() - width), area.getY(), width, area.getHeight());
+    }
+   #endif
 
 private:
     bool hasPanelDecoration() const override { return true; }
@@ -59,8 +104,16 @@ private:
     {
         const auto titleFont = fonts.make(25.0f, titleStyle);
         const auto subtitleFont = fonts.make(16.0f, subtitleStyle);
-        const int titleWidth = textWidth(titleFont, title);
+        int titleWidth = textWidth(titleFont, title);
         const int separation = !title.isEmpty() && !subtitle.isEmpty() ? 6 : 0;
+       #if JUCE_WINDOWS || JUCE_MAC
+        if (updateButton != nullptr && updateButton->isVisible())
+        {
+            textArea.setRight(juce::jmax(textArea.getX(), updateButton->getX() - 6));
+            const int versionWidth = juce::jmin(textWidth(subtitleFont, subtitle), textArea.getWidth() / 3);
+            titleWidth = juce::jlimit(0, titleWidth, textArea.getWidth() - separation - versionWidth);
+        }
+       #endif
         const auto titleArea = textArea.removeFromLeft(juce::jmin(textArea.getWidth(), titleWidth));
         if (!title.isEmpty() && !titleArea.isEmpty())
         {
@@ -122,5 +175,8 @@ private:
     static constexpr int titleBarPadding = 8;
     juce::String subtitle;
     Fonts::Style titleStyle, subtitleStyle;
+   #if JUCE_WINDOWS || JUCE_MAC
+    std::unique_ptr<HeaderButton> updateButton;
+   #endif
 };
 }

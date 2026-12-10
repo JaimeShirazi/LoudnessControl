@@ -27,6 +27,19 @@ namespace text
     inline constexpr auto legacyMode = "Legacy Mode";
     inline constexpr auto showTooltips = "Show tooltips";
     inline constexpr auto settings = "Settings";
+   #if JUCE_WINDOWS || JUCE_MAC
+    inline constexpr auto updateAvailable = "Update available";
+    inline constexpr auto update = "Update";
+    inline constexpr auto promptForUpdates = "Check GitHub for updates automatically?";
+    inline constexpr auto enableUpdates = "Enable automatic checks";
+    inline constexpr auto skipUpdates = "Not now";
+    inline constexpr auto automaticUpdates = "Automatic checks on GitHub";
+    inline constexpr auto checkNow = "Check now";
+    inline constexpr auto checkingUpdates = "Checking GitHub...";
+    inline constexpr auto noUpdate = "No newer installer for this format.";
+    inline constexpr auto checkFailed = "Could not check GitHub.";
+    inline constexpr auto retryUpdate = "Try again later.";
+   #endif
     inline constexpr auto presets = "Presets";
     inline constexpr auto previousPreset = "Load the previous preset";
     inline constexpr auto nextPreset = "Load the next preset";

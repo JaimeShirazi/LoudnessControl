@@ -96,6 +96,28 @@ public:
 
     void focusDone() { dialog.done.grabKeyboardFocus(); }
 
+   #if JUCE_WINDOWS || JUCE_MAC
+    void bindUpdates(std::function<void(bool)> automatic, std::function<void()> check)
+    {
+        dialog.automaticUpdates.setVisible(true);
+        dialog.checkNow.setVisible(true);
+        dialog.updateStatus.setVisible(true);
+        dialog.automaticUpdates.onClick = [this, callback = std::move(automatic)]
+        {
+            callback(dialog.automaticUpdates.getToggleState());
+        };
+        dialog.checkNow.onClick = std::move(check);
+        resized();
+    }
+
+    void refreshUpdates(bool automatic, bool inFlight, const juce::String& status)
+    {
+        dialog.automaticUpdates.setToggleState(automatic, juce::dontSendNotification);
+        dialog.checkNow.setEnabled(!inFlight);
+        dialog.updateStatus.setText(status, juce::dontSendNotification);
+    }
+   #endif
+
     bool keyPressed(const juce::KeyPress& key) override
     {
         if (key == juce::KeyPress::escapeKey)
@@ -110,7 +132,8 @@ public:
 
     void resized() override
     {
-        constexpr float w = 400.0f, h = static_cast<float>(Dialog::height);
+        constexpr float w = 400.0f;
+        const auto h = static_cast<float>(dialog.preferredHeight());
         const auto scale = juce::jmin(1.5f, juce::jmin(getWidth() / (w + 16.0f),
                                                        getHeight() / (h + 16.0f)));
         if (scale <= 0.0f) return;
@@ -151,6 +174,14 @@ private:
         static constexpr int guiY = sharedY + sectionHeight + sectionSize / 2 + 10; // Room for the legend.
         static constexpr int languageY = guiY + 90;
         static constexpr int height = languageY + 94;
+
+        int preferredHeight() const
+        {
+           #if JUCE_WINDOWS || JUCE_MAC
+            if (automaticUpdates.isVisible()) return height + 62;
+           #endif
+            return height;
+        }
 
         explicit Dialog(const Fonts& f) : fonts(f), buttonLookAndFeel(f)
         {
@@ -206,6 +237,19 @@ private:
                 button->setWantsKeyboardFocus(true);
                 addAndMakeVisible(*button);
             }
+           #if JUCE_WINDOWS || JUCE_MAC
+            automaticUpdates.setTitle(tr(text::automaticUpdates));
+            automaticUpdates.setColour(juce::ToggleButton::textColourId, colours::text);
+            automaticUpdates.setColour(juce::ToggleButton::tickColourId, colours::target);
+            checkNow.setLookAndFeel(&buttonLookAndFeel);
+            checkNow.setColour(juce::TextButton::buttonColourId, colours::track);
+            checkNow.setColour(juce::TextButton::textColourOffId, colours::text);
+            updateStatus.setColour(juce::Label::textColourId, colours::text);
+            updateStatus.setFont(fonts.make(16.0f));
+            addChildComponent(automaticUpdates);
+            addChildComponent(checkNow);
+            addChildComponent(updateStatus);
+           #endif
            #if LOUDNESS_PROFILE
             addAndMakeVisible(copyTimings);
            #endif
@@ -216,6 +260,9 @@ private:
             language.setLookAndFeel(nullptr);
             revert.setLookAndFeel(nullptr);
             done.setLookAndFeel(nullptr);
+           #if JUCE_WINDOWS || JUCE_MAC
+            checkNow.setLookAndFeel(nullptr);
+           #endif
         }
 
         void paint(juce::Graphics& g) override
@@ -261,6 +308,11 @@ private:
             simpleGui.setBounds(28, guiY + 12, 70, 30);
             historyDuration.setBounds(91, guiY + 46, getWidth() - 185, 26);
             language.setBounds(132, languageY, getWidth() - 148, rowHeight);
+           #if JUCE_WINDOWS || JUCE_MAC
+            automaticUpdates.setBounds(16, languageY + 36, getWidth() - 143, rowHeight);
+            checkNow.setBounds(getWidth() - 120, languageY + 36, 104, rowHeight);
+            updateStatus.setBounds(16, languageY + 67, getWidth() - 32, 24);
+           #endif
            #if LOUDNESS_PROFILE
             copyTimings.setBounds(16, getHeight() - 56, 128, 40);
            #endif
@@ -273,6 +325,11 @@ private:
     public:
         juce::Slider scale, historyDuration;
         juce::ComboBox dspVersion, language;
+       #if JUCE_WINDOWS || JUCE_MAC
+        juce::ToggleButton automaticUpdates { tr(text::automaticUpdates) };
+        juce::TextButton checkNow { tr(text::checkNow) };
+        juce::Label updateStatus;
+       #endif
         juce::ToggleButton simpleGui { tr(text::simple) };
         juce::TextButton revert { tr(text::revert) }, done { tr(text::done) };
        #if LOUDNESS_PROFILE

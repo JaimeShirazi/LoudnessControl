@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>Loudness Control</title>
+    <background file="InstallerSidebar.png" mime-type="image/png" alignment="left" scaling="proportional"/>
+    <background-darkAqua file="InstallerSidebar.png" mime-type="image/png" alignment="left" scaling="proportional"/>
+    <product id="com.JaimeShirazi.LoudnessControl.pkg" version="@VERSION@"/>
+    <options customize="allow" require-scripts="true" hostArchitectures="arm64,x86_64"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <license file="LoudnessControl-Notices.txt" mime-type="text/plain"/>
+    <script><![CDATA[
+        var prefix = 'com.JaimeShirazi.LoudnessControl.pkg.';
+        function installed(id) {
+            return my.target.receiptForIdentifier(prefix + id) != null;
+        }
+        function defaultChoice(id) {
+            var found = installed('vst3') || installed('au') || installed('standalone');
+            found = found || installed('aax');
+            return installed(id) || !found;
+        }
+    ]]></script>
+    <choices-outline>
+        <line choice="vst3"/>
+        <line choice="au"/>
+        <line choice="aax"/> <!-- AAX_PROFILE -->
+        <line choice="standalone"/>
+    </choices-outline>
+    <choice id="vst3" title="VST3" start_selected="defaultChoice('vst3')"><pkg-ref id="com.JaimeShirazi.LoudnessControl.pkg.vst3"/></choice>
+    <choice id="au" title="Audio Unit (AUv2)" start_selected="defaultChoice('au')"><pkg-ref id="com.JaimeShirazi.LoudnessControl.pkg.au"/></choice>
+    <choice id="aax" title="AAX (Pro Tools)" start_selected="defaultChoice('aax')"><pkg-ref id="com.JaimeShirazi.LoudnessControl.pkg.aax"/></choice> <!-- AAX_PROFILE -->
+    <choice id="standalone" title="Standalone app and AUv3" start_selected="defaultChoice('standalone')"><pkg-ref id="com.JaimeShirazi.LoudnessControl.pkg.standalone"/></choice>
+    <pkg-ref id="com.JaimeShirazi.LoudnessControl.pkg.vst3">vst3.pkg</pkg-ref>
+    <pkg-ref id="com.JaimeShirazi.LoudnessControl.pkg.au">au.pkg</pkg-ref>
+    <pkg-ref id="com.JaimeShirazi.LoudnessControl.pkg.aax">aax.pkg</pkg-ref> <!-- AAX_PROFILE -->
+    <pkg-ref id="com.JaimeShirazi.LoudnessControl.pkg.standalone">standalone.pkg</pkg-ref>
+</installer-gui-script>

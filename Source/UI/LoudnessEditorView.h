@@ -10,6 +10,7 @@
 #include "LayoutScale.h"
 #include "SettingsOverlay.h"
 #include "PresetBrowser.h"
+#include "ReleaseUpdates.h"
 #include "ValueDial.h"
 #include <array>
 #include <memory>
@@ -203,6 +204,77 @@ public:
         for (std::size_t i = 0; i < parameters::dials.size(); ++i)
             if (dialAttachments[i]) getDial(static_cast<DialId>(i)).endInteraction();
     }
+
+   #if JUCE_WINDOWS || JUCE_MAC
+    void bindReleaseUpdates(juce::AudioProcessor::WrapperType wrapper)
+    {
+        updateFormat = ReleaseUpdates::formatFor(wrapper);
+        if (updateFormat == nullptr) return;
+        updateMenu = std::make_unique<UpdateMenu>(fonts);
+        titleBar.addUpdateButton().onClick = [this]
+        {
+            if (const auto release = updates->availableFor(updateFormat))
+            {
+                std::vector<DropdownMenu::Row> rows;
+                rows.push_back({ juce::String::fromUTF8("v" JucePlugin_VersionString " \xe2\x86\x92 ") + release->tag });
+                for (const auto& note : release->notes) rows.push_back({ juce::String::fromUTF8("\xe2\x80\xa2 ") + note });
+                updateMenu->show(*titleBar.getUpdateButton(), root, std::move(rows), tr(text::update),
+                    [tag = release->tag] { ReleaseUpdates::openRelease(tag); });
+            }
+        };
+        settings.bindUpdates([this](bool enabled)
+        {
+            updates->setAutomatic(enabled);
+            refreshReleaseUpdates();
+        }, [this]
+        {
+            manualCheck = true;
+            updates->checkNow();
+            refreshReleaseUpdates();
+        });
+        refreshReleaseUpdates();
+    }
+
+    void refreshReleaseUpdates()
+    {
+        if (updates == nullptr)
+        {
+            if (updateFormat == nullptr || !isShowing()) return;
+            updates = ReleaseUpdates::forEditor();
+        }
+        const auto state = updates->poll();
+        const bool available = updates->availableFor(updateFormat).has_value();
+        auto* button = titleBar.getUpdateButton();
+        if (!available && button->isVisible()) updateMenu->close();
+        titleBar.showUpdateButton(available);
+
+        juce::String status;
+        if (manualCheck)
+        {
+            switch (state)
+            {
+                case ReleaseUpdates::State::checking: status = tr(text::checkingUpdates); break;
+                case ReleaseUpdates::State::complete: status = tr(available ? text::updateAvailable : text::noUpdate); break;
+                case ReleaseUpdates::State::failed: status = tr(text::checkFailed); break;
+                case ReleaseUpdates::State::retryLater: status = tr(text::retryUpdate); break;
+                case ReleaseUpdates::State::idle: break;
+            }
+        }
+        settings.refreshUpdates(updates->consent() == ReleaseUpdates::Consent::on,
+            state == ReleaseUpdates::State::checking, status);
+
+        if (isShowing() && !settings.isVisible() && updates->claimConsentPrompt())
+        {
+            const auto choose = [this](bool enabled)
+            {
+                updates->setAutomatic(enabled);
+                getSettingsButton().grabKeyboardFocus();
+            };
+            updateMenu->show(*titleBar.getRightButton(settingsButtonIndex), root, { { tr(text::promptForUpdates) } },
+                tr(text::enableUpdates), [choose] { choose(true); }, tr(text::skipUpdates), [choose] { choose(false); });
+        }
+    }
+   #endif
 
     void bindSpeedControls(const std::array<juce::RangedAudioParameter*, parameters::speedControls.size()>& controls)
     {
@@ -470,11 +542,56 @@ public:
         limit.setBounds(right.removeFromTop(limit.getPreferredHeight()));
         if (presets.isVisible()) presets.setBounds(root.getLocalBounds());
         if (deviceMenu && deviceMenu->isVisible()) deviceMenu->setBounds(root.getLocalBounds());
+       #if JUCE_WINDOWS || JUCE_MAC
+        if (updateMenu && updateMenu->isVisible()) updateMenu->setBounds(root.getLocalBounds());
+       #endif
         settings.setBounds(getLocalBounds());
         help.updateLayout(effectiveScale);
     }
 
 private:
+   #if JUCE_WINDOWS || JUCE_MAC
+    class UpdateMenu final : public DropdownMenu
+    {
+        struct Footer : juce::Component
+        {
+            Footer()
+            {
+                primary.setColour(juce::TextButton::buttonColourId, juce::Colour(0xffffbd48));
+                primary.setColour(juce::TextButton::textColourOffId, juce::Colours::black);
+                addAndMakeVisible(primary);
+                addChildComponent(secondary);
+            }
+
+            void resized() override
+            {
+                auto area = getLocalBounds().reduced(2);
+                if (secondary.isVisible()) secondary.setBounds(area.removeFromRight(area.getWidth() / 3).reduced(3, 0));
+                primary.setBounds(area);
+            }
+
+            juce::TextButton primary, secondary;
+        } footer;
+
+    public:
+        explicit UpdateMenu(const Fonts& fonts) : DropdownMenu(fonts, true) { setFooter(footer); }
+
+        void show(GroupBase::HeaderButton& anchor, juce::Component& parent, std::vector<Row> rows,
+                  const juce::String& primary, std::function<void()> action,
+                  const juce::String& secondary = {}, std::function<void()> decline = {})
+        {
+            replaceRows(std::move(rows));
+            footer.primary.setButtonText(primary);
+            footer.primary.onClick = [this, action = std::move(action)] { close(); action(); };
+            footer.secondary.setVisible(static_cast<bool>(decline));
+            footer.secondary.setButtonText(secondary);
+            footer.secondary.onClick = [this, decline = std::move(decline)] { close(); if (decline) decline(); };
+            footer.resized();
+            open(anchor, parent);
+        }
+    };
+   #endif
+
     void timerCallback() override
     {
         stopTimer();
@@ -619,10 +736,17 @@ private:
 
     void showSettings(bool visible)
     {
+       #if JUCE_WINDOWS || JUCE_MAC
+        if (updateMenu != nullptr) updateMenu->close();
+        manualCheck = false;
+       #endif
         root.setEnabled(!visible);
         settings.setVisible(visible);
         if (visible)
         {
+           #if JUCE_WINDOWS || JUCE_MAC
+            refreshReleaseUpdates();
+           #endif
             settings.refreshUserSettings();
             syncGuiPreferences();
             settings.toFront(false);
@@ -735,6 +859,12 @@ private:
     juce::String displayedInput;
     juce::Button* sidechainButton = nullptr;
     SettingsOverlay settings;
+   #if JUCE_WINDOWS || JUCE_MAC
+    std::shared_ptr<ReleaseUpdates> updates;
+    std::unique_ptr<UpdateMenu> updateMenu;
+    const char* updateFormat = nullptr;
+    bool manualCheck = false;
+   #endif
     std::optional<dsp::DspVersionSelection> displayedDspVersions;
     ControlHelp help;
     // Destroy attachments before the controls they reference.

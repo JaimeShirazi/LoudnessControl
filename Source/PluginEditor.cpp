@@ -72,6 +72,9 @@ LoudnessControlAudioProcessorEditor::LoudnessControlAudioProcessorEditor (Loudne
     const auto scale = view.getBaseScale();
 
     setSize(1200, static_cast<int>(std::ceil(minimumSize.y * scale)));
+   #if JUCE_WINDOWS || JUCE_MAC
+    view.bindReleaseUpdates(p.wrapperType);
+   #endif
 }
 
 LoudnessControlAudioProcessorEditor::~LoudnessControlAudioProcessorEditor()
@@ -88,4 +91,7 @@ void LoudnessControlAudioProcessorEditor::timerCallback()
 {
     view.setDspVersions(processor.getDspVersions());
     view.syncGuiPreferences();
+   #if JUCE_WINDOWS || JUCE_MAC
+    view.refreshReleaseUpdates();
+   #endif
 }
