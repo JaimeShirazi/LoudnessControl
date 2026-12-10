@@ -12,6 +12,7 @@ public:
         footer(fonts), presetsFolder(juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
                                         .getChildFile("LoudnessControl").getChildFile("Presets"))
     {
+        refreshLanguage(fonts);
         setFooter(footer);
         footer.add.onClick = [this] { saveFromFooter(); };
         footer.name.onReturnKey = [this] { saveFromFooter(); };
@@ -35,6 +36,16 @@ public:
         {
             if (isUserPreset(selectedFile)) contextMenu(selectedFile, *anchor);
         };
+    }
+
+    void refreshLanguage(const Fonts& fonts)
+    {
+        footer.name.applyFontToAllText(fonts.make(16.0f));
+        footer.name.setTitle(tr(text::presetName));
+        footer.name.setTextToShowWhenEmpty(tr(text::presetName), colours::neutral);
+        footer.add.setButtonText(renameTarget == juce::File() ? "+" : tr(text::confirmRename));
+        updateCaption();
+        if (isShowing()) rebuild();
     }
 
     void cycle(bool forwards)
@@ -69,8 +80,6 @@ private:
         explicit Footer(const Fonts& fonts)
             : add({ "+", {}, GroupBase::ButtonMode::instant }, fonts)
         {
-            name.setTitle(tr(text::presetName));
-            name.setTextToShowWhenEmpty(tr(text::presetName), colours::neutral);
             name.setColour(juce::TextEditor::backgroundColourId, colours::display(colours::plot));
             name.setColour(juce::TextEditor::textColourId, colours::text);
             name.setInputRestrictions(80);
@@ -99,7 +108,8 @@ private:
     void updateCaption()
     {
         if (anchor == nullptr) return;
-        anchor->setDropdownCaption(selectedName.isNotEmpty() ? selectedName : tr(text::presets));
+        anchor->setDropdownCaption(selectedFile != juce::File() ? selectedFile.getFileNameWithoutExtension()
+                                 : tr(selectedFactory != nullptr ? selectedFactory : text::presets));
     }
 
     static bool isExpanded(const juce::StringArray& expanded, const juce::File& folder)
@@ -135,7 +145,7 @@ private:
     {
         if (!isUserPreset(file)) return;
         rows.push_back({ file.getFileNameWithoutExtension(), depth, file == selectedFile,
-            [this, file] { load(file.loadFileAsString(), file.getFileNameWithoutExtension(), file); },
+            [this, file] { load(file.loadFileAsString(), nullptr, file); },
             [this, file](juce::Component& button) { contextMenu(file, button); } });
     }
 
@@ -164,8 +174,8 @@ private:
     void addFactory(std::vector<Row>& rows, const char* title, float down, float up, float tonal)
     {
         const auto name = tr(title);
-        rows.push_back({ name, 1, selectedFile == juce::File() && selectedName == name,
-                         [this, name, down, up, tonal]
+        rows.push_back({ name, 1, selectedFactory == title,
+                         [this, title, down, up, tonal]
         {
             using namespace parameters;
             juce::ValueTree tree("LoudnessControlParameters");
@@ -188,14 +198,14 @@ private:
             for (const auto& control : toggles)
                 add(control.id, control.defaultValue ? (control.isPercent ? 100.0f : 1.0f) : 0.0f);
             for (const auto& speed : speedControls) add(speed.id, defaultSpeedLane(speed));
-            load(tree.createXml()->toString(), name, {});
+            load(tree.createXml()->toString(), title, {});
         }, {} });
     }
 
-    void load(const juce::String& data, const juce::String& name, const juce::File& file)
+    void load(const juce::String& data, const char* factoryTitle, const juce::File& file)
     {
         if (!restorePreset || !restorePreset(data)) { showError(text::presetLoadError); return; }
-        selectedName = name;
+        selectedFactory = factoryTitle;
         selectedFile = file;
         updateCaption();
         close();
@@ -210,6 +220,7 @@ private:
     void contextMenu(const juce::File& file, juce::Component& target)
     {
         juce::PopupMenu actions;
+        actions.setLookAndFeel(&getLookAndFeel());
         actions.addItem(1, tr(text::overwritePreset));
         actions.addItem(2, tr(text::renamePreset));
         actions.addItem(3, tr(text::deletePreset));
@@ -239,7 +250,6 @@ private:
             if (selectedFile == file)
             {
                 selectedFile = {};
-                selectedName.clear();
                 updateCaption();
             }
             if (renameTarget == file) clearFooter();
@@ -276,7 +286,7 @@ private:
     void selectSaved(const juce::File& file)
     {
         selectedFile = file;
-        selectedName = file.getFileNameWithoutExtension();
+        selectedFactory = nullptr;
         updateCaption();
         clearFooter();
         if (!isExpanded(openFolders, file.getParentDirectory()))
@@ -291,15 +301,15 @@ private:
         footer.name.clear();
     }
 
-    static void showError(const char* message)
+    void showError(const char* message)
     {
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
-                                               tr(text::presets), tr(message));
+                                               tr(text::presets), tr(message), tr(text::confirmRename), this);
     }
 
     Footer footer;
     juce::File presetsFolder, selectedFile, renameTarget;
-    juce::String selectedName;
+    const char* selectedFactory = nullptr;
     juce::StringArray openFolders { presetsFolder.getFullPathName() };
     bool factoryExpanded = true;
     GroupBase::HeaderButton* anchor = nullptr;

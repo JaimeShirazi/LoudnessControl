@@ -267,7 +267,7 @@ private:
     {
         const auto zones = regions(interior);
         const bool simple = UiPreferences::simpleGui();
-        const auto font = fonts.make(simple ? 22.5f : 15.0f);
+        const auto font = fonts.make(simple ? 22.5f : 15.0f, Fonts::Style::numeric);
         const float labelHeight = simple ? 24.0f : 16.0f;
         const float halfLabel = labelHeight * 0.5f;
         const auto labels = [&](juce::Rectangle<float> lane, const history::GainScale& scale, bool cut)

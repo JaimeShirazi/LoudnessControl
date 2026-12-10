@@ -13,18 +13,18 @@ public:
         std::vector<ButtonStyle> rightButtons; // Left to right, ending at the right edge.
     };
 
-    TitleGroup(const Fonts& fontsToUse, juce::String titleToUse,
+    TitleGroup(const Fonts& fontsToUse, const char* titleToUse,
                juce::String subtitleToUse, Style styleToUse,
                Fonts::Style titleStyleToUse = Fonts::Style::headerBold,
                Fonts::Style subtitleStyleToUse = Fonts::Style::headerVersion)
-        : GroupBase(fontsToUse, std::move(titleToUse)), subtitle(std::move(subtitleToUse)),
+        : GroupBase(fontsToUse, titleToUse), subtitle(std::move(subtitleToUse)),
           titleStyle(titleStyleToUse), subtitleStyle(subtitleStyleToUse)
     {
         for (const auto& button : styleToUse.leftButtons)
             addLeftButton(button);
         for (const auto& button : styleToUse.rightButtons)
             addRightButton(button, button.width > 0 ? button.width : button.icon.isEmpty()
-                ? juce::jmax(textButtonWidth, textWidth(fonts.make(16.0f), button.name) + 16)
+                ? juce::jmax(textButtonWidth, textWidth(fonts.make(16.0f), button.name.get()) + 16)
                 : buttonWidth);
     }
 
@@ -61,7 +61,7 @@ public:
         arrow.lineTo(4.0f, 5.0f);
         arrow.closeSubPath();
         const auto name = tr(text::updateAvailable);
-        updateButton = std::make_unique<HeaderButton>(ButtonStyle { name, arrow, ButtonMode::latching,
+        updateButton = std::make_unique<HeaderButton>(ButtonStyle { text::updateAvailable, arrow, ButtonMode::latching,
             true, juce::Colour(0xffffbd48) }, fonts);
         updateButton->setClickingTogglesState(false);
         updateButton->setTooltip(name);

@@ -43,33 +43,34 @@ public:
                        dsp::HistoryQueue& historyQueue,
                        Fonts fontsToUse, juce::String version, Layout layoutToUse)
         : fonts(std::move(fontsToUse)), layout(layoutToUse),
-          target(fonts, tr(text::target), dialStyle(DialId::target, ValueDial::Shape::radial, colours::target)),
-          speed(fonts, tr(text::speed), dialStyle(DialId::speed, ValueDial::Shape::radial, colours::neutral)),
-          downward(fonts, tr(text::downward), dialStyle(DialId::downward, ValueDial::Shape::radial, colours::downward)),
-          upward(fonts, tr(text::upward), dialStyle(DialId::upward, ValueDial::Shape::radial, colours::upward)),
-          silence(fonts, tr(text::threshold), dialStyle(DialId::silence, ValueDial::Shape::vertical, colours::silence)),
-          pregain(fonts, tr(text::pregain), dialStyle(DialId::pregain, ValueDial::Shape::vertical, colours::pregain)),
-          limiterTarget(fonts, tr(text::limit), dialStyle(DialId::limiterTarget, ValueDial::Shape::vertical, colours::limiter)),
-          silenceCompress(fonts, tr(text::compress), dialStyle(DialId::silenceCompress, ValueDial::Shape::vertical, colours::silence)),
-          stereoIndependence(fonts, tr(text::spatial), dialStyle(DialId::stereoIndependence, ValueDial::Shape::vertical, colours::spatial)),
-          spectralIndependence(fonts, tr(text::tonal), dialStyle(DialId::spectralIndependence, ValueDial::Shape::vertical, colours::tonal)),
+          target(fonts, text::target, dialStyle(DialId::target, ValueDial::Shape::radial, colours::target)),
+          speed(fonts, text::speed, dialStyle(DialId::speed, ValueDial::Shape::radial, colours::neutral)),
+          downward(fonts, text::downward, dialStyle(DialId::downward, ValueDial::Shape::radial, colours::downward)),
+          upward(fonts, text::upward, dialStyle(DialId::upward, ValueDial::Shape::radial, colours::upward)),
+          silence(fonts, text::threshold, dialStyle(DialId::silence, ValueDial::Shape::vertical, colours::silence)),
+          pregain(fonts, text::pregain, dialStyle(DialId::pregain, ValueDial::Shape::vertical, colours::pregain)),
+          limiterTarget(fonts, text::limit, dialStyle(DialId::limiterTarget, ValueDial::Shape::vertical, colours::limiter)),
+          silenceCompress(fonts, text::quietGain, dialStyle(DialId::silenceCompress, ValueDial::Shape::vertical, colours::silence)),
+          stereoIndependence(fonts, text::spatial, dialStyle(DialId::stereoIndependence, ValueDial::Shape::vertical, colours::spatial)),
+          spectralIndependence(fonts, text::tonal, dialStyle(DialId::spectralIndependence, ValueDial::Shape::vertical, colours::tonal)),
           titleBar(fonts, "LOUDNESS control", std::move(version), titleStyle(), loudness::ui::Fonts::Style::headerBold, loudness::ui::Fonts::Style::headerVersion),
-          algorithm(fonts, tr(text::algorithm), verticalStyle()),
-          compress(fonts, tr(text::compress), verticalStyle()),
-          independence(fonts, tr(text::balance), independenceStyle()),
-          silenceGroup(fonts, tr(text::silence), silenceStyle()),
-          limit(fonts, tr(text::io), limiterStyle()),
+          algorithm(fonts, text::algorithm, verticalStyle()),
+          compress(fonts, text::compress, verticalStyle()),
+          independence(fonts, text::balance, independenceStyle()),
+          silenceGroup(fonts, text::silence, silenceStyle()),
+          limit(fonts, text::io, limiterStyle()),
           history(fonts, state, historyQueue), imaging(fonts, historyQueue), spectral(fonts, historyQueue),
           presets(fonts), settings(fonts), help(*this, fonts)
     {
-        auto& sidechain = target.addHeaderButton({ tr(text::sidechain), icons::keyOff(),
+        auto& sidechain = target.addHeaderButton({ text::sidechain, icons::keyOff(),
                                                    GroupBase::ButtonMode::latching, false, colours::neutral });
         sidechain.setActiveIcon(icons::key());
         sidechainButton = &sidechain;
-        speed.enableSplitOption(tr(text::downwardSpeed), colours::downward, tr(text::upwardSpeed), colours::upward);
+        speed.enableSplitOption(text::downwardSpeed, colours::downward, text::upwardSpeed, colours::upward);
         ControlHelp::describe(speed.getSplitButton(), helpText::splitSpeed);
         ControlHelp::describe(speed.half(true), helpText::cutSpeed);
         ControlHelp::describe(speed.half(false), helpText::liftSpeed);
+        setLookAndFeel(&editorLookAndFeel);
         setOpaque(true);
         addAndMakeVisible(root);
         juce::Component* const panels[] {
@@ -103,17 +104,21 @@ public:
                 state, spec.id, dial.getSlider());
         }
         const auto refresh = [this] { refreshDependentControls(); };
-        getSilenceButton().bindAmount(*state.getParameter(parameters::spec(parameters::ToggleId::silenceEnabled).id), refresh);
+        getSilenceButton().bindAmount(*state.getParameter(parameters::spec(parameters::ToggleId::silenceEnabled).id),
+                                      parameters::spec(parameters::ToggleId::silenceEnabled).name, refresh);
         attachToggle(state, parameters::ToggleId::silenceCompressLinked, getSilenceLinkButton());
-        getPowerButton().bindAmount(*state.getParameter(parameters::spec(DialId::wetMix).id));
-        getLimiterButton().bindAmount(*state.getParameter(parameters::spec(parameters::ToggleId::limiterEnabled).id), refresh);
+        getPowerButton().bindAmount(*state.getParameter(parameters::spec(DialId::wetMix).id),
+                                      parameters::spec(DialId::wetMix).name);
+        getLimiterButton().bindAmount(*state.getParameter(parameters::spec(parameters::ToggleId::limiterEnabled).id),
+                                      parameters::spec(parameters::ToggleId::limiterEnabled).name, refresh);
 
         if (state.getParameter(parameters::spec(parameters::ToggleId::sidechain).id) != nullptr)
             attachToggle(state, parameters::ToggleId::sidechain, *sidechainButton);
         auto& wand = *independence.getRightButton();
         if constexpr (dsp::tuning::enableBandwidthExtension)
         {
-            wand.bindAmount(*state.getParameter(parameters::spec(parameters::ToggleId::bandwidthExtension).id));
+            wand.bindAmount(*state.getParameter(parameters::spec(parameters::ToggleId::bandwidthExtension).id),
+                            parameters::spec(parameters::ToggleId::bandwidthExtension).name);
         }
         else
         {
@@ -197,6 +202,7 @@ public:
 
     ~LoudnessEditorView() override
     {
+        setLookAndFeel(nullptr);
         stopTimer();
         // End any open gesture while the parameter attachments still exist.
         speed.half(true).endInteraction();
@@ -370,13 +376,13 @@ public:
                              std::function<void(bool)> setPreview, std::function<void(bool)> setMic)
     {
         TitleGroup::Style style;
-        style.leftButtons = { { tr(text::virtualMic), icons::power(), GroupBase::ButtonMode::latching } };
+        style.leftButtons = { { text::virtualMic, icons::power(), GroupBase::ButtonMode::latching } };
         style.rightButtons = {
-            { tr(text::inputDevice), {}, GroupBase::ButtonMode::instant, false, colours::neutral, 235 },
-            { tr(text::preview), {}, GroupBase::ButtonMode::latching }
+            { text::inputDevice, {}, GroupBase::ButtonMode::instant, false, colours::neutral, 235 },
+            { text::preview, {}, GroupBase::ButtonMode::latching }
         };
-        virtualMicBar = std::make_unique<TitleGroup>(fonts, tr(text::virtualMic),
-            tr(text::latencyUnavailable), std::move(style), Fonts::Style::regular, Fonts::Style::regular);
+        virtualMicBar = std::make_unique<TitleGroup>(fonts, text::virtualMic,
+            tr(text::latencyUnavailable), std::move(style), Fonts::Style::regular, Fonts::Style::numeric);
         deviceMenu = std::make_unique<DropdownMenu>(fonts);
         root.addAndMakeVisible(*virtualMicBar);
         ControlHelp::describe(*virtualMicBar, text::virtualMicLatencyHelp);
@@ -426,6 +432,32 @@ public:
     {
         if (preferenceRevision == UiPreferences::revision()) return;
         preferenceRevision = UiPreferences::revision();
+        settings.syncLanguageChoice();
+        const auto language = resolvedUiLanguage(UiPreferences::language());
+        if (language != displayedLanguage)
+        {
+            displayedLanguage = language;
+            for (std::size_t i = 0; i < dialAttachments.size(); ++i)
+                if (dialAttachments[i]) getDial(static_cast<DialId>(i)).refreshLanguage();
+            for (auto* group : std::array<GroupBase*, 7> {
+                     &titleBar, &algorithm, &compress, &independence, &silenceGroup, &limit, virtualMicBar.get() })
+                if (group != nullptr) group->refreshLanguage();
+            if (deviceMenu) deviceMenu->close();
+            presets.refreshLanguage(fonts);
+            settings.refreshLanguage();
+            if (displayedDspVersions) settings.setDspVersions(*displayedDspVersions);
+           #if JUCE_WINDOWS || JUCE_MAC
+            if (auto* button = titleBar.getUpdateButton())
+            {
+                button->refreshLanguage();
+                button->setTooltip(button->getButtonText());
+            }
+            if (updateMenu) updateMenu->close();
+           #endif
+            ControlHelp::refreshDescriptions(*this);
+            help.updateLayout(effectiveScale);
+            repaint();
+        }
         const auto shared = UiPreferences::guiScale();
         if (std::round(shared * 100.0) / 100.0 != baseScale) setBaseScale(shared);
         history.setHistoryDuration(UiPreferences::historySeconds());
@@ -794,16 +826,16 @@ private:
     {
         TitleGroup::Style s;
         s.leftButtons = {
-            { tr(text::enableAudio), icons::power(), TitleGroup::ButtonMode::latching, true, colours::neutral },
-            { tr(text::delta), icons::ear(), TitleGroup::ButtonMode::latching }
+            { text::enableAudio, icons::power(), TitleGroup::ButtonMode::latching, true, colours::neutral },
+            { text::delta, icons::ear(), TitleGroup::ButtonMode::latching }
         };
         s.rightButtons = {
-            { tr(text::previousPreset), icons::horizontalChevron(false), TitleGroup::ButtonMode::instant, false, colours::neutral, 34 },
-            { tr(text::presets), {}, TitleGroup::ButtonMode::instant, false, colours::neutral, 160, 2 },
-            { tr(text::nextPreset), icons::horizontalChevron(true), TitleGroup::ButtonMode::instant, false, colours::neutral, 34, 2 },
-            { tr(text::legacyMode), {}, TitleGroup::ButtonMode::latching, true, colours::silence },
-            { tr(text::showTooltips), icons::question(), TitleGroup::ButtonMode::latching },
-            { tr(text::settings), icons::gear() }
+            { text::previousPreset, icons::horizontalChevron(false), TitleGroup::ButtonMode::instant, false, colours::neutral, 34 },
+            { text::presets, {}, TitleGroup::ButtonMode::instant, false, colours::neutral, 160, 2 },
+            { text::nextPreset, icons::horizontalChevron(true), TitleGroup::ButtonMode::instant, false, colours::neutral, 34, 2 },
+            { text::legacyMode, {}, TitleGroup::ButtonMode::latching, true, colours::silence },
+            { text::showTooltips, icons::question(), TitleGroup::ButtonMode::latching },
+            { text::settings, icons::gear() }
         };
         return s;
     }
@@ -816,16 +848,16 @@ private:
     static ControlGroup::Style independenceStyle()
     {
         auto s = horizontalStyle();
-        s.rightButton = ControlGroup::ButtonStyle { tr(text::generateBandwidth), icons::bandwidthExtension(),
+        s.rightButton = ControlGroup::ButtonStyle { text::generateBandwidth, icons::bandwidthExtension(),
             ControlGroup::ButtonMode::latching, true, colours::bandwidth };
         return s;
     }
     static ControlGroup::Style silenceStyle()
     {
         auto s = horizontalStyle();
-        s.leftButton = ControlGroup::ButtonStyle { tr(text::enableSilence), icons::power(),
+        s.leftButton = ControlGroup::ButtonStyle { text::enableSilence, icons::power(),
             ControlGroup::ButtonMode::latching, true, colours::silence };
-        s.rightButton = ControlGroup::ButtonStyle { tr(text::linkSilence), icons::link(),
+        s.rightButton = ControlGroup::ButtonStyle { text::linkSilence, icons::link(),
             ControlGroup::ButtonMode::latching, true, colours::upward };
         return s;
     }
@@ -833,12 +865,14 @@ private:
     {
         ControlGroup::Style s;
         s.layout = ControlGroup::Layout::horizontal;
-        s.rightButton = ControlGroup::ButtonStyle { tr(text::enableLimiter), icons::power(),
+        s.rightButton = ControlGroup::ButtonStyle { text::enableLimiter, icons::power(),
             ControlGroup::ButtonMode::latching, true, colours::limiter };
         return s;
     }
 
     Fonts fonts;
+    EditorLookAndFeel editorLookAndFeel { fonts };
+    UiLanguage displayedLanguage = resolvedUiLanguage(UiPreferences::language());
     Layout layout;
     double baseScale = 1.0, effectiveScale = 1.0;
     unsigned preferenceRevision = 0;

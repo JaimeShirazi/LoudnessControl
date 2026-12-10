@@ -9,7 +9,7 @@ class SpectralView final : public DisplayFrame, private juce::Timer
 {
 public:
     SpectralView(const Fonts& fonts, dsp::HistoryQueue& historyToUse)
-        : history(historyToUse), labelFont(fonts.make(15.0f))
+        : history(historyToUse), labelFont(fonts.make(15.0f, Fonts::Style::numeric))
     {
         auto& queue = history.spectrum();
         dsp::SpectrumQueue::Frame stale;

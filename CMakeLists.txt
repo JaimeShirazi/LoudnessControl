@@ -131,6 +131,8 @@ set(LOUDNESS_SOURCES
     Source/UI/SettingsOverlay.h
     Source/UI/TitleGroup.h
     Source/UI/UiCommon.h
+    Source/UI/UiText.cpp
+    Source/UI/ControlHelpText.h
     Source/UI/RadialArc.h
     Source/UI/ValueDial.h
     Source/Parameters.h
@@ -157,6 +159,10 @@ juce_add_binary_data(LoudnessControlResources
         Resources/Fonts/Syncopate/LICENSE.txt
         Resources/Fonts/Syncopate/Syncopate-Bold.ttf
         Resources/Fonts/Syncopate/Syncopate-Regular.ttf
+        Resources/Fonts/M_PLUS_1/MPLUS1-Medium.ttf
+        Resources/Fonts/M_PLUS_1/OFL.txt
+        Resources/Fonts/Noto_Sans_SC/NotoSansSC-Medium.ttf
+        Resources/Fonts/Noto_Sans_SC/OFL.txt
 )
 
 # juce_add_plugin supplies juce_audio_plugin_client for the format wrappers.
@@ -178,12 +184,27 @@ target_link_libraries(LoudnessControl PRIVATE
     juce::juce_gui_extra
 )
 
+if(MSVC)
+    target_compile_options(LoudnessControl PRIVATE /utf-8)
+endif()
+
 # Preserve explicit JUCE options and avoid importing the JUCE namespace.
 target_compile_definitions(LoudnessControl PUBLIC
     JUCE_STRICT_REFCOUNTEDPOINTER=1
     JUCE_VST3_CAN_REPLACE_VST2=0
     DONT_SET_USING_JUCE_NAMESPACE=1
 )
+
+if(WIN32)
+    set(LOUDNESS_UPDATE_TEST_REPOSITORY "" CACHE STRING "Public owner/repo for local Windows updater tests")
+    if(LOUDNESS_UPDATE_TEST_REPOSITORY)
+        if(NOT LOUDNESS_UPDATE_TEST_REPOSITORY MATCHES "^[A-Za-z0-9-]+/[A-Za-z0-9_-][A-Za-z0-9._-]*$")
+            message(FATAL_ERROR "Use owner/repo for LOUDNESS_UPDATE_TEST_REPOSITORY.")
+        endif()
+        target_compile_definitions(LoudnessControl PRIVATE
+            LOUDNESS_UPDATE_TEST_REPOSITORY="${LOUDNESS_UPDATE_TEST_REPOSITORY}")
+    endif()
+endif()
 
 # Keep existing #include <JuceHeader.h> and <BinaryData.h> working.
 juce_generate_juce_header(LoudnessControl)

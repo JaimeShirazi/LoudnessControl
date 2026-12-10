@@ -1,46 +1,10 @@
 #pragma once
 
 #include "UiCommon.h"
-#include "../Parameters.h"
+#include "ControlHelpText.h"
 
 namespace loudness::ui
 {
-// Edit the panel's help text here. Dial entries follow parameters::DialId.
-namespace helpText
-{
-    inline constexpr std::array<const char*, parameters::dials.size()> dials {{
-        "Sets the loudness the compressor works toward, in LUFS.", // Target
-        "Sets how quickly the leveller and spectral EQ follow changes in the signal.", // Algorithm Speed
-        "Reduces loud passages toward Target. Higher values apply more gain reduction.", // Downward
-        "Raises quiet passages toward Target, above the silence threshold.", // Upward
-        "Sets where quiet material starts to use the Silence Compress setting.", // Silence Threshold
-        "Adjusts input gain before spectral processing and compression.", // Pregain
-        "Sets the peak ceiling for the processed signal before Dry Mix.", // Limiter Peak
-        "Sets the limiter response. Unlink it to use a speed independent of the main Speed dial.", // Limiter Speed
-        "Sets gain in the silence region. Positive values add a fixed boost. Negative values attenuate toward the quiet floor.", // Silence Compress
-        "Balances sustained left/right differences and adapts width. Higher values keep the bass more centred while bringing the stereo image toward a neutral spread.", // Spatial Balance
-        "Adapts the tonal balance of the signal. Higher values correct more of the difference from the spectral target.", // Spectral Independence
-        "Blends in the processed signal. At 100% you hear the fully processed output." // Dry Mix
-    }};
-    inline constexpr auto delta = "Auditions the difference between the final output and the original input, including spectral and stereo changes.";
-    inline constexpr auto help = "Shows help for the control you hover, tap or select. Tap again to turn help off.";
-    inline constexpr auto sidechain = "Uses the host sidechain to control gain on the main track. With no sidechain bus, the main input controls gain.";
-    inline constexpr auto settings = "Opens the plug-in settings.";
-    inline constexpr auto generator = "Adds derived bass and treble where Spectral Independence detects missing bandwidth. Switch it off to hear the adaptive EQ alone.";
-    inline constexpr auto silence = "Enables the silence threshold and its separate compression setting.";
-    inline constexpr auto silenceLink = "Links Silence Compress to Upward Compression. Unlink to set the quiet-region gain independently.";
-    inline constexpr auto limiter = "Enables peak limiting on the processed signal.";
-    inline constexpr auto limiterLink = "Links limiter speed to Speed. In split mode, tap to cycle through downward (red), upward (green) and independent.";
-    inline constexpr auto splitSpeed = "Split Speed into separate downward and upward compression speeds. Tap again for shared speed. Spectral EQ uses the average of the two speeds while split.";
-    inline constexpr auto cutSpeed = "Sets how quickly downward compression follows loud passages.";
-    inline constexpr auto liftSpeed = "Sets how quickly upward compression follows quiet passages.";
-    inline constexpr auto history = "Shows the processed programme. During Delta audition the grey trace is hidden and the gain highlights are solid. Red and green show compression, orange shows limiting and yellow shows the silence contribution.";
-    inline constexpr auto scale = "Changes the size of the plug-in controls.";
-    inline constexpr auto doneSettings = "Closes Settings and keeps your changes.";
-    inline constexpr auto revertSettings = "Restores the values from when you opened Settings.";
-    inline constexpr auto timings = "Copies audio and interface timing measurements to the clipboard.";
-}
-
 // In-editor popover also works in embedded AUv3 views, without a desktop popup.
 class ControlHelp final : public juce::Component, private juce::Timer, private juce::FocusChangeListener
 {
@@ -62,8 +26,15 @@ public:
     static void describe(juce::Component& control, const char* message)
     {
         const auto translated = tr(message);
-        control.getProperties().set(property(), translated);
+        control.getProperties().set(property(), juce::String::fromUTF8(message));
         control.setDescription(translated);
+    }
+
+    static void refreshDescriptions(juce::Component& control)
+    {
+        if (control.getProperties().contains(property()))
+            control.setDescription(tr(control.getProperties()[property()].toString().toRawUTF8()));
+        for (auto* child : control.getChildren()) refreshDescriptions(*child);
     }
 
     void enableHelp(bool on, juce::Component& button)
@@ -173,7 +144,10 @@ private:
         }
         const int width = std::min(available.getWidth(), juce::roundToInt(285.0f*uiScale));
         juce::AttributedString message;
-        message.append(control->getProperties()[property()].toString(), fonts.make(16.0f*uiScale), colours::text);
+        const auto language = resolvedUiLanguage(UiPreferences::language());
+        if (language == UiLanguage::japanese || language == UiLanguage::simplifiedChinese)
+            message.setWordWrap(juce::AttributedString::byChar);
+        message.append(control->getDescription(), fonts.make(16.0f*uiScale), colours::text);
         text.createLayout(message, std::max(1.0f, width-21.0f*uiScale));
         const int height = std::min(available.getHeight(), static_cast<int>(std::ceil(text.getHeight()+16.0f*uiScale)));
         const auto target = owner.getLocalArea(control, control->getLocalBounds());

@@ -1,9 +1,10 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)] [ValidateSet('Stage', 'Smoke', 'Release')] [string]$Mode,
+    [ValidateSet('Stage', 'Smoke', 'Preview', 'Release')] [string]$Mode = 'Preview',
     [ValidateSet('Full', 'WithoutAAX')] [string]$Profile = 'WithoutAAX',
     [string]$StageDirectory,
-    [switch]$CheckInstaller
+    [switch]$CheckInstaller,
+    [string]$UpdateTestRepository
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,9 +41,12 @@ function Invoke-LocalAdapter([string]$Path, [string]$File) {
     Invoke-Checked $powershell @('-NoProfile', '-NonInteractive', '-File', $Path, $File)
 }
 
-if ($Mode -eq 'Smoke' -and $Profile -eq 'Full') { throw 'Use WithoutAAX for unsigned smoke installers.' }
+if ($Mode -in @('Smoke', 'Preview') -and $Profile -eq 'Full') { throw 'Unsigned installers require the WithoutAAX profile.' }
 if ($Mode -eq 'Stage' -and $StageDirectory) { throw 'Stage always builds from the checked-out commit.' }
 if ($Mode -ne 'Stage' -and $CheckInstaller) { throw 'CheckInstaller is a Stage option.' }
+if ($UpdateTestRepository -and ($Mode -ne 'Smoke' -or $StageDirectory -or $UpdateTestRepository -cnotmatch '^[A-Za-z0-9-]+/[A-Za-z0-9_-][A-Za-z0-9._-]*$')) {
+    throw 'UpdateTestRepository requires an owner/repo value and a local Smoke build.'
+}
 $previousScope = $env:LOUDNESS_CMAKE_SCOPE
 $transcribing = $false
 Push-Location -LiteralPath (Join-Path $PSScriptRoot '../..')
@@ -78,7 +82,7 @@ try {
     New-Item -ItemType Directory -Path $stage | Out-Null
     Start-Transcript -LiteralPath (Join-Path $run 'build.log') | Out-Null
     $transcribing = $true
-    Write-Host "Tag: $tag`nCommit: $commit`nSubmodules:`n$($submodules -join "`n")`nFormats: $($formats -join ',')`nPowerShell: $($PSVersionTable.PSVersion)"
+    Write-Host "Tag: $tag`nCommit: $commit`nSubmodules:`n$($submodules -join "`n")`nMode: $Mode`nFormats: $($formats -join ',')`nPowerShell: $($PSVersionTable.PSVersion)"
     Invoke-Checked git @('--version')
     Invoke-Checked cmake @('--version')
 
@@ -111,13 +115,14 @@ try {
         $inputPayload = Join-Path $StageDirectory 'payload'
         Assert-Layout $inputPayload
         $expected = @(Get-Content -LiteralPath (Join-Path $StageDirectory 'SHA256SUMS.txt'))
-        Copy-Item -LiteralPath $inputPayload -Destination $payload -Recurse
+        Copy-Item -LiteralPath $inputPayload -Destination $payload -Recurse -Force
         if (($expected -join "`n") -cne (@(Write-Inventory $payload) -join "`n")) { throw 'Stage file inventory or SHA-256 mismatch.' }
         Write-Host "Verified stage from $StageDirectory"
     }
     else {
         $env:LOUDNESS_CMAKE_SCOPE = "release/$runName/"
-        Invoke-Checked cmake @('--preset', 'windows', "-DLOUDNESS_FORMATS=$($formats -join ';')", '-DLOUDNESS_COPY_PLUGIN_AFTER_BUILD=OFF')
+        Invoke-Checked cmake @('--preset', 'windows', "-DLOUDNESS_FORMATS=$($formats -join ';')",
+            '-DLOUDNESS_COPY_PLUGIN_AFTER_BUILD=OFF', "-DLOUDNESS_UPDATE_TEST_REPOSITORY=$UpdateTestRepository")
         $targets = @($formats | ForEach-Object { "LoudnessControl_$_" })
         Invoke-Checked cmake (@('--build', '--preset', 'windows-release', '--target') + $targets + '--parallel')
         $artifacts = Join-Path $run 'cmake/windows/LoudnessControl_artefacts/Release'
@@ -125,7 +130,7 @@ try {
         foreach ($format in $formats) {
             $destination = Join-Path $payload $format
             New-Item -ItemType Directory -Path $destination -Force | Out-Null
-            Copy-Item -LiteralPath (Join-Path $artifacts "$format/$($products[$format])") -Destination $destination -Recurse
+            Copy-Item -LiteralPath (Join-Path $artifacts "$format/$($products[$format])") -Destination $destination -Recurse -Force
         }
         Invoke-Checked cmake @("-DOUTPUT_DIR=$(Join-Path $payload 'Notices')", "-DFORMATS=$($formats -join ';')", '-P', 'packaging/Notices.cmake')
         Assert-Layout $payload
@@ -181,8 +186,15 @@ try {
         Assert-TrustedSignature $installer
     }
     Move-Item -LiteralPath $installer -Destination $run
-    $hash = (Get-FileHash -LiteralPath (Join-Path $run "$outputName.exe") -Algorithm SHA256).Hash
-    "$hash  $outputName.exe" | Set-Content -LiteralPath (Join-Path $run "$outputName.exe.sha256") -Encoding ASCII
+    $installer = Join-Path $run "$outputName.exe"
+    $checksum = "$installer.sha256"
+    $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+    "$hash  $outputName.exe" | Set-Content -LiteralPath $checksum -Encoding ASCII
+    if ($env:GITHUB_OUTPUT -and $Mode -eq 'Preview') {
+        "installer=$installer" >> $env:GITHUB_OUTPUT
+        "checksum=$checksum" >> $env:GITHUB_OUTPUT
+        "log=$run\build.log" >> $env:GITHUB_OUTPUT
+    }
     Write-Host "Installer and build log: $run`nShipped formats: $($formats -join ',')"
 }
 finally {

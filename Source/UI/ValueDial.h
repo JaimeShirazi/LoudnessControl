@@ -48,22 +48,22 @@ public:
     }
 
     // The two child sliders retain their own focus, gestures, editors and parameter bindings.
-    void enableSplitOption(juce::String upperName, juce::Colour upperAccent,
-                           juce::String lowerName, juce::Colour lowerAccent)
+    void enableSplitOption(const char* upperName, juce::Colour upperAccent,
+                           const char* lowerName, juce::Colour lowerAccent)
     {
         jassert(style.shape == Shape::radial && headerButton == nullptr);
-        const auto makeHalf = [&](juce::String name, juce::Colour colour, bool top)
+        const auto makeHalf = [&](const char* name, juce::Colour colour, bool top)
         {
             auto material = style;
             material.accent = colour;
-            auto half = std::make_unique<ValueDial>(fonts, std::move(name), material);
+            auto half = std::make_unique<ValueDial>(fonts, name, material);
             half->splitOwner = this;
             half->upperHalf = top;
             addChildComponent(*half);
             return half;
         };
-        upper = makeHalf(std::move(upperName), upperAccent, true);
-        lower = makeHalf(std::move(lowerName), lowerAccent, false);
+        upper = makeHalf(upperName, upperAccent, true);
+        lower = makeHalf(lowerName, lowerAccent, false);
         addHeaderButton({ trControl(text::splitControl, title), icons::splitDirections(false),
             GroupBase::ButtonMode::latching, false, colours::neutral })
             .setActiveIcon(icons::splitDirections(true));
@@ -99,11 +99,11 @@ public:
         repaint();
     }
 
-    ValueDial(const Fonts& fontsToUse, juce::String titleToUse, Style styleToUse)
-        : juce::Slider(titleToUse), fonts(fontsToUse), title(std::move(titleToUse)),
+    ValueDial(const Fonts& fontsToUse, const char* titleToUse, Style styleToUse)
+        : fonts(fontsToUse), titleKey(titleToUse),
           style(std::move(styleToUse))
     {
-        setTitle(title);
+        refreshLanguage();
         setSliderStyle(juce::Slider::RotaryVerticalDrag);
         setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
         setNumDecimalPlacesToDisplay(style.decimalPlaces);
@@ -111,8 +111,6 @@ public:
         setWantsKeyboardFocus(true);
         setScrollWheelEnabled(false);
 
-        editor.setName(trControl(text::controlValue, title));
-        editor.setTitle(trControl(text::controlValue, title));
         editor.setJustification(juce::Justification::centred);
         editor.setSelectAllWhenFocused(true);
         editor.setIndents(2, 0);
@@ -129,6 +127,24 @@ public:
             if (!editor.hasKeyboardFocus(true)) finishEditing(true, false);
         };
         addChildComponent(editor);
+    }
+
+    void refreshLanguage()
+    {
+        title = tr(titleKey);
+        setName(title);
+        setTitle(title);
+        editor.setName(trControl(text::controlValue, title));
+        editor.setTitle(editor.getName());
+        if (upper)
+        {
+            upper->refreshLanguage();
+            lower->refreshLanguage();
+            headerButton->setCaption(trControl(text::splitControl, title));
+        }
+        else if (headerButton)
+            headerButton->refreshLanguage();
+        repaint();
     }
 
     ~ValueDial() override
@@ -275,7 +291,7 @@ public:
                 else
                 {
                     g.setColour(colours::display(readout.colour));
-                    g.setFont(fonts.make(geometry.fontHeight));
+                    g.setFont(fonts.make(geometry.fontHeight, Fonts::Style::numeric));
                     g.drawFittedText(getDisplayText(dragChangedValue), geometry.valueBounds.toNearestInt(),
                                      juce::Justification::centred, 1, 0.6f);
                 }
@@ -309,7 +325,7 @@ public:
         }
         editor.setBounds(geometry.valueBounds.toNearestInt());
         if (geometry.fontHeight > 0.0f)
-            editor.setFont(fonts.make(geometry.fontHeight));
+            editor.setFont(fonts.make(geometry.fontHeight, Fonts::Style::numeric));
     }
 
     void mouseEnter(const juce::MouseEvent& e) override { mouseMove(e); }
@@ -871,14 +887,14 @@ private:
         if (useFlatRendering(*this))
         {
             g.setColour(colours::display(getReadout().colour));
-            g.setFont(fonts.make(geometry.fontHeight));
+            g.setFont(fonts.make(geometry.fontHeight, Fonts::Style::numeric));
             g.drawFittedText(getDisplayText(dragChangedValue), bounds.toNearestInt(),
                              juce::Justification::centred, 1, 0.6f);
             return;
         }
 
         juce::GlyphArrangement glyphs;
-        glyphs.addFittedText(fonts.make(geometry.fontHeight), getDisplayText(dragChangedValue),
+        glyphs.addFittedText(fonts.make(geometry.fontHeight, Fonts::Style::numeric), getDisplayText(dragChangedValue),
                             bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight(),
                             juce::Justification::centred, 1, 0.6f);
 
@@ -1524,7 +1540,7 @@ private:
         const auto makePath = [&](const juce::String& text, float fontHeight)
         {
             juce::GlyphArrangement glyphs;
-            glyphs.addFittedText(fonts.make(fontHeight), text,
+            glyphs.addFittedText(fonts.make(fontHeight, Fonts::Style::numeric), text,
                                  bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight(),
                                  juce::Justification::centred, 1, 0.6f);
             juce::Path path;
@@ -1584,7 +1600,7 @@ private:
             return geometry.valueBounds.withSizeKeepingCentre(width, geometry.valueBounds.getHeight()).contains(position);
         }
         juce::GlyphArrangement glyphs;
-        glyphs.addLineOfText(fonts.make(geometry.fontHeight), getDisplayText(), 0.0f, 0.0f);
+        glyphs.addLineOfText(fonts.make(geometry.fontHeight, Fonts::Style::numeric), getDisplayText(), 0.0f, 0.0f);
         const auto textWidth = glyphs.getBoundingBox(0, -1, true).getWidth();
         const auto width = juce::jmin(geometry.valueBounds.getWidth(), juce::jmax(32.0f, textWidth + 8.0f));
         return geometry.valueBounds.withSizeKeepingCentre(width, geometry.valueBounds.getHeight()).contains(position);
@@ -1685,6 +1701,7 @@ private:
     int labelHeight() const { return style.shape == Shape::radial ? 44 : (UiPreferences::simpleGui() ? 27 : 24); }
     static constexpr double dragDistance = 240.0;
     const Fonts& fonts;
+    const char* titleKey;
     juce::String title;
     Style style;
     juce::TextEditor editor;

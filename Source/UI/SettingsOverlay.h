@@ -72,6 +72,14 @@ public:
         combo.setSelectedId(storedDspId, juce::dontSendNotification);
     }
 
+    void refreshLanguage() { dialog.refreshLanguage(); }
+
+    void syncLanguageChoice()
+    {
+        applied.language = UiPreferences::language();
+        dialog.language.setSelectedId(static_cast<int>(applied.language), juce::dontSendNotification);
+    }
+
     void refreshUserSettings()
     {
         UiPreferences::refresh();
@@ -155,15 +163,6 @@ private:
 
     class Dialog final : public juce::Component
     {
-        class ButtonLookAndFeel final : public juce::LookAndFeel_V4
-        {
-        public:
-            explicit ButtonLookAndFeel(const Fonts& f) : fonts(f) {}
-            juce::Font getTextButtonFont(juce::TextButton&, int) override { return fonts.make(17.0f); }
-            juce::Font getComboBoxFont(juce::ComboBox&) override { return fonts.make(16.0f); }
-        private:
-            const Fonts& fonts;
-        };
     public:
         static constexpr int titleSize = 32, sectionSize = 22;
         static constexpr int titleY = 8, titleHeight = 40, sectionHeight = 23, rowHeight = 30;
@@ -183,10 +182,8 @@ private:
             return height;
         }
 
-        explicit Dialog(const Fonts& f) : fonts(f), buttonLookAndFeel(f)
+        explicit Dialog(const Fonts& f) : fonts(f)
         {
-            scale.setName(tr(text::uiScale));
-            scale.setTitle(tr(text::uiScale));
             scale.setSliderStyle(juce::Slider::LinearHorizontal);
             scale.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
             scale.setRange(minimumScale, maximumScale, 0.01);
@@ -197,8 +194,6 @@ private:
             scale.setColour(juce::Slider::thumbColourId, colours::text);
             scale.setWantsKeyboardFocus(true);
             addAndMakeVisible(scale);
-            historyDuration.setName(tr(text::history));
-            historyDuration.setTitle(tr(text::history));
             historyDuration.setSliderStyle(juce::Slider::LinearHorizontal);
             historyDuration.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
             historyDuration.setRange(UiPreferences::minimumHistorySeconds, UiPreferences::maximumHistorySeconds, 0.1);
@@ -209,43 +204,32 @@ private:
             historyDuration.setColour(juce::Slider::thumbColourId, colours::text);
             historyDuration.setWantsKeyboardFocus(true);
             addAndMakeVisible(historyDuration);
-            const auto setupMenu = [this](juce::ComboBox& combo, const juce::String& label)
+            const auto setupMenu = [this](juce::ComboBox& combo)
             {
-                combo.setName(label);
-                combo.setTitle(label);
-                combo.setLookAndFeel(&buttonLookAndFeel);
                 combo.setColour(juce::ComboBox::backgroundColourId, colours::plot);
                 combo.setColour(juce::ComboBox::outlineColourId, colours::border);
                 combo.setColour(juce::ComboBox::textColourId, colours::text);
                 combo.setColour(juce::ComboBox::arrowColourId, colours::text);
                 addAndMakeVisible(combo);
             };
-            setupMenu(dspVersion, tr(text::dspVersion));
-            setupMenu(language, tr(text::language));
-            language.addItem(tr(text::sameAsSystem), static_cast<int>(UiLanguage::system));
-            language.addItem(tr(text::english), static_cast<int>(UiLanguage::english));
-            language.setSelectedId(static_cast<int>(UiPreferences::language()), juce::dontSendNotification);
+            setupMenu(dspVersion);
+            setupMenu(language);
             simpleGui.setColour(juce::ToggleButton::textColourId, colours::text);
-            simpleGui.setTitle(tr(text::simpleGui));
             simpleGui.setColour(juce::ToggleButton::tickColourId, colours::target);
             addAndMakeVisible(simpleGui);
             for (auto* button : { &revert, &done })
             {
-                button->setLookAndFeel(&buttonLookAndFeel);
                 button->setColour(juce::TextButton::buttonColourId, colours::track);
                 button->setColour(juce::TextButton::textColourOffId, colours::text);
                 button->setWantsKeyboardFocus(true);
                 addAndMakeVisible(*button);
             }
            #if JUCE_WINDOWS || JUCE_MAC
-            automaticUpdates.setTitle(tr(text::automaticUpdates));
             automaticUpdates.setColour(juce::ToggleButton::textColourId, colours::text);
             automaticUpdates.setColour(juce::ToggleButton::tickColourId, colours::target);
-            checkNow.setLookAndFeel(&buttonLookAndFeel);
             checkNow.setColour(juce::TextButton::buttonColourId, colours::track);
             checkNow.setColour(juce::TextButton::textColourOffId, colours::text);
             updateStatus.setColour(juce::Label::textColourId, colours::text);
-            updateStatus.setFont(fonts.make(16.0f));
             addChildComponent(automaticUpdates);
             addChildComponent(checkNow);
             addChildComponent(updateStatus);
@@ -253,16 +237,41 @@ private:
            #if LOUDNESS_PROFILE
             addAndMakeVisible(copyTimings);
            #endif
+            refreshLanguage();
         }
-        ~Dialog() override
+
+        void refreshLanguage()
         {
-            dspVersion.setLookAndFeel(nullptr);
-            language.setLookAndFeel(nullptr);
-            revert.setLookAndFeel(nullptr);
-            done.setLookAndFeel(nullptr);
+            const auto identify = [](juce::Component& control, const char* key)
+            {
+                control.setName(tr(key));
+                control.setTitle(control.getName());
+            };
+            identify(scale, text::uiScale);
+            identify(historyDuration, text::history);
+            identify(language, text::language);
+            identify(dspVersion, text::dspVersion);
+            identify(simpleGui, text::simpleGui);
+            language.clear(juce::dontSendNotification);
+            language.addItem(tr(text::sameAsSystem), static_cast<int>(UiLanguage::system));
+            for (const auto& option : languageOptions)
+                language.addItem(juce::String::fromUTF8(option.nativeName), static_cast<int>(option.id));
+            language.setSelectedId(static_cast<int>(UiPreferences::language()), juce::dontSendNotification);
+            language.resized();
+            dspVersion.resized();
+            simpleGui.setButtonText(tr(text::simple));
+            revert.setButtonText(tr(text::revert));
+            done.setButtonText(tr(text::done));
            #if JUCE_WINDOWS || JUCE_MAC
-            checkNow.setLookAndFeel(nullptr);
+            identify(automaticUpdates, text::automaticUpdates);
+            automaticUpdates.setButtonText(tr(text::automaticUpdates));
+            checkNow.setButtonText(tr(text::checkNow));
+            updateStatus.setFont(fonts.make(16.0f));
            #endif
+           #if LOUDNESS_PROFILE
+            copyTimings.setButtonText(tr(text::copyTimings));
+           #endif
+            repaint();
         }
 
         void paint(juce::Graphics& g) override
@@ -295,9 +304,12 @@ private:
             g.drawText(tr(text::dspVersion), 16, versionY, 114, rowHeight, juce::Justification::centredLeft);
             g.drawText(tr(text::language), 16, languageY, 114, rowHeight, juce::Justification::centredLeft);
             g.drawText(tr(text::scale), 126, guiY + 15, 46, 24, juce::Justification::centredLeft);
+            g.setFont(fonts.make(17.0f, Fonts::Style::numeric));
             g.drawText(juce::String(juce::roundToInt(scale.getValue() * 100.0)) + "%",
                        getWidth() - 76, guiY + 15, 48, 24, juce::Justification::centredRight);
-            g.drawText(tr(text::history), 28, guiY + 47, 60, 24, juce::Justification::centredLeft);
+            g.setFont(legendFont);
+            g.drawFittedText(tr(text::history), 28, guiY + 47, 60, 24, juce::Justification::centredLeft, 1);
+            g.setFont(fonts.make(17.0f, Fonts::Style::numeric));
             g.drawText(historyDuration.getTextFromValue(historyDuration.getValue()),
                        getWidth() - 92, guiY + 47, 64, 24, juce::Justification::centredRight);
         }
@@ -321,19 +333,18 @@ private:
         }
     private:
         const Fonts& fonts;
-        ButtonLookAndFeel buttonLookAndFeel;
     public:
         juce::Slider scale, historyDuration;
         juce::ComboBox dspVersion, language;
        #if JUCE_WINDOWS || JUCE_MAC
-        juce::ToggleButton automaticUpdates { tr(text::automaticUpdates) };
-        juce::TextButton checkNow { tr(text::checkNow) };
+        juce::ToggleButton automaticUpdates;
+        juce::TextButton checkNow;
         juce::Label updateStatus;
        #endif
-        juce::ToggleButton simpleGui { tr(text::simple) };
-        juce::TextButton revert { tr(text::revert) }, done { tr(text::done) };
+        juce::ToggleButton simpleGui;
+        juce::TextButton revert, done;
        #if LOUDNESS_PROFILE
-        juce::TextButton copyTimings { tr(text::copyTimings) };
+        juce::TextButton copyTimings;
        #endif
     };
     Dialog dialog;

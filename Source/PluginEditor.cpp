@@ -11,6 +11,15 @@
 
 #include <BinaryData.h>
 
+// Keep both native language names available until the last editor closes.
+loudness::ui::Fonts::LanguageFaces::LanguageFaces()
+    : japanese(juce::Typeface::createSystemTypefaceFor(BinaryData::MPLUS1Medium_ttf,
+                                                       BinaryData::MPLUS1Medium_ttfSize)),
+      simplifiedChinese(juce::Typeface::createSystemTypefaceFor(BinaryData::NotoSansSCMedium_ttf,
+                                                                BinaryData::NotoSansSCMedium_ttfSize))
+{
+}
+
 namespace
 {
 loudness::ui::Fonts makeFonts()

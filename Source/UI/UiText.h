@@ -13,6 +13,7 @@ namespace text
     inline constexpr auto threshold = "Threshold";
     inline constexpr auto pregain = "Pregain";
     inline constexpr auto limit = "Limit";
+    inline constexpr auto quietGain = "Gain";
     inline constexpr auto compress = "Compress";
     inline constexpr auto spatial = "Spatial";
     inline constexpr auto tonal = "Tonal";
@@ -91,38 +92,22 @@ namespace text
     inline constexpr auto left = "Left";
     inline constexpr auto language = "Language";
     inline constexpr auto sameAsSystem = "Same as system";
-    inline constexpr auto english = "English";
     inline constexpr auto shared = "Shared";
     inline constexpr auto input = "Input";
     inline constexpr auto sidechain = "Sidechain";
     inline constexpr auto output = "Output";
     inline constexpr auto splitControl = "Split {control}";
     inline constexpr auto controlValue = "{control} value";
-    inline constexpr auto controlAmount = "{control} amount";
     inline constexpr auto powerHelp = "Enable Loudness Control. Switch off to hear the dry signal.";
     inline constexpr auto legacyHelp = "Legacy Mode applies to the audio processing only. The interface stays current. Updating to the latest DSP is recommended. You can change versions at any time in Settings.";
 }
 
-// Keep the English source strings as lookup keys. New language branches can
-// use a private JUCE LocalisedStrings catalog without changing host-global
-// translation state. Unsupported system languages fall back to English.
-inline UiLanguage resolvedUiLanguage(UiLanguage choice)
-{
-    if (choice != UiLanguage::system) return choice;
-    static const auto systemLanguage = juce::SystemStats::getUserLanguage();
-    if (systemLanguage.startsWithIgnoreCase("en")) return UiLanguage::english;
-    return UiLanguage::english;
-}
+UiLanguage resolvedUiLanguage(UiLanguage choice);
+juce::String tr(const char* source, UiLanguage language);
 
 inline juce::String tr(const char* source)
 {
-    switch (resolvedUiLanguage(UiPreferences::language()))
-    {
-        case UiLanguage::english:
-        case UiLanguage::system:
-            return juce::String::fromUTF8(source);
-    }
-    return juce::String::fromUTF8(source);
+    return tr(source, resolvedUiLanguage(UiPreferences::language()));
 }
 
 inline juce::String trControl(const char* source, const juce::String& control)

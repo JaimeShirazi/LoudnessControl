@@ -46,7 +46,14 @@ Retail Pro Tools requires [PACE signing for AAX plug-ins](https://developer.avid
 
 ## Supported Languages
 
+Choose **Settings → Language** to change the interface for all instances for this user. **Same as system** follows the system display language and falls back to English.
+
 - English
+- 日本語 (Japanese)
+- Deutsch (German)
+- 简体中文 (Simplified Chinese)
+- Français (French)
+- Español (Spanish)
 
 ## AI Use
 

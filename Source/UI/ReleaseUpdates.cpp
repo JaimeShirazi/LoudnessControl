@@ -11,8 +11,13 @@ namespace loudness::ui
 {
 namespace
 {
+#ifdef LOUDNESS_UPDATE_TEST_REPOSITORY
+constexpr auto endpoint = "https://api.github.com/repos/" LOUDNESS_UPDATE_TEST_REPOSITORY "/releases/latest";
+constexpr auto releasePage = "https://github.com/" LOUDNESS_UPDATE_TEST_REPOSITORY "/releases/tag/";
+#else
 constexpr auto endpoint = "https://api.github.com/repos/JaimeShirazi/LoudnessControl/releases/latest";
 constexpr auto releasePage = "https://github.com/JaimeShirazi/LoudnessControl/releases/tag/";
+#endif
 #if JUCE_WINDOWS
 constexpr auto formatPrefix = "Formats-Windows:";
 constexpr auto assetSuffix = "-Windows-x64.exe";
@@ -116,7 +121,11 @@ juce::File settingsDirectory()
    #if JUCE_MAC
     directory = directory.getChildFile("Application Support");
    #endif
-    return directory.getChildFile("LoudnessControl");
+    directory = directory.getChildFile("LoudnessControl");
+   #ifdef LOUDNESS_UPDATE_TEST_REPOSITORY
+    directory = directory.getChildFile("UpdateTests/" LOUDNESS_UPDATE_TEST_REPOSITORY);
+   #endif
+    return directory;
 }
 
 struct Outcome
@@ -258,6 +267,8 @@ struct ReleaseUpdates::Impl
                 juce::jmax(reset, headers["Retry-After"].getLargeIntValue()));
             return { {}, seconds * 1000, true };
         }
+        // GitHub returns 404 for a public repository with only draft or pre-release builds.
+        if (status == 404) return { Candidate {}, minute, false };
         if (status != 200) return {};
         const auto expected = stream->getTotalLength();
         if (expected > responseLimit) return {};

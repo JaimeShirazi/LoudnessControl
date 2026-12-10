@@ -23,6 +23,8 @@ function(loudness_write_notices output_dir formats)
         JUCE/modules/juce_graphics/image_formats/pnglib/LICENSE
         JUCE/modules/juce_graphics/unicode/sheenbidi/LICENSE
         Resources/Fonts/Baumans/OFL.txt
+        Resources/Fonts/M_PLUS_1/OFL.txt
+        Resources/Fonts/Noto_Sans_SC/OFL.txt
         Resources/Fonts/Major_Mono_Display/OFL.txt
         Resources/Fonts/Syncopate/LICENSE.txt)
     list(FIND formats VST3 vst3)

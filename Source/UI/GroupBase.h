@@ -20,7 +20,15 @@ public:
 
     struct ButtonStyle
     {
-        juce::String name; // Accessibility / tooltip name.
+        // Fixed controls retain their source key. Menu rows may contain user text.
+        struct Caption
+        {
+            Caption(const char* source) : key(source) {}
+            Caption(juce::String display) : literal(std::move(display)) {}
+            juce::String get() const { return key != nullptr ? tr(key) : literal; }
+            const char* key = nullptr;
+            juce::String literal;
+        } name;
         juce::Path icon;
         ButtonMode mode = ButtonMode::instant;
         bool initiallyOn = false;
@@ -37,6 +45,20 @@ public:
     }
 
     virtual int getPreferredHeight() const = 0;
+
+    void refreshLanguage()
+    {
+        title = tr(titleKey);
+        setName(title);
+        for (const auto& button : leftButtons) button->refreshLanguage();
+        for (auto& item : rightButtons)
+        {
+            item.control->refreshLanguage();
+            if (item.autoSize)
+                item.width = juce::jmax(textButtonWidth, textWidth(fonts.make(16.0f), item.control->getButtonText()) + 16);
+        }
+        resized();
+    }
 
     static constexpr float outlineRadius() noexcept { return panelCornerRadius; }
 
@@ -91,8 +113,8 @@ public:
     }
 
 protected:
-    GroupBase(const Fonts& fontsToUse, juce::String titleToUse)
-        : fonts(fontsToUse), title(std::move(titleToUse))
+    GroupBase(const Fonts& fontsToUse, const char* titleToUse)
+        : fonts(fontsToUse), titleKey(titleToUse), title(tr(titleToUse))
     {
         setName(title);
     }
@@ -115,7 +137,8 @@ protected:
     void addRightButton(const ButtonStyle& buttonStyle, int width = buttonWidth)
     {
         rightButtons.push_back({ createButton(buttonStyle), width,
-                                 buttonStyle.gapBefore < 0 ? gap : buttonStyle.gapBefore });
+                                 buttonStyle.gapBefore < 0 ? gap : buttonStyle.gapBefore,
+                                 buttonStyle.width == 0 && buttonStyle.icon.isEmpty() });
     }
 
     HeaderButton* getHeaderLeftButton(std::size_t index = 0) const
@@ -157,7 +180,8 @@ protected:
     static constexpr float panelCornerRadius = 24.0f;
     static constexpr int maxShadowMaskDimension = 2048;
     const Fonts& fonts;
-    const juce::String title;
+    const char* titleKey;
+    juce::String title;
 
     juce::Point<int> getMaskDimensions(juce::Graphics& g) const
     {
@@ -288,9 +312,9 @@ public:
     public:
         enum class MenuMark { none, closed, open };
 
-        HeaderButton(const ButtonStyle& s, const Fonts& f) : juce::Button(s.name), style(s), fonts(f)
+        HeaderButton(const ButtonStyle& s, const Fonts& f) : juce::Button(s.name.get()), style(s), fonts(f)
         {
-            setTitle(s.name);
+            setTitle(getButtonText());
             setWantsKeyboardFocus(true);
             setTriggeredOnMouseDown(false); // A mouse click or touch tap activates on release.
             setClickingTogglesState(s.mode == ButtonMode::latching);
@@ -304,8 +328,23 @@ public:
             if (amountEditor) amountEditor->onFocusLost = nullptr;
         }
 
-        void bindAmount(juce::RangedAudioParameter& parameter, std::function<void()> changed = {})
+        void refreshLanguage() { setCaption(style.name.get()); }
+
+        void setCaption(const juce::String& caption)
         {
+            setName(caption);
+            setButtonText(caption);
+            setTitle(dropdownCaption ? caption + ": " + *dropdownCaption : caption);
+            if (amountEditor)
+            {
+                amountEditor->setName(tr(amountNameKey));
+                amountEditor->setTitle(amountEditor->getName());
+            }
+        }
+
+        void bindAmount(juce::RangedAudioParameter& parameter, const char* nameKey, std::function<void()> changed = {})
+        {
+            amountNameKey = nameKey;
             setClickingTogglesState(false);
             setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
             amountAttachment = std::make_unique<juce::ParameterAttachment>(parameter,
@@ -321,9 +360,9 @@ public:
             amountAttachment->sendInitialUpdate();
 
             amountEditor = std::make_unique<juce::TextEditor>();
-            amountEditor->setName(trControl(text::controlAmount, style.name));
-            amountEditor->setTitle(trControl(text::controlAmount, style.name));
-            amountEditor->setFont(fonts.make(14.0f));
+            amountEditor->setName(tr(amountNameKey));
+            amountEditor->setTitle(amountEditor->getName());
+            amountEditor->setFont(fonts.make(14.0f, Fonts::Style::numeric));
             amountEditor->setJustification(juce::Justification::centred);
             amountEditor->setIndents(1, 0);
             amountEditor->setBorder(juce::BorderSize<int>(1));
@@ -356,7 +395,7 @@ public:
         void setDropdownCaption(juce::String caption)
         {
             dropdownCaption = std::move(caption);
-            setTitle(style.name + ": " + *dropdownCaption);
+            setTitle(getButtonText() + ": " + *dropdownCaption);
             repaint();
         }
         std::function<void()> onContext;
@@ -747,6 +786,7 @@ public:
         static constexpr float buttonFaceShade = 0.12f;
         juce::Image exteriorMask, bevelMask;
         juce::Rectangle<float> lightingBounds;
+        const char* amountNameKey = nullptr;
         ButtonStyle style;
         juce::Path activeIcon;
         std::optional<MenuMark> menuMark;
@@ -799,7 +839,7 @@ private:
     static constexpr float panelGlowOpacity = 0.15f;
     static constexpr float panelGlowPower = 1.4f;
     static constexpr float panelGlowAmbient = 0.28f;
-    struct RightButton { std::unique_ptr<HeaderButton> control; int width, gapBefore; };
+    struct RightButton { std::unique_ptr<HeaderButton> control; int width, gapBefore; bool autoSize; };
     juce::Image panelLightingMask;
     std::vector<std::unique_ptr<HeaderButton>> leftButtons;
     std::vector<RightButton> rightButtons;

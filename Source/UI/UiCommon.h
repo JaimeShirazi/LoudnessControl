@@ -68,24 +68,41 @@ namespace colours
 // Pass embedded typefaces in the editor constructor; no global font state.
 struct Fonts
 {
-    enum class Style { headerBold, headerRegular, headerVersion, regular };
+    enum class Style { headerBold, headerRegular, headerVersion, regular, numeric };
+
+    struct LanguageFaces
+    {
+        LanguageFaces();
+        juce::Typeface::Ptr japanese, simplifiedChinese;
+    };
 
     juce::Typeface::Ptr headerBold, headerRegular, headerVersion, regular;
+    juce::SharedResourcePointer<LanguageFaces> languageFaces;
 
-    const juce::Typeface::Ptr getTypeface(Style style) const
+    const juce::Typeface::Ptr getTypeface(Style style, UiLanguage language) const
     {
         switch (style)
         {
             case Style::headerBold:       return headerBold;
             case Style::headerRegular:    return headerRegular;
             case Style::headerVersion:    return headerVersion;
-            default: case Style::regular: return regular;
+            case Style::regular:
+                switch (language)
+                {
+                    case UiLanguage::japanese:          return languageFaces->japanese;
+                    case UiLanguage::simplifiedChinese: return languageFaces->simplifiedChinese;
+                    default: break;
+                }
+                break;
+            case Style::numeric: break;
         }
+        return regular;
     }
 
-    juce::Font make(float height, Style style = Style::regular) const
+    juce::Font make(float height, Style style = Style::regular,
+                    UiLanguage language = resolvedUiLanguage(UiPreferences::language())) const
     {
-       const auto& face = getTypeface(style);
+       const auto& face = getTypeface(style, language);
        #if JUCE_MAJOR_VERSION >= 8
         if (face != nullptr)
             return juce::Font(juce::FontOptions(face).withHeight(height));
@@ -96,6 +113,63 @@ struct Fonts
         return juce::Font(height, juce::Font::plain);
        #endif
     }
+};
+
+// Local to this editor, including the JUCE menus it opens.
+class EditorLookAndFeel final : public juce::LookAndFeel_V4
+{
+public:
+    explicit EditorLookAndFeel(const Fonts& f) : fonts(f) {}
+    juce::Font getTextButtonFont(juce::TextButton&, int) override { return fonts.make(17.0f); }
+    juce::Font getComboBoxFont(juce::ComboBox& box) override
+    {
+        return box.getName() == tr(text::dspVersion) ? versionFont() : fonts.make(16.0f);
+    }
+    juce::Font getAlertWindowTitleFont() override { return fonts.make(19.0f); }
+    juce::Font getAlertWindowMessageFont() override { return fonts.make(16.0f); }
+    juce::Font getPopupMenuFont() override
+    {
+        if (versionMenu) return versionFont();
+        return menuLanguage == UiLanguage::system ? fonts.make(16.0f)
+            : fonts.make(16.0f, Fonts::Style::regular, menuLanguage);
+    }
+
+    void drawPopupMenuItemWithOptions(juce::Graphics& g, const juce::Rectangle<int>& area,
+                                      bool highlighted, const juce::PopupMenu::Item& item,
+                                      const juce::PopupMenu::Options& options) override
+    {
+        // Both native names must render even when the surrounding menu is Latin.
+        UiLanguage language = UiLanguage::system;
+        const auto* combo = dynamic_cast<juce::ComboBox*>(options.getTargetComponent());
+        const juce::ScopedValueSetter<bool> useVersionFont(versionMenu, combo != nullptr && combo->getName() == tr(text::dspVersion));
+        if (combo != nullptr && !versionMenu)
+            for (const auto& option : languageOptions)
+                if (item.itemID == static_cast<int>(option.id) && item.text == juce::String::fromUTF8(option.nativeName))
+                    language = option.id;
+        const juce::ScopedValueSetter<UiLanguage> useItemLanguage(menuLanguage, language);
+        LookAndFeel_V4::drawPopupMenuItemWithOptions(g, area, highlighted, item, options);
+    }
+
+    void drawToggleButton(juce::Graphics& g, juce::ToggleButton& button, bool highlighted, bool down) override
+    {
+        g.setFont(fonts.make(15.0f));
+        LookAndFeel_V4::drawToggleButton(g, button, highlighted, down);
+    }
+
+private:
+    juce::Font versionFont() const
+    {
+        auto font = fonts.make(16.0f, Fonts::Style::numeric);
+        const auto language = resolvedUiLanguage(UiPreferences::language());
+        if (language == UiLanguage::japanese || language == UiLanguage::simplifiedChinese)
+            if (auto face = fonts.getTypeface(Fonts::Style::regular, language))
+                font.setPreferredFallbackFamilies({ face->getName() });
+        return font;
+    }
+
+    const Fonts& fonts;
+    bool versionMenu = false;
+    UiLanguage menuLanguage = UiLanguage::system;
 };
 
 inline void drawTitleShadow(juce::Graphics& g, const juce::Font& font,

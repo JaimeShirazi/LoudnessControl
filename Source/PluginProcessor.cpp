@@ -21,7 +21,16 @@ std::unique_ptr<juce::RangedAudioParameter> makeSpeedParameter(const loudness::p
     // Unassigned lanes inherit the current shared speed, also during headless automation.
     const auto attributes = juce::AudioParameterFloatAttributes().withLabel("%")
         .withStringFromValueFunction([](float v, int) { return v < 0.0f ? loudness::ui::tr(loudness::ui::text::shared) : juce::String(v, 2); })
-        .withValueFromStringFunction([](const juce::String& text) { return text.trim().equalsIgnoreCase(loudness::ui::tr(loudness::ui::text::shared)) ? sharedSpeedLane : text.getFloatValue(); });
+        .withValueFromStringFunction([](const juce::String& text)
+        {
+            // A host may return display text saved under another UI language.
+            const auto value = text.trim();
+            if (!value.containsOnly("0123456789-+. "))
+                for (const auto& language : loudness::ui::languageOptions)
+                    if (value.equalsIgnoreCase(loudness::ui::tr(loudness::ui::text::shared, language.id)))
+                        return sharedSpeedLane;
+            return text.getFloatValue();
+        });
     return std::make_unique<juce::AudioParameterFloat>(id, loudness::ui::tr(spec.name),
         juce::NormalisableRange<float> { sharedSpeedLane, maxDirectionalSpeed }, defaultSpeedLane(spec), attributes);
 }

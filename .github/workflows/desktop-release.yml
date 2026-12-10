@@ -1,4 +1,4 @@
-name: Stage desktop release
+name: Prepare Windows release
 
 on:
   push:
@@ -8,21 +8,22 @@ on:
       profile:
         description: Windows formats to build from the selected tag
         type: choice
-        options: [Full, WithoutAAX]
-        default: Full
+        options: [WithoutAAX, Full]
+        default: WithoutAAX
 
 permissions: {}
 concurrency:
   group: desktop-release-${{ github.ref }}
+env:
+  PROFILE: ${{ inputs.profile || 'WithoutAAX' }}
 
 jobs:
-  windows-stage:
+  windows-build:
     if: github.ref_type == 'tag'
     runs-on: windows-2022
     permissions:
       contents: read
     env:
-      PROFILE: ${{ inputs.profile || vars.LOUDNESS_WINDOWS_PROFILE || 'Full' }}
       INNO_VERSION: '6.6.1'
       INNO_SHA256: d243ce440c02705530699554fb9612b9b2bd7a2a90629cdb7f41e66f5faeb91f
     steps:
@@ -45,18 +46,27 @@ jobs:
           $process = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$inno`"" -WindowStyle Hidden -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Inno Setup installation failed: $($process.ExitCode)" }
           "LC_WINDOWS_ISCC=$inno\ISCC.exe" >> $env:GITHUB_ENV
-      - name: Build and checksum the signing payload
+      - name: Build unsigned VST3 and Standalone installer
+        if: env.PROFILE == 'WithoutAAX'
+        id: preview
+        shell: pwsh
+        run: ./packaging/windows/Release-Windows.ps1 -Mode Preview
+      - name: Build and checksum the full signing payload
+        if: env.PROFILE == 'Full'
         id: stage
         shell: pwsh
         run: ./packaging/windows/Release-Windows.ps1 -Mode Stage -Profile $env:PROFILE -CheckInstaller
-      - name: Upload signing payload
+      - name: Upload Windows release files
         id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: windows-stage-${{ github.ref_name }}-${{ env.PROFILE }}-${{ github.run_attempt }}
+          name: windows-${{ env.PROFILE == 'Full' && 'stage' || 'preview' }}-${{ github.ref_name }}-${{ env.PROFILE }}-${{ github.run_attempt }}
           path: |
             ${{ steps.stage.outputs.stage }}
             ${{ steps.stage.outputs.log }}
+            ${{ steps.preview.outputs.installer }}
+            ${{ steps.preview.outputs.checksum }}
+            ${{ steps.preview.outputs.log }}
           if-no-files-found: error
           retention-days: 14
       - name: Record handoff identity
@@ -65,12 +75,12 @@ jobs:
           ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
           ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
         run: |
-          "Windows signing handoff for $env:GITHUB_REF_NAME ($env:GITHUB_SHA)" >> $env:GITHUB_STEP_SUMMARY
+          "Windows $env:PROFILE artifact for $env:GITHUB_REF_NAME ($env:GITHUB_SHA)" >> $env:GITHUB_STEP_SUMMARY
           "- Artifact ID: $env:ARTIFACT_ID" >> $env:GITHUB_STEP_SUMMARY
           "- Artifact SHA-256: $env:ARTIFACT_DIGEST" >> $env:GITHUB_STEP_SUMMARY
 
   draft-release:
-    needs: windows-stage
+    needs: windows-build
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -88,5 +98,7 @@ jobs:
             [[ $state == true ]] || { echo 'This release has already been published.'; exit 1; }
             echo 'Reusing the existing draft.'
           else
-            gh release create "$tag" --verify-tag --draft --title "Loudness Control ${tag#v}" --notes ''
+            flags=(--verify-tag --draft)
+            if [[ $PROFILE == WithoutAAX ]]; then flags+=(--prerelease); fi
+            gh release create "$tag" "${flags[@]}" --title "Loudness Control ${tag#v}" --notes ''
           fi

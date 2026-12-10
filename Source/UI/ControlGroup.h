@@ -20,9 +20,9 @@ public:
         std::optional<ButtonStyle> rightButton;
     };
 
-    ControlGroup(const Fonts& fontsToUse, juce::String titleToUse, Style styleToUse,
+    ControlGroup(const Fonts& fontsToUse, const char* titleToUse, Style styleToUse,
                  Fonts::Style titleStyleToUse = Fonts::Style::regular)
-        : GroupBase(fontsToUse, std::move(titleToUse)),
+        : GroupBase(fontsToUse, titleToUse),
           style(std::move(styleToUse)), titleStyle(titleStyleToUse)
     {
         if (style.leftButton) addLeftButton(*style.leftButton);

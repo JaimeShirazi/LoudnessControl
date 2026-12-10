@@ -8,8 +8,8 @@ namespace loudness::ui
 class ImagingView final : public DisplayFrame, private juce::Timer
 {
 public:
-    ImagingView(const Fonts& fonts, dsp::HistoryQueue& historyToUse)
-        : history(historyToUse), labelFont(fonts.make(15.0f))
+    ImagingView(const Fonts& fontsToUse, dsp::HistoryQueue& historyToUse)
+        : history(historyToUse), fonts(fontsToUse)
     {
         auto& queue = history.imaging();
         dsp::ImagingFrame stale;
@@ -62,7 +62,7 @@ public:
                 paintProfile(g, clip.getBounds().reduced(1.0f));
         }
         paintDisplayLighting(g);
-        paintEdgeLabels(g, labelFont, clip, tr(text::right), tr(text::left), false);
+        paintEdgeLabels(g, fonts.make(15.0f), clip, tr(text::right), tr(text::left), false);
     }
 
 private:
@@ -180,7 +180,7 @@ private:
     }
 
     dsp::HistoryQueue& history;
-    juce::Font labelFont;
+    const Fonts& fonts;
     Profile before {}, after {};
     std::uint32_t activeStream = 0;
     int idle = 6;

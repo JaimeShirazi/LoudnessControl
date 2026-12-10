@@ -5,7 +5,16 @@
 
 namespace loudness::ui
 {
-enum class UiLanguage { system = 1, english };
+enum class UiLanguage { system = 1, english, japanese, german, simplifiedChinese, french, spanish };
+
+struct LanguageOption
+{
+    UiLanguage id;
+    const char* code;
+    const char* nativeName;
+};
+
+extern const LanguageOption languageOptions[6];
 
 // User preferences live outside project state. Access from the GUI thread.
 class UiPreferences
@@ -47,7 +56,12 @@ public:
         if (baseline.history != edited.history) settings.setValue("historySeconds", edited.history);
         if (baseline.simple != edited.simple) settings.setValue("simpleGui", edited.simple);
         if (baseline.language != edited.language)
-            settings.setValue("language", edited.language == UiLanguage::english ? "en" : "system");
+        {
+            const char* code = "system";
+            for (const auto& option : languageOptions)
+                if (option.id == edited.language) code = option.code;
+            settings.setValue("language", code);
+        }
         if (persist) settings.saveIfNeeded();
         updateCachedPreferences();
     }
@@ -78,7 +92,10 @@ private:
 
     static UiLanguage readLanguage()
     {
-        return file().getValue("language") == "en" ? UiLanguage::english : UiLanguage::system;
+        const auto code = file().getValue("language");
+        for (const auto& option : languageOptions)
+            if (code == option.code) return option.id;
+        return UiLanguage::system;
     }
 
     static std::atomic<UiLanguage>& languageChoice()
