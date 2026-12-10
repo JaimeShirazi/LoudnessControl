@@ -1,5 +1,5 @@
 <h1 align="center">
-    <img alt="Loudness Control" src="Resources/Branding/logo.svg" width="200">
+    <img alt="Loudness Control" src="Resources/Branding/logo.svg">
 </h1>
 
 Loudness-based dynamics processor and quick mastering assistant. Multi-platform and open source!
