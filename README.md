@@ -4,102 +4,65 @@
 
 Loudness-based dynamics processor and quick mastering assistant. Multi-platform and open source!
 
-This plugin prioritises ease of use and simplification to get you "good enough" quickly and intuitively. As well as LUFS-based upwards and downwards compression, the plugin offers:
-- silence thresholds,
-- limiting using a transient-aware transparent algorithm,
-- spatial normalisation for center and width consistency,
-- tonal normalisation for spectral consistency,
-- bandwidth extension features using adaptive rectification and upper harmonic boosting to support weak spectral extremes,
-- and several visualisation interfaces for greater understanding of what your audio is doing.
+This plug-in prioritises ease of use to get you to a "good enough" result quickly and intuitively. Its core features include upward and downward compression toward a LUFS target.
 
-This plugin has several quality-of-life features:
-- In-built presets and per-user custom presets
-- Easy delta mode to hear the difference the plugin is making
-- Extensive automation support
-- Automatic update detection and installing
-- Per-plugin-instance DSP version setting (so updates to the DSP don't change the way your audio sounds unless you explicitly tell it to)
-- Simple GUI mode for better performance and accessibility
+- A silence threshold with a separate gain control for very quiet material
+- Peak limiting with separate responses for short transients and sustained peaks
+- Spatial balancing that corrects sustained left/right differences and adapts stereo width
+- Adaptive tonal balancing
+- Optional bandwidth extension that derives bass and treble from the input signal
+- Visualisations of loudness, spectral balance and stereo imaging
 
-This plugin's design was created with some of the following example situations in mind:
-- In-progress music producing to preview what the final master might sound like
-- Mastering music where turnaround time takes priority over control and intricacies
-- A good starting point for musicians first starting out on their sound engineering journey
-- Normalising individual instruments or voices that moved around, changed in dynamics a lot, or used multiple takes
+The plug-in also includes these workflow features.
+
+- Built-in and per-user presets
+- Delta mode to hear the difference between the original input and the processed output
+- Host automation for plug-in parameters
+- Opt-in desktop checks for newer stable releases, with a link to GitHub for manual installation
+- A per-instance DSP version setting. Saved sessions recall their selected version when that version is available, and new instances start with the latest DSP
+- Simple GUI mode with fewer visual effects
+
+I designed the plug-in with these situations in mind.
+
+- Previewing what the final master might sound like during music production
+- Mastering music when turnaround time takes priority over fine control
+- Giving musicians a starting point as they learn audio engineering
+- Levelling individual instruments or voices with variable dynamics, changes in mic position or multiple takes
 - Enhancing individual instruments or voices
-- Mixing compilation videos with video clips at different volume levels
-- General-purpose one-size-fits-all final online content mastering
+- Mixing compilation videos with clips at different volume levels
+- Quick general-purpose mastering for online content
 
-## Supported Devices
-<table class="tg"><thead>
-  <tr>
-    <th>Platform</th>
-    <th>Extension</th>
-    <th>Support</th>
-    <th>Note</th>
-  </tr>
-</thead>
-<tbody>
-  <tr>
-    <td rowspan="3">Windows</td>
-    <td>VST3</td>
-    <td>Yes</td>
-    <td></td>
-  </tr>
-  <tr>
-    <td>Standalone</td>
-    <td>Yes</td>
-    <td></td>
-  </tr>
-  <tr>
-    <td>AAX</td>
-    <td>Planned</td>
-    <td>Pending PACE signing certification</td>
-  </tr>
-  <tr>
-    <td rowspan="4">Mac OS</td>
-    <td>VST3</td>
-    <td>Planned</td>
-    <td></td>
-  </tr>
-  <tr>
-    <td>Standalone</td>
-    <td>Planned</td>
-    <td></td>
-  </tr>
-  <tr>
-    <td>AAX</td>
-    <td>Planned</td>
-    <td>Pending PACE signing certification</td>
-  </tr>
-  <tr>
-    <td>AUv3</td>
-    <td>Planned</td>
-    <td></td>
-  </tr>
-  <tr>
-    <td>iPad OS</td>
-    <td>AUv3</td>
-    <td>Planned</td>
-    <td>Will be a small one-time fee to offset the yearly developer fee</td>
-  </tr>
-</tbody>
-</table>
+## Platforms and formats
+
+| Platform | Formats | Release status |
+| --- | --- | --- |
+| Windows x64 | VST3, Standalone | First prerelease target, with one unsigned installer |
+| Windows x64 | AAX for Pro Tools | Planned, pending PACE signing |
+| macOS (Intel and Apple Silicon) | VST3, AUv2, Standalone with AUv3 | Planned |
+| macOS (Intel and Apple Silicon) | AAX for Pro Tools | Planned, pending PACE signing |
+| iPadOS 16 or later | Standalone app with AUv3 | Planned for the App Store, with a small one-time price to help cover the annual developer fee |
+
+Retail Pro Tools requires [PACE signing for AAX plug-ins](https://developer.avid.com/aax/). Build and packaging instructions are in the [release runbook](packaging/README.md).
 
 ## Supported Languages
+
 - English
 
 ## AI Use
-This project was my testing grounds to farmiliarise myself with integrated AI development, and as such a large portion of the code in this project was built assisted by LLMs. However, do not take that to mean the plugin is slop. All of the user interface designs and choices, functionality intricacies, vetting and QA testing was done by myself manually. Everything you see, and everything the plugin achieves for you, was explicitly designed, outlined and iterated on by me (or other contributors).
 
-When contribution is allowed, AI use is permitted, but you must ensure:
-- you are within your right to utilise the agent to contribute to this project under its licensing requirements,
-- the changes made are all targetted, functional in nature and git-friendly,
-- your agent is only executing on your explicit and thorough design intention,
-- the agent's output has been validated against said intentions and tested manually.
+This project was my testing grounds for familiarising myself with integrated AI development, and I used LLMs to help write much of the code. However, do not take that to mean the plugin is slop. All of the user interface designs and choices, functionality intricacies, vetting and QA testing was done by myself manually. Everything you see, and everything the plugin achieves for you, was explicitly designed, outlined and iterated on by me (or other contributors).
+
+When contributions are open, AI use is permitted under these conditions.
+
+- Your use of the agent complies with the applicable licences.
+- Changes are targeted, functional and easy to review in Git.
+- You give the agent explicit, detailed design instructions.
+- You verify that the agent's output matches your intentions and test it manually.
 
 ## Future Plans
-Once all of the planned platforms are supported, I would like to explore the possibility of running the standalone version of the app on windows as a headless virtual microphone software. This would allow you to easy run the program in the background, select your microphone, and the program would automatically create a temporary virtual microphone streaming your processed microphone input, ideal for voice calls.
 
-Unfortunately, this will be a rather large hurdle, as it requires shipping a basic driver alongside this program. Installing drivers requires that the drivers are signed, which is a highly complicated process, and not feasible for an individual like me. I would like to explore the possibility of using open-source free signing programs to assist in developing a highly-permissive-licensed sister project for a versatille windows audio driver runtime program that can create and destroy virtual audio input/output devices on command, which this project could then utilise to achieve our desired functionality.
+Once the planned platforms are supported, I'd like to explore using the Windows standalone app as a headless virtual microphone. The idea is to select your microphone and let the app run in the background, feeding processed audio to a virtual input for voice calls.
 
-I would also like to continue improving the tonal balance and bandwidth extension algorithms, as well as improving other factors of the plugin based on user feedback. This is why I built the DSP version selector, because this plugin is intended to keep getting better over time and make it easy to send those improvements out to users.
+A kernel-mode virtual audio driver would need to meet [Microsoft's driver-signing requirements](https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/code-signing-reqs) for public distribution. I'd like to explore a separate, permissively licensed project for a reusable Windows driver that can create and remove virtual audio input and output devices on demand.
+
+I'd also like to keep improving tonal balance, bandwidth extension and other parts of the plug-in based on user feedback. This is why we have the DSP version selector, to let users try new processing while retaining access to earlier versions that are included in the build.
