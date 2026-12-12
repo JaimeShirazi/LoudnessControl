@@ -172,7 +172,9 @@ private:
         static constexpr int sharedY = dividerY + 1 + sectionSize / 2;
         static constexpr int guiY = sharedY + sectionHeight + sectionSize / 2 + 10; // Room for the legend.
         static constexpr int languageY = guiY + 90;
-        static constexpr int height = languageY + 94;
+        static constexpr int footerHeight = 74, buttonAreaHeight = 56;
+        static constexpr int noticeDividerY = languageY + rowHeight + 12;
+        static constexpr int height = noticeDividerY + footerHeight + buttonAreaHeight;
 
         int preferredHeight() const
         {
@@ -312,6 +314,16 @@ private:
             g.setFont(fonts.make(17.0f, Fonts::Style::numeric));
             g.drawText(historyDuration.getTextFromValue(historyDuration.getValue()),
                        getWidth() - 92, guiY + 47, 64, 24, juce::Justification::centredRight);
+
+            const auto noticeY = getHeight() - buttonAreaHeight - footerHeight;
+            g.setColour(colours::display(colours::border));
+            g.drawHorizontalLine(noticeY, 16.0f, static_cast<float>(getWidth() - 16));
+            g.setColour(colours::text.withAlpha(0.56f));
+            g.setFont(fonts.make(14.0f));
+            g.drawText(juce::String::fromUTF8("© Jaime Shirazi"),
+                       16, noticeY + 6, getWidth() - 32, 18, juce::Justification::centredLeft);
+            g.drawFittedText(tr(text::reportIssues).replace("{email}", JucePlugin_ManufacturerEmail),
+                             16, noticeY + 24, getWidth() - 32, 46, juce::Justification::topLeft, 3, 1.0f);
         }
         void resized() override
         {
@@ -326,10 +338,10 @@ private:
             updateStatus.setBounds(16, languageY + 67, getWidth() - 32, 24);
            #endif
            #if LOUDNESS_PROFILE
-            copyTimings.setBounds(16, getHeight() - 56, 128, 40);
+            copyTimings.setBounds(16, getHeight() - buttonAreaHeight, 128, 40);
            #endif
-            revert.setBounds(getWidth() - 216, getHeight() - 56, 96, 40);
-            done.setBounds(getWidth() - 112, getHeight() - 56, 96, 40);
+            revert.setBounds(getWidth() - 216, getHeight() - buttonAreaHeight, 96, 40);
+            done.setBounds(getWidth() - 112, getHeight() - buttonAreaHeight, 96, 40);
         }
     private:
         const Fonts& fonts;

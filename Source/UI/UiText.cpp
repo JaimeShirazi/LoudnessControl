@@ -311,6 +311,13 @@ constexpr Translation catalog[] {
     // Accessible name for the reduced-effects checkbox.
     { text::simpleGui,
       "簡易表示", "Einfache Oberfläche", "简洁界面", "Interface simplifiée", "Interfaz simple" },
+    // Tells users where to report issues. Keep {email} as a placeholder.
+    { text::reportIssues,
+      "問題が発生した場合は、GitHub で報告するか、{email} にメールでご連絡ください。",
+      "Wenn Probleme auftreten, melde sie auf GitHub oder sende eine E-Mail an {email}.",
+      "如果遇到问题，请在 GitHub 上报告，或发送电子邮件至 {email}。",
+      "Si vous rencontrez un problème, signalez-le sur GitHub ou envoyez un e-mail à {email}.",
+      "Si tienes algún problema, repórtalo en GitHub o envía un correo a {email}." },
     // Closes Settings and retains edits.
     { text::done,
       "完了", "Fertig", "完成", "Terminé", "Listo" },

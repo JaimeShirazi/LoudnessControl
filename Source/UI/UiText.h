@@ -91,6 +91,7 @@ namespace text
     inline constexpr auto thisInstance = "This instance";
     inline constexpr auto allInstances = "All instances for this user";
     inline constexpr auto simpleGui = "Simple GUI";
+    inline constexpr auto reportIssues = "If you experience any issues, report them on GitHub or email {email}";
     inline constexpr auto done = "Done";
     inline constexpr auto revert = "Revert";
     inline constexpr auto copyTimings = "Copy timings";
