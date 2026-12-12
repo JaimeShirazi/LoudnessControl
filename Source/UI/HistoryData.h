@@ -113,14 +113,14 @@ inline constexpr double windowSeconds = 7.5;
 inline constexpr double maximumGap = 0.25;
 
 // The right edge follows audio time with a small display-only reservoir.
-// It can drain to the final real frame when callbacks stop.
+// It keeps scrolling at wall-clock speed when frames stop arriving.
 struct PresentationClock
 {
     static constexpr double delay = 0.075;
     double time = 0.0, lastWall = 0.0, lastNewest = 0.0, reservoir = delay;
     bool started = false;
 
-    void advance(double wall, double newest) noexcept
+    void advance(double wall, double newest, bool received) noexcept
     {
         const double dt = std::max(0.0, wall - lastWall);
         const double batch = newest - lastNewest;
@@ -132,9 +132,12 @@ struct PresentationClock
             reservoir = wanted >= reservoir ? wanted : wanted + (reservoir - wanted) * std::exp(-batch / 2.0);
         }
         const double backlog = newest - time;
-        if (!started || newest < lastNewest || newest - lastNewest > maximumGap
-            || backlog > 2.0 * maximumGap)
+        if (!started)
             time = newest - reservoir;
+        else if (!received)
+            time += dt;
+        else if (batch > maximumGap || backlog > 2.0 * maximumGap)
+            time = std::max(time, newest - reservoir);
         else
         {
             // A bounded phase correction tracks clock drift and variable batches.
@@ -225,7 +228,7 @@ void visibleSegments(const Samples& samples, double right, double duration, Call
 }
 
 
-enum class Display { graph, waitingForPlayback, waitingForSignal };
+enum class Display { graph, waiting };
 inline constexpr int refreshRate = static_cast<int>(dsp::tuning::historyHz);
 
 // Message-thread state, independent of the wall-clock timer and drawing surface.
@@ -257,15 +260,13 @@ public:
         const auto oldDisplay = display;
         const bool guideChanged = target != newTarget;
         target = newTarget;
-        const auto playback = queue.playback();
         bool received = false;
-        double batchStart = -1.0;
         dsp::HistoryQueue::Frame frame {};
         while (result.drained < dsp::HistoryQueue::capacity && queue.tryPop(frame))
         {
             ++result.drained;
-            if (frame.stream != queue.currentStream() || playback == dsp::Playback::stopped) continue;
-            const auto& s = frame.sample;
+            if (frame.stream != queue.currentStream()) continue;
+            auto s = frame.sample;
             if (!std::isfinite(s.time) || !std::isfinite(s.beforeCompression) || !std::isfinite(s.afterCompression)
                 || !std::isfinite(s.afterRegularCompression) || !std::isfinite(s.output) || !std::isfinite(s.limiterReductionDb)
                 || !std::isfinite(s.silenceMix) || !std::isfinite(s.pregainMix)) continue;
@@ -275,32 +276,38 @@ public:
                 samples.clear();
                 clock = {};
                 stream = frame.stream;
-                batchStart = -1.0;
+                timeOffset = 0.0;
+                received = false;
             }
-            if ((samples.empty() && !s.programmePresent) || (!samples.empty() && s.time <= samples.back().time)) continue;
-            if (batchStart < 0.0) batchStart = s.time;
+            s.time += timeOffset;
+            if (samples.empty() ? !s.programmePresent : s.time <= samples.back().time) continue;
+            if (!received && !samples.empty() && clock.time > samples.back().time)
+            {
+                // Retain the empty span when audio callbacks resume on a clock that stopped.
+                const auto shift = std::max(0.0, clock.time + clock.reservoir - s.time);
+                timeOffset += shift;
+                s.time += shift;
+                s.followsDrop = true;
+            }
             samples.push_back(s);
             trim(s.time);
             received = true;
         }
-        if (received)
+        const auto previousTime = clock.time;
+        if (!samples.empty())
         {
-            const auto newest = samples.back().time;
-            lastArrival = wall;
-            timeout = std::clamp(3.0*(newest-batchStart+1.0/refreshRate), 0.35, 3.0);
+            clock.advance(wall, samples.back().time, received);
+            if (samples.back().time <= clock.time - window)
+            {
+                samples.clear();
+                clock = {};
+                timeOffset = 0.0;
+            }
         }
-        const bool current = !samples.empty() && stream == queue.currentStream();
-        const bool fresh = current && wall-lastArrival <= timeout;
-        display = playback == dsp::Playback::stopped ? Display::waitingForPlayback
-                : fresh ? Display::graph
-                : playback == dsp::Playback::playing && current ? Display::waitingForPlayback
-                : Display::waitingForSignal;
+        display = samples.empty() ? Display::waiting : Display::graph;
         result.repaint = guideChanged || display != oldDisplay;
         if (display != Display::graph) return result;
 
-        const auto previousTime = clock.time;
-        if (oldDisplay != Display::graph) clock.lastWall = wall;
-        clock.advance(wall, samples.back().time);
         if (!visible || (!received && clock.time == previousTime && !guideChanged)) return result;
         LevelRange range(target);
         float cutPeak = 0.0f, liftPeak = 0.0f;
@@ -326,7 +333,7 @@ public:
     }
 
     float target = -14.0f;
-    Display display = Display::waitingForSignal;
+    Display display = Display::waiting;
     std::deque<Sample> samples;
     PresentationClock clock;
     Scale scale;
@@ -340,7 +347,7 @@ private:
     }
 
     double window = windowSeconds;
-    double lastTick = 0.0, lastArrival = -1.0, timeout = 0.35;
+    double lastTick = 0.0, timeOffset = 0.0;
     std::uint32_t stream = 0;
 };
 }

@@ -74,6 +74,7 @@ void AudioEngine::processVersion(float* const* audio, int samples, const paramet
     const int keys = p.sidechain && sidechain != nullptr && (sidechainChannels == 1 || sidechainChannels == 2)
                    ? sidechainChannels : 0;
     const auto playback = history.playback();
+    const bool captureHistory = history.isHistoryEnabled();
     const auto latency = static_cast<unsigned>(getLatencySamples());
     limiter.beginBlock(samples);
     auto& spectrum = history.spectrum();
@@ -154,7 +155,7 @@ void AudioEngine::processVersion(float* const* audio, int samples, const paramet
             programmeOutput[ch] = audio[ch][i];
             if (monitor > 0.0) audio[ch][i] = finiteFloat(audio[ch][i] - monitor*dry[ch]);
         }
-        if (clock >= firstHistoryClock && playback != Playback::stopped)
+        if (captureHistory && clock >= firstHistoryClock)
             outputMeter.push(dry, limited.history.beforeCompression, limited.before, programmeOutput,
                              (1.0-dryAmount)*(1.0-mix), limited.history, limiterGain, monitor > 0.0, clock-latency, history, playback);
         ++clock;

@@ -94,8 +94,7 @@ namespace text
     inline constexpr auto done = "Done";
     inline constexpr auto revert = "Revert";
     inline constexpr auto copyTimings = "Copy timings";
-    inline constexpr auto waitingPlayback = "Waiting for playback";
-    inline constexpr auto waitingSignal = "Waiting for signal";
+    inline constexpr auto waitingInputOrPlayback = "Waiting for input or playback";
     inline constexpr auto right = "Right";
     inline constexpr auto left = "Left";
     inline constexpr auto language = "Language";

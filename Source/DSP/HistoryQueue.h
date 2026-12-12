@@ -32,6 +32,9 @@ class HistoryQueue
 public:
     static constexpr std::uint32_t capacity = 2048;
 
+    explicit HistoryQueue(bool collectHistory = true) noexcept : historyEnabled(collectHistory) {}
+    bool isHistoryEnabled() const noexcept { return historyEnabled; }
+
    #if LOUDNESS_PROFILE
     profile::Trace timings;
    #endif
@@ -103,6 +106,7 @@ private:
     static constexpr std::uint32_t storageSize = capacity + 1;
     static_assert(std::atomic<std::uint32_t>::is_always_lock_free,
                   "History transport requires lock-free 32-bit atomics");
+    const bool historyEnabled;
     std::atomic<Playback> transport { Playback::unknown };
     std::atomic<unsigned> sampleRate { 48000 };
     SpectrumQueue spectrumFrames;

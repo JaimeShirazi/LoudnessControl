@@ -687,7 +687,7 @@ void render(const Options& options,const ExtensionMixer::Settings* mixerSettings
 
     juce::ScopedNoDenormals noDenormals;
     dsp::AudioEngine engine;
-    dsp::HistoryQueue history;
+    dsp::HistoryQueue history { false }; // The offline renderer has no history display.
     std::unique_ptr<ExtensionMixer> mixer;
     if (mixerSettings) mixer=std::make_unique<ExtensionMixer>(rate,channels,*mixerSettings);
     const bool useEngine=!mixer || (mixerSettings->tap==ExtensionMixer::Tap::final && values.spectralIndependence>0);
@@ -696,7 +696,6 @@ void render(const Options& options,const ExtensionMixer::Settings* mixerSettings
         engine.prepare(rate, options.blockSize, channels);
         engine.playbackStarted();
     }
-    history.setPlayback(dsp::Playback::stopped); // Suppresses visualization only.
     const auto latency = useEngine ? engine.getLatencySamples() : 0;
     TapBuffer captured;
     const bool pitchTapping = options.pitchTap != PitchTap::none;

@@ -23,7 +23,7 @@ public:
         timeline.target = target->load(std::memory_order_relaxed);
         // Dragging an adjacent control should not rebuild an unchanged plot.
         refreshImageBuffering();
-        startTimerHz(UiPreferences::simpleGui() ? 30 : idleRate);
+        startTimerHz(idleRate);
     }
 
     void setHistoryDuration(double seconds)
@@ -36,9 +36,8 @@ public:
     void refreshRenderingMode()
     {
         DisplayFrame::resized();
-        const bool simple = UiPreferences::simpleGui();
         refreshImageBuffering();
-        if (!frozen) startTimerHz(simple ? 30 : (fastTimer ? history::refreshRate : idleRate));
+        if (!frozen) startTimerHz(timerRate());
         repaint();
     }
 
@@ -312,9 +311,9 @@ private:
             }
         }
 
-        if (timeline.display != history::Display::graph)
+        if (timeline.display == history::Display::waiting)
         {
-            const auto message = timeline.display == history::Display::waitingForPlayback ? tr(text::waitingPlayback) : tr(text::waitingSignal);
+            const auto message = tr(text::waitingInputOrPlayback);
             const float height = std::clamp(screen.getWidth()*0.085f, 24.0f, 36.0f);
             juce::GlyphArrangement glyphs;
             glyphs.addFittedText(fonts.make(height), message, screen.getX()+6.0f, screen.getY(),
@@ -416,6 +415,12 @@ private:
     static constexpr int idleRate = 15;
     static constexpr float fillOpacity = 0.24f;
 
+    int timerRate() const noexcept
+    {
+        if (!fastTimer) return idleRate;
+        return UiPreferences::simpleGui() ? 30 : history::refreshRate;
+    }
+
     struct Trace
     {
         juce::Path path;
@@ -499,7 +504,7 @@ private:
         if (active != fastTimer)
         {
             fastTimer = active;
-            if (!UiPreferences::simpleGui()) startTimerHz(active ? history::refreshRate : idleRate);
+            startTimerHz(timerRate());
         }
         if (result.repaint && showing) repaint();
     }

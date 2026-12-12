@@ -320,12 +320,9 @@ constexpr Translation catalog[] {
     // Copies profiling measurements to the clipboard.
     { text::copyTimings,
       "処理時間をコピー", "Messzeiten kopieren", "复制耗时数据", "Copier les mesures", "Copiar tiempos" },
-    // The timeline is waiting for playback data.
-    { text::waitingPlayback,
-      "再生待機中", "Warte auf Wiedergabe", "等待播放", "En attente de lecture", "Esperando reproducción" },
-    // The display is waiting for audio.
-    { text::waitingSignal,
-      "信号待機中", "Warte auf Signal", "等待信号", "En attente de signal", "Esperando señal" },
+    // The timeline is waiting for live input or playback.
+    { text::waitingInputOrPlayback,
+      "入力または再生を待機中", "Warte auf Eingangssignal oder Wiedergabe", "等待输入或播放", "En attente d’un signal d’entrée ou de la lecture", "Esperando entrada o reproducción" },
     // Right audio channel, labelled at the top of the imaging display.
     { text::right,
       "右", "Rechts", "右", "Droite", "Derecha" },
