@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(LoudnessControl VERSION 0.1.1 LANGUAGES C CXX)
+project(LoudnessControl VERSION 0.1.2 LANGUAGES C CXX)
 
 # C++17 baseline; JUCE module targets raise the minimum if required.
 set(CMAKE_CXX_STANDARD 17)

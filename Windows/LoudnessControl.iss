@@ -19,6 +19,7 @@ InfoBeforeFile={#NoticesFile}
 CloseApplications=yes
 CloseApplicationsFilter=*.exe,*.vst3,*.aaxplugin
 RestartApplications=no
+SolidCompression=yes
 WizardStyle=modern dark
 SetupIconFile=..\Resources\Branding\Setup.ico
 WizardSmallImageFile=..\Resources\Branding\InstallerHeader.png
