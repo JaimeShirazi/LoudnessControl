@@ -79,9 +79,22 @@ LoudnessControlAudioProcessorEditor::LoudnessControlAudioProcessorEditor (Loudne
     const auto minimumSize = view.getMinimumLogicalSize();
     const auto minimumWidth = static_cast<int>(std::ceil(minimumSize.x * loudness::ui::SettingsOverlay::minimumScale));
     setResizeLimits(minimumWidth, 260, 4096, 4096);
-    const auto scale = view.getBaseScale();
 
-    setSize(1200, static_cast<int>(std::ceil(minimumSize.y * scale)));
+    // Fit the 3:2 opening size without changing the host's resize limits.
+    const auto preferredHeight = static_cast<int>(std::ceil(minimumSize.y * view.getBaseScale()));
+    auto aspectUnits = preferredHeight / 2;
+    const auto& desktop = juce::Desktop::getInstance();
+    if (const auto* display = desktop.getDisplays().getDisplayForPoint(juce::Desktop::getMousePosition().toFloat()))
+    {
+        const auto screen = display->logicalBounds;
+        const auto available = screen.reduced(screen.getWidth() * 0.1f, screen.getHeight() * 0.1f)
+                                     .getIntersection(display->userBounds);
+        if (!available.isEmpty())
+            aspectUnits = juce::jmin(aspectUnits, static_cast<int>(available.getWidth() / 3.0f),
+                                                 static_cast<int>(available.getHeight() / 2.0f));
+    }
+
+    setSize(aspectUnits * 3, aspectUnits * 2);
    #if JUCE_WINDOWS || JUCE_MAC
     view.bindReleaseUpdates(p.wrapperType);
    #endif
