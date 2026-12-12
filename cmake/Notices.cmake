@@ -8,6 +8,7 @@ function(loudness_write_notices output_dir formats)
         file(APPEND "${notices}" "\nCorresponding source for this release:\n${LOUDNESS_SOURCE_URL}\n")
     endif()
     file(APPEND "${notices}" "\nSome interface icons are adapted from Google's Material Symbols and are licensed under the Apache License 2.0. The full Apache-2.0 text appears below.\nhttps://github.com/google/material-design-icons\n")
+    file(APPEND "${notices}" "\nThe embedded Japanese, Simplified Chinese, heading and version fonts are renamed subsets of M PLUS 1, Noto Sans SC, Syncopate and Major Mono Display, respectively. The original font notices and licences appear below.\n")
     set(texts
         LICENSE.txt
         JUCE/LICENSE.md

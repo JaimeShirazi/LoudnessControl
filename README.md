@@ -48,6 +48,16 @@ Retail Pro Tools requires [PACE signing for AAX plug-ins](https://developer.avid
 
 On Windows, use [Build.ps1](Build.ps1) to build an installer or [BuildWithoutInstaller.ps1](BuildWithoutInstaller.ps1) to build without one.
 
+### Embedded fonts
+
+Normal builds use the checked-in font subsets. When adding Japanese or Simplified Chinese UI text, regenerate them from the repository root with Python 3.10 or newer and `fonttools==4.63.0` installed in that Python environment.
+
+```sh
+python Resources/Fonts/subset_fonts.py
+```
+
+The script reads both language columns and the native language names from the UI catalog. Include the updated files in `Resources/Fonts/Subsets` with translation changes. To regenerate automatically during CMake builds, configure with `-DLOUDNESS_REGENERATE_FONT_SUBSETS=ON`. That option writes to the build directory and uses the Python interpreter selected by CMake.
+
 ## Licensing
 
 Loudness Control's project code is licensed under the [GNU GPLv3](LICENSE.txt). The pinned JUCE 9 modules use the [GNU AGPLv3](Resources/Licenses/AGPL-3.0.txt) for open-source builds.

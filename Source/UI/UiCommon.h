@@ -79,7 +79,7 @@ struct Fonts
     juce::Typeface::Ptr headerBold, headerRegular, headerVersion, regular;
     juce::SharedResourcePointer<LanguageFaces> languageFaces;
 
-    const juce::Typeface::Ptr getTypeface(Style style, UiLanguage language) const
+    juce::Typeface::Ptr getTypeface(Style style) const
     {
         switch (style)
         {
@@ -87,13 +87,6 @@ struct Fonts
             case Style::headerRegular:    return headerRegular;
             case Style::headerVersion:    return headerVersion;
             case Style::regular:
-                switch (language)
-                {
-                    case UiLanguage::japanese:          return languageFaces->japanese;
-                    case UiLanguage::simplifiedChinese: return languageFaces->simplifiedChinese;
-                    default: break;
-                }
-                break;
             case Style::numeric: break;
         }
         return regular;
@@ -102,11 +95,18 @@ struct Fonts
     juce::Font make(float height, Style style = Style::regular,
                     UiLanguage language = resolvedUiLanguage(UiPreferences::language())) const
     {
-       const auto& face = getTypeface(style, language);
+        const auto face = getTypeface(style);
        #if JUCE_MAJOR_VERSION >= 8
-        if (face != nullptr)
-            return juce::Font(juce::FontOptions(face).withHeight(height));
-        return juce::Font(juce::FontOptions(height, juce::Font::plain));
+        auto options = face != nullptr ? juce::FontOptions(face).withHeight(height)
+                                       : juce::FontOptions(height, juce::Font::plain);
+        if (style == Style::regular || style == Style::numeric)
+        {
+            const auto fallback = language == UiLanguage::japanese ? languageFaces->japanese
+                : language == UiLanguage::simplifiedChinese ? languageFaces->simplifiedChinese : nullptr;
+            if (fallback != nullptr)
+                options = options.withFallbacks({ fallback->getName() });
+        }
+        return juce::Font(options);
        #else
         if (face != nullptr)
             return juce::Font(face).withHeight(height);
@@ -159,12 +159,7 @@ public:
 private:
     juce::Font versionFont() const
     {
-        auto font = fonts.make(16.0f, Fonts::Style::numeric);
-        const auto language = resolvedUiLanguage(UiPreferences::language());
-        if (language == UiLanguage::japanese || language == UiLanguage::simplifiedChinese)
-            if (auto face = fonts.getTypeface(Fonts::Style::regular, language))
-                font.setPreferredFallbackFamilies({ face->getName() });
-        return font;
+        return fonts.make(16.0f, Fonts::Style::numeric);
     }
 
     const Fonts& fonts;

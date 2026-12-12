@@ -147,22 +147,46 @@ endif()
 target_sources(LoudnessControl PRIVATE ${LOUDNESS_SOURCES})
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/Source" PREFIX Source FILES ${LOUDNESS_SOURCES})
 
-# Preserve the BinaryData namespace and all resources (including licences).
+set(_font_dir "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Fonts")
+set(_font_sources
+    M_PLUS_1/MPLUS1-Medium.ttf
+    Noto_Sans_SC/NotoSansSC-Medium.ttf
+    Syncopate/Syncopate-Bold.ttf
+    Syncopate/Syncopate-Regular.ttf
+    Major_Mono_Display/MajorMonoDisplay-Regular.ttf
+)
+option(LOUDNESS_REGENERATE_FONT_SUBSETS "Regenerate embedded font subsets with Python and FontTools" OFF)
+set(_font_subset_dir "${_font_dir}/Subsets")
+if(LOUDNESS_REGENERATE_FONT_SUBSETS)
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+    set(_font_subset_dir "${CMAKE_CURRENT_BINARY_DIR}/FontSubsets")
+endif()
+foreach(_font IN LISTS _font_sources)
+    get_filename_component(_font_name "${_font}" NAME)
+    list(APPEND _font_subsets "${_font_subset_dir}/${_font_name}")
+endforeach()
+if(LOUDNESS_REGENERATE_FONT_SUBSETS)
+    list(TRANSFORM _font_sources PREPEND "${_font_dir}/")
+    add_custom_command(OUTPUT ${_font_subsets}
+        COMMAND "${Python3_EXECUTABLE}" "${_font_dir}/subset_fonts.py" --output-dir "${_font_subset_dir}"
+        DEPENDS "${_font_dir}/subset_fonts.py" "${_font_dir}/Baumans/Baumans-Regular.ttf"
+                "${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/UiText.cpp" ${_font_sources}
+        VERBATIM
+    )
+endif()
+
+# Preserve the BinaryData namespace and all licence resources.
 juce_add_binary_data(LoudnessControlResources
     NAMESPACE BinaryData
     HEADER_NAME BinaryData.h
     SOURCES
         Resources/Fonts/Baumans/Baumans-Regular.ttf
         Resources/Fonts/Baumans/OFL.txt
-        Resources/Fonts/Major_Mono_Display/MajorMonoDisplay-Regular.ttf
         Resources/Fonts/Major_Mono_Display/OFL.txt
         Resources/Fonts/Syncopate/LICENSE.txt
-        Resources/Fonts/Syncopate/Syncopate-Bold.ttf
-        Resources/Fonts/Syncopate/Syncopate-Regular.ttf
-        Resources/Fonts/M_PLUS_1/MPLUS1-Medium.ttf
         Resources/Fonts/M_PLUS_1/OFL.txt
-        Resources/Fonts/Noto_Sans_SC/NotoSansSC-Medium.ttf
         Resources/Fonts/Noto_Sans_SC/OFL.txt
+        ${_font_subsets}
         Resources/Presets/GentlePolish.xml
         Resources/Presets/UnifyClips.xml
         Resources/Presets/FullySmashed.xml
