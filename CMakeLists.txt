@@ -13,7 +13,7 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/JUCE/CMakeLists.txt")
 endif()
 add_subdirectory(JUCE EXCLUDE_FROM_ALL)
 
-# Use a cache variable so each platform and CI job can choose its wrappers.
+# Use a cache variable so each platform can choose its wrappers.
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(_default_formats AUv3 Standalone)
 elseif(APPLE)
@@ -90,7 +90,7 @@ juce_add_plugin(LoudnessControl
 )
 
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND TARGET LoudnessControl_Standalone)
-    include(packaging/Notices.cmake)
+    include(cmake/Notices.cmake)
     set(_notices_dir "${CMAKE_CURRENT_BINARY_DIR}/DistributionNotices")
     loudness_write_notices("${_notices_dir}" "${LOUDNESS_FORMATS}")
     juce_add_bundle_resources_directory(LoudnessControl_Standalone "${_notices_dir}")

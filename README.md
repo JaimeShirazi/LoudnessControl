@@ -24,7 +24,7 @@ The plug-in also includes these workflow features.
 - A per-instance DSP version setting. Saved sessions recall their selected version when that version is available, and new instances start with the latest DSP
 - Simple GUI mode with fewer visual effects
 
-I designed the plug-in with these situations in mind.
+Typical uses include the following.
 
 - Previewing what the final master might sound like during music production
 - Mastering music when turnaround time takes priority over fine control
@@ -39,12 +39,18 @@ I designed the plug-in with these situations in mind.
 | Platform | Formats | Release status |
 | --- | --- | --- |
 | Windows x64 | VST3, Standalone | First prerelease target, with one unsigned installer |
-| Windows x64 | AAX for Pro Tools | Planned, pending PACE signing |
+| Windows x64 | AAX for Pro Tools | Included in the installer for Pro Tools developer builds, pending PACE signing for retail use |
 | macOS (Intel and Apple Silicon) | VST3, AUv2, Standalone with AUv3 | Planned |
 | macOS (Intel and Apple Silicon) | AAX for Pro Tools | Planned, pending PACE signing |
 | iPadOS 16 or later | Standalone app with AUv3 | Planned for the App Store, with a small one-time price to help cover the annual developer fee |
 
-Retail Pro Tools requires [PACE signing for AAX plug-ins](https://developer.avid.com/aax/). Build and packaging instructions are in the [release runbook](packaging/README.md).
+Retail Pro Tools requires [PACE signing for AAX plug-ins](https://developer.avid.com/aax/).
+
+On Windows, use [Build.ps1](Build.ps1) to build an installer or [BuildWithoutInstaller.ps1](BuildWithoutInstaller.ps1) to build without one.
+
+## Licensing
+
+Loudness Control's project code is licensed under the [GNU GPLv3](LICENSE.txt). The pinned JUCE 9 modules use the [GNU AGPLv3](Resources/Licenses/AGPL-3.0.txt) for open-source builds.
 
 ## Supported Languages
 
@@ -59,7 +65,7 @@ Choose **Settings → Language** to change the interface for all instances for t
 
 ## AI Use
 
-This project was my testing grounds for familiarising myself with integrated AI development, and I used LLMs to help write much of the code. However, do not take that to mean the plugin is slop. All of the user interface designs and choices, functionality intricacies, vetting and QA testing was done by myself manually. Everything you see, and everything the plugin achieves for you, was explicitly designed, outlined and iterated on by me (or other contributors).
+AI tools assisted with a large amount of backend development. The functional and user experience design and assets, as well as QA, was and will always be led by myself and other human contributors.
 
 When contributions are open, AI use is permitted under these conditions.
 
@@ -67,11 +73,3 @@ When contributions are open, AI use is permitted under these conditions.
 - Changes are targeted, functional and easy to review in Git.
 - You give the agent explicit, detailed design instructions.
 - You verify that the agent's output matches your intentions and test it manually.
-
-## Future Plans
-
-Once the planned platforms are supported, I'd like to explore using the Windows standalone app as a headless virtual microphone. The idea is to select your microphone and let the app run in the background, feeding processed audio to a virtual input for voice calls.
-
-A kernel-mode virtual audio driver would need to meet [Microsoft's driver-signing requirements](https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/code-signing-reqs) for public distribution. I'd like to explore a separate, permissively licensed project for a reusable Windows driver that can create and remove virtual audio input and output devices on demand.
-
-I'd also like to keep improving tonal balance, bandwidth extension and other parts of the plug-in based on user feedback. This is why we have the DSP version selector, to let users try new processing while retaining access to earlier versions that are included in the build.

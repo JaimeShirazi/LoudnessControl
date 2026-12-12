@@ -3,11 +3,15 @@ function(loudness_write_notices output_dir formats)
     file(MAKE_DIRECTORY "${output_dir}")
     set(notices "${output_dir}/LoudnessControl-Notices.txt")
     string(ASCII 239 187 191 bom)
-    file(WRITE "${notices}" "${bom}Loudness Control distribution notices\n\nCopyright and warranty terms are included in the following texts.\n")
-    file(APPEND "${notices}" "\nThe Material Symbols Outlined Upgrade icon is copyright Google LLC and licensed under Apache License 2.0, reproduced below in the SheenBidi license entry.\nhttps://github.com/google/material-design-icons\n")
+    file(WRITE "${notices}" "${bom}Loudness Control distribution notices\n\nLoudness Control project code is distributed under the GNU General Public License, version 3.\nJUCE Framework modules are copyright Raw Material Software Limited and are used under the GNU Affero General Public License, version 3.\nBoth full licence texts and the applicable dependency notices are included below.\n")
+    if(LOUDNESS_SOURCE_URL)
+        file(APPEND "${notices}" "\nCorresponding source for this release:\n${LOUDNESS_SOURCE_URL}\n")
+    endif()
+    file(APPEND "${notices}" "\nSome interface icons are adapted from Google's Material Symbols and are licensed under the Apache License 2.0. The full Apache-2.0 text appears below.\nhttps://github.com/google/material-design-icons\n")
     set(texts
         LICENSE.txt
         JUCE/LICENSE.md
+        Resources/Licenses/AGPL-3.0.txt
         "JUCE/modules/juce_audio_formats/codecs/flac/Flac Licence.txt"
         JUCE/modules/juce_audio_formats/codecs/ogg/COPYING
         JUCE/modules/juce_audio_formats/codecs/vorbis/COPYING
@@ -39,16 +43,13 @@ function(loudness_write_notices output_dir formats)
         list(APPEND texts JUCE/modules/juce_audio_plugin_client/AU/AudioUnitSDK/LICENSE.txt)
     endif()
     if(aax GREATER_EQUAL 0)
+        file(APPEND "${notices}" "\nThe bundled Avid AAX SDK code is used under its GPLv3 option.\n")
         list(APPEND texts JUCE/modules/juce_audio_plugin_client/AAX/SDK/LICENSE.txt)
     endif()
     foreach(path IN LISTS texts)
         file(READ "${root}/${path}" contents)
         file(APPEND "${notices}" "\n------------------------------------------------------------\n${path}\n\n${contents}\n")
     endforeach()
-    if(EXISTS "${root}/packaging/Additional-Notices.txt")
-        file(READ "${root}/packaging/Additional-Notices.txt" contents)
-        file(APPEND "${notices}" "\n------------------------------------------------------------\n${contents}\n")
-    endif()
 endfunction()
 
 if(CMAKE_SCRIPT_MODE_FILE)

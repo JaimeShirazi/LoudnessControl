@@ -1,151 +1,61 @@
-param(
-    [string]$Version,
-    [ValidateSet('Debug', 'Release')]
-    [string]$Configuration = 'Release',
-    [ValidateSet('All', 'VST3', 'AAX', 'Standalone')]
-    [string]$Format = 'All'
-)
+[CmdletBinding()]
+param([string]$Version)
 
 $ErrorActionPreference = 'Stop'
 
-# Only installation into the system VST3 folder requires administrator rights.
-$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (($Format -in @('All', 'VST3')) -and -not $isAdmin) {
-    $arguments = @(
-        '-NoProfile'
-        '-ExecutionPolicy', 'Bypass'
-        '-File', "`"$PSCommandPath`""
-        '-Configuration', $Configuration
-        '-Format', $Format
-    )
-    if ($PSBoundParameters.ContainsKey('Version')) {
-        $Version = $Version.Trim()
-
-        if ($Version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
-            throw 'Use MAJOR.MINOR.PATCH for the version.'
-        }
-
-        $arguments += @('-Version', $Version)
-    }
-
-    $process = Start-Process powershell.exe `
-        -Verb RunAs `
-        -ArgumentList $arguments `
-        -Wait `
-        -PassThru
-
-    exit $process.ExitCode
-}
-
-function Invoke-Checked {
-    param([string]$Program, [string[]]$Arguments)
+function Invoke-Checked([string]$Program, [string[]]$Arguments) {
     & $Program @Arguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "$Program failed (exit code $LASTEXITCODE)."
-    }
+    if ($LASTEXITCODE -ne 0) { throw "$Program failed (exit code $LASTEXITCODE)." }
 }
 
+$iscc = $env:LC_WINDOWS_ISCC
+if (-not $iscc) { $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe' }
+if (-not (Test-Path -LiteralPath $iscc -PathType Leaf)) { throw 'Install Inno Setup 6 or set LC_WINDOWS_ISCC to ISCC.exe.' }
+$iscc = (Get-Item -LiteralPath $iscc).FullName
+
+$previousScope = $env:LOUDNESS_CMAKE_SCOPE
+$buildLock = $null
 Push-Location -LiteralPath $PSScriptRoot
 try {
-    Get-Command git, cmake -CommandType Application | Out-Null
+    $output = Join-Path $PSScriptRoot 'build/installer'
+    $pending = Join-Path $output 'pending'
+    New-Item -ItemType Directory -Path $pending -Force | Out-Null
+    $buildLock = [IO.File]::Open((Join-Path $PSScriptRoot 'build/windows-build.lock'), 'OpenOrCreate', 'Write', 'None')
+    $env:LOUDNESS_CMAKE_SCOPE = 'installer/'
+    $buildArguments = @{ ForInstaller = $true }
+    if ($PSBoundParameters.ContainsKey('Version')) { $buildArguments.Version = $Version }
+    $build = & (Join-Path $PSScriptRoot 'BuildWithoutInstaller.ps1') @buildArguments
+    $version = $build.Version
+    $notices = Join-Path $output 'Notices'
+    $name = "LoudnessControl-$version"
+    $sourceArchive = "$name-source.zip"
+    $sourceUrl = "https://github.com/JaimeShirazi/LoudnessControl/releases/download/v$version/$sourceArchive"
 
-    $cmakeFile = Join-Path $PSScriptRoot 'CMakeLists.txt'
-    $contents = [System.IO.File]::ReadAllText($cmakeFile)
-    $pattern = '(?m)^[ \t]*project\([ \t]*LoudnessControl[ \t]+VERSION[ \t]+(?<version>\d+\.\d+\.\d+)(?=[ \t]+LANGUAGES\b)'
-    $matchesFound = [regex]::Matches($contents, $pattern)
-    if ($matchesFound.Count -ne 1) {
-        throw 'Expected exactly one LoudnessControl project version in CMakeLists.txt.'
-    }
-    $versionGroup = $matchesFound[0].Groups['version']
-    $currentVersion = $versionGroup.Value
+    Invoke-Checked cmake @("-DOUTPUT_DIR=$notices", '-DFORMATS=VST3;Standalone;AAX',
+        "-DLOUDNESS_SOURCE_URL=$sourceUrl", '-P', 'cmake/Notices.cmake')
 
-    if (-not $PSBoundParameters.ContainsKey('Version')) {
-        $Version = Read-Host "Build version [$currentVersion] (Enter to keep)"
-        if ([string]::IsNullOrWhiteSpace($Version)) {
-            $Version = $currentVersion
-        }
-    }
+    # Include build inputs and the vendored SDKs. Leave test recordings and local build files out.
+    $sourceFiles = @('Build.ps1', 'BuildWithoutInstaller.ps1', 'CMakeLists.txt', 'CMakePresets.json',
+        'LICENSE.txt', 'README.md', 'Source', 'Resources', 'cmake', 'Windows/LoudnessControl.iss',
+        'DSPTests/LoudnessControlCLI.cpp', 'JUCE/CMakeLists.txt', 'JUCE/LICENSE.md', 'JUCE/JUCE.spdx.json',
+        'JUCE/modules', 'JUCE/extras/Build')
+    $sourceFiles += @(Get-ChildItem -LiteralPath 'DSPTests' -File -Filter '*.h' | ForEach-Object { "DSPTests/$($_.Name)" })
+    Invoke-Checked cmake (@('-E', 'tar', 'cf', (Join-Path $pending $sourceArchive), '--format=zip', '--') + $sourceFiles)
 
-    $Version = $Version.Trim()
-    if ($Version -notmatch '^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$' -or
-        @($Version.Split('.') | Where-Object { [int]$_ -gt 255 }).Count -gt 0) {
-        throw 'Use MAJOR.MINOR.PATCH with each component between 0 and 255 (no leading zeros).'
-    }
+    $installer = "$name-Windows-x64"
+    Invoke-Checked $iscc @("/DReleaseVersion=$version", "/DPayloadRoot=$($build.Output)",
+        "/DNoticesFile=$(Join-Path $notices 'LoudnessControl-Notices.txt')", "/O$pending", "/F$installer",
+        (Join-Path $PSScriptRoot 'Windows/LoudnessControl.iss'))
+    Move-Item -LiteralPath (Join-Path $pending $sourceArchive) -Destination $output -Force
+    Move-Item -LiteralPath (Join-Path $pending "$installer.exe") -Destination $output -Force
 
-    Write-Host 'Initialising pinned JUCE dependencies...'
-    Invoke-Checked -Program git -Arguments @('submodule', 'update', '--init', '--recursive')
-
-    if ($Version -cne $currentVersion) {
-        $contents = $contents.Remove($versionGroup.Index, $versionGroup.Length).Insert($versionGroup.Index, $Version)
-        [System.IO.File]::WriteAllText($cmakeFile, $contents, [System.Text.UTF8Encoding]::new($false))
-        Write-Host "Project version updated: $currentVersion -> $Version"
-    }
-
-    Write-Host "Configuring Windows build (v$Version)..."
-    Invoke-Checked -Program cmake -Arguments @('--preset', 'windows')
-
-    $preset = 'windows-' + $Configuration.ToLowerInvariant()
-    $target = @{
-        All = 'LoudnessControl_All'
-        VST3 = 'LoudnessControl_VST3'
-        AAX = 'LoudnessControl_AAX'
-        Standalone = 'LoudnessControl_Standalone'
-    }[$Format]
-    Write-Host "Building $target ($Configuration)..."
-    Invoke-Checked -Program cmake -Arguments @('--build', '--preset', $preset, '--target', $target, '--parallel')
-
-    $output = Join-Path $PSScriptRoot "build\cmake\windows\LoudnessControl_artefacts\$Configuration"
-    Write-Host "`nBuild succeeded: v$Version ($Configuration, $Format)" -ForegroundColor Green
-    Write-Host "Output: $output"
-
-    if ($Format -in @('All', 'VST3')) {
-        $source = Join-Path $output 'VST3\LoudnessControl.vst3'
-        $installRoot = Join-Path $env:CommonProgramFiles 'VST3'
-        $destination = Join-Path $installRoot 'LoudnessControl.vst3'
-
-        if (-not (Test-Path -LiteralPath $source -PathType Container)) {
-            throw "Built VST3 bundle not found: $source"
-        }
-
-        Write-Host "`nInstalling VST3 plugin..."
-
-        New-Item -ItemType Directory -Path $installRoot -Force | Out-Null
-
-        $installId = [Guid]::NewGuid().ToString('N')
-        $staging = Join-Path $installRoot "LoudnessControl.staging-$installId"
-        $backup = Join-Path $installRoot "LoudnessControl.backup-$installId"
-
-        try {
-            Copy-Item -LiteralPath $source -Destination $staging -Recurse -Force
-
-            if (Test-Path -LiteralPath $destination) {
-                Move-Item -LiteralPath $destination -Destination $backup
-            }
-
-            try {
-                Move-Item -LiteralPath $staging -Destination $destination
-            }
-            catch {
-                if (Test-Path -LiteralPath $backup) {
-                    Move-Item -LiteralPath $backup -Destination $destination
-                }
-                throw
-            }
-
-            if (Test-Path -LiteralPath $backup) {
-                Remove-Item -LiteralPath $backup -Recurse -Force
-            }
-
-            Write-Host 'VST3 installation succeeded.' -ForegroundColor Green
-            Write-Host "Installed: $destination"
-        }
-        finally {
-            if (Test-Path -LiteralPath $staging) {
-                Remove-Item -LiteralPath $staging -Recurse -Force
-            }
-        }
-    }
+    Write-Host "`nInstaller: $(Join-Path $output "$installer.exe")"
+    Write-Host "Source:    $(Join-Path $output $sourceArchive)"
+    Write-Host "For GitHub Releases, attach both files to v$version."
+    Write-Host 'Release notes: Formats-Windows: VST3, Standalone, AAX'
 }
 finally {
+    if ($buildLock) { $buildLock.Dispose() }
+    $env:LOUDNESS_CMAKE_SCOPE = $previousScope
     Pop-Location
 }

@@ -64,7 +64,7 @@ public:
    #if JUCE_WINDOWS || JUCE_MAC
     HeaderButton& addUpdateButton()
     {
-        // Google Material Symbols Outlined, Upgrade (Apache-2.0).
+        // Icon adapted from Google's Material Symbols (Apache-2.0).
         const auto upgrade = juce::Drawable::parseSVGPath(
             "M7 20v-1.5h10v1.5H7Zm4.25-4.25v-8.9L8.225 9.875l-1.05-1.05 4.825-4.825 4.825 4.825-1.05 1.05-3.025-3.025v8.9h-1.5Z");
         updateButton = std::make_unique<HeaderButton>(ButtonStyle { text::updateAvailable, upgrade, ButtonMode::latching,
