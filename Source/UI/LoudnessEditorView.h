@@ -80,6 +80,7 @@ public:
             root.addAndMakeVisible(*component);
         addChildComponent(settings); // Above the root, initially hidden.
         addChildComponent(help);
+        root.addChildComponent(learningOverlay);
         root.addChildComponent(legacyOverlay);
        #if JUCE_WINDOWS || JUCE_MAC
         addChildComponent(updateConsent);
@@ -135,6 +136,7 @@ public:
         ControlHelp::describe(getDeltaButton(), helpText::delta);
         ControlHelp::describe(getHelpButton(), helpText::help);
         auto& legacy = *titleBar.getRightButton(legacyButtonIndex);
+        legacy.setSimpleTextScale(PresetBrowser::simpleScale);
         legacy.setClickingTogglesState(false);
         legacy.setDescription(tr(text::legacyHelp));
         legacy.onHover = [this, button = &legacy](bool hovering)
@@ -360,10 +362,11 @@ public:
     juce::Button& getPregainLearningButton()       { return *limit.getLeftButton(); }
     void setPregainLearning(bool enabled, std::optional<double> preview)
     {
-        getPregainLearningButton().setToggleState(enabled, juce::dontSendNotification);
+        auto& button = getPregainLearningButton();
+        button.setToggleState(enabled, juce::dontSendNotification);
         pregain.setEnabled(!enabled);
         pregain.setDisplayOverride(preview);
-        history.setPregainLearning(enabled);
+        learningOverlay.setActive(enabled, limit, button);
     }
     GroupBase::HeaderButton& getPowerButton()      { return *titleBar.getLeftButton(powerButtonIndex); }
     juce::Button& getDeltaButton()      { return *titleBar.getLeftButton(deltaButtonIndex); }
@@ -515,6 +518,9 @@ public:
         spectral.refreshRenderingMode();
         for (auto* group : { &algorithm, &compress, &independence, &silenceGroup, &limit })
             group->resized();
+        titleBar.resized();
+        resized();
+        if (presets.isVisible()) presets.resized();
         repaint();
     }
     void bindDspVersion(std::function<void(dsp::DspVersion)> select)
@@ -529,7 +535,11 @@ public:
         settings.setDspVersions(choice);
         const auto isLegacy = choice.current != dsp::latestDspVersion;
         if (!isLegacy) legacyOverlay.setVisible(false);
-        titleBar.setRightButtonVisible(legacyButtonIndex, isLegacy);
+        if (titleBar.getRightButton(legacyButtonIndex)->isVisible() != isLegacy)
+        {
+            titleBar.setRightButtonVisible(legacyButtonIndex, isLegacy);
+            resized();
+        }
     }
     double getEffectiveScale() const { return effectiveScale; }
     void setBaseScale(double scale)
@@ -612,6 +622,7 @@ public:
         silenceGroup.setBounds(right.removeFromTop(silenceGroup.getPreferredHeight()));
         right.removeFromTop(layout.gap);
         limit.setBounds(right.removeFromTop(limit.getPreferredHeight()));
+        if (learningOverlay.isVisible()) learningOverlay.positionAbove(limit, getPregainLearningButton());
         if (presets.isVisible()) presets.setBounds(root.getLocalBounds());
         if (deviceMenu && deviceMenu->isVisible()) deviceMenu->setBounds(root.getLocalBounds());
         if (legacyOverlay.isVisible()) legacyOverlay.positionBy(*titleBar.getRightButton(legacyButtonIndex));
@@ -708,6 +719,79 @@ private:
     };
 
    #endif
+
+    class LearningOverlay final : public juce::Component, private juce::Timer
+    {
+    public:
+        explicit LearningOverlay(const Fonts& f) : fonts(f)
+        {
+            setInterceptsMouseClicks(false, false);
+            setAccessible(false);
+        }
+
+        void setActive(bool active, const juce::Component& panel, const juce::Component& button)
+        {
+            if (active == isVisible()) return;
+            if (active)
+            {
+                positionAbove(panel, button);
+                started = juce::Time::getMillisecondCounterHiRes();
+                startTimerHz(30);
+            }
+            else stopTimer();
+            setVisible(active);
+        }
+
+        void positionAbove(const juce::Component& panel, const juce::Component& button)
+        {
+            const auto& parent = *getParentComponent();
+            const auto panelArea = parent.getLocalArea(&panel, panel.getLocalBounds());
+            const auto buttonArea = parent.getLocalArea(&button, button.getLocalBounds());
+            pointerX = static_cast<float>(buttonArea.getCentreX() - panelArea.getX());
+            const int height = boxHeight + pointerHeight;
+            setBounds(panelArea.getX(), buttonArea.getY() - height, panelArea.getWidth(), height);
+            repaint();
+        }
+
+        void paint(juce::Graphics& g) override
+        {
+            const auto outer = getLocalBounds().toFloat().reduced(0.5f);
+            juce::Path bubble;
+            bubble.addBubble(outer.withTrimmedBottom(static_cast<float>(pointerHeight)), outer,
+                             { pointerX, outer.getBottom() - 0.5f }, 7.0f, 7.0f);
+            g.setColour(colours::panel);
+            g.fillPath(bubble);
+            g.setColour(colours::neutral.withAlpha(0.72f));
+            g.strokePath(bubble, juce::PathStrokeType(1.0f));
+
+            auto content = getLocalBounds().removeFromTop(boxHeight).reduced(padding);
+            const auto elapsed = juce::Time::getMillisecondCounterHiRes() - started;
+            const auto opacity = static_cast<float>(0.75 + 0.25 * std::cos(elapsed * juce::MathConstants<double>::twoPi / 1400.0));
+            g.setColour(colours::text.withAlpha(opacity));
+            g.setFont(fonts.make(30.0f));
+            const auto heading = content.removeFromTop(headingHeight).translated(0, -4);
+            g.drawFittedText(tr(text::learningPregain), heading, juce::Justification::centredLeft, 1);
+
+            g.setColour(colours::text);
+            g.setFont(fonts.make(15.0f));
+            g.drawFittedText(tr(text::stopLearning), content.removeFromTop(lineHeight), juce::Justification::centredLeft, 1, 0.6f);
+            g.setColour(colours::text.withAlpha(0.45f));
+            const auto warning = juce::String("(") + tr(text::learningVolumeWarning) + ")";
+            g.drawFittedText(warning, content.removeFromTop(lineHeight), juce::Justification::centredLeft, 1, 0.6f);
+        }
+
+    private:
+        void timerCallback() override
+        {
+            if (isShowing()) repaint(getLocalBounds().removeFromTop(padding + headingHeight));
+        }
+
+        static constexpr int padding = 10, headingHeight = 30, lineHeight = 19, pointerHeight = 10;
+        static constexpr int boxHeight = 2 * padding + headingHeight + 2 * lineHeight;
+        const Fonts& fonts;
+        double started = 0.0;
+        float pointerX = 0.0f;
+    };
 
     class HoverOverlay final : public juce::Component
     {
@@ -1060,6 +1144,7 @@ private:
     juce::String displayedInput;
     juce::Button* sidechainButton = nullptr;
     SettingsOverlay settings;
+    LearningOverlay learningOverlay { fonts };
     HoverOverlay legacyOverlay { fonts };
    #if JUCE_WINDOWS || JUCE_MAC
     std::shared_ptr<ReleaseUpdates> updates;

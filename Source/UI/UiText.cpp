@@ -345,9 +345,9 @@ constexpr Translation catalog[] {
     { text::learningPregain,
       "ラーニング中…", "Lerne…", "正在调整…", "Apprentissage…", "Aprendiendo…" },
     { text::stopLearning,
-      "もう一度タップすると終了", "Zum Beenden erneut drücken", "再次轻点关闭", "Appuyez à nouveau pour arrêter", "Pulsa de nuevo para terminar" },
+      "もう一度タップすると終了。", "Zum Beenden erneut drücken.", "再次轻点关闭。", "Appuyez à nouveau pour arrêter.", "Pulsa de nuevo para terminar." },
     { text::learningVolumeWarning,
-      "音量が上がることがあります", "Die Lautstärke kann ansteigen", "音量可能升高", "Préparez-vous à une possible hausse du volume", "Prepárate para un posible aumento de volumen" },
+      "音量が大きく上がることがあります", "Die Lautstärke kann stark ansteigen", "音量可能大幅升高", "Le volume peut fortement augmenter", "El volumen puede subir mucho" },
     // Right audio channel, labelled at the top of the imaging display.
     { text::right,
       "右", "Rechts", "右", "Droite", "Derecha" },

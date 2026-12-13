@@ -8,7 +8,9 @@ namespace loudness::ui
 class PresetBrowser final : public DropdownMenu
 {
 public:
-    explicit PresetBrowser(const Fonts& fonts) : DropdownMenu(fonts, true),
+    static constexpr float simpleScale = 1.375f;
+
+    explicit PresetBrowser(const Fonts& fonts) : DropdownMenu(fonts, true, simpleScale),
         presetsFolder(juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
                          .getChildFile("LoudnessControl").getChildFile("Presets")) {}
 
@@ -19,6 +21,7 @@ public:
         surface = &parent;
         capturePreset = std::move(capture);
         restorePreset = std::move(restore);
+        button.setSimpleTextScale(simpleScale);
         updateCaption();
         button.onClick = [this] { show(); };
         button.onContext = [this]

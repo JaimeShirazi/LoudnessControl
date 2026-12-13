@@ -108,7 +108,7 @@ public:
         for (auto it = rightButtons.rbegin(); it != rightButtons.rend(); ++it)
         {
             if (!it->control->isVisible()) continue;
-            it->control->setBounds(header.removeFromRight(it->width));
+            it->control->setBounds(header.removeFromRight(it->layoutWidth()));
             header.removeFromRight(it->gapBefore);
         }
         repaint();
@@ -157,14 +157,15 @@ protected:
         auto textArea = getHeaderBounds();
         textArea.removeFromLeft(static_cast<int>(leftButtons.size()) * (buttonWidth + gap));
         for (const auto& button : rightButtons)
-            if (button.control->isVisible()) textArea.removeFromRight(button.width + button.gapBefore);
+            if (button.control->isVisible()) textArea.removeFromRight(button.layoutWidth() + button.gapBefore);
         return textArea;
     }
 
     int getHeaderControlsWidth() const
     {
         auto width = static_cast<int>(leftButtons.size()) * (buttonWidth + gap);
-        for (const auto& button : rightButtons) width += button.width + button.gapBefore;
+        for (const auto& button : rightButtons)
+            width += (button.control->isVisible() ? button.layoutWidth() : button.width) + button.gapBefore;
         return width;
     }
 
@@ -401,6 +402,8 @@ public:
         }
         void setActiveIcon(juce::Path path) { activeIcon = std::move(path); repaint(); }
         void setPlainMenuRow(MenuMark mark) { menuMark = mark; repaint(); }
+        void setSimpleTextScale(float scale) { simpleTextScale = scale; repaint(); }
+        float getTextScale() const { return UiPreferences::simpleGui() ? simpleTextScale : 1.0f; }
         void setDropdownCaption(juce::String caption)
         {
             dropdownCaption = std::move(caption);
@@ -585,7 +588,7 @@ public:
             }
             else
             {
-                g.setFont(fonts.make(16.0f));
+                g.setFont(fonts.make(16.0f * getTextScale()));
                 if (!dropdownCaption)
                     g.drawFittedText(getButtonText(), area.toNearestInt().reduced(4, 0), juce::Justification::centred, 1);
                 else
@@ -616,8 +619,9 @@ public:
     private:
         void paintMenuRow(juce::Graphics& g, bool highlighted)
         {
-            auto bounds = getLocalBounds().reduced(5, 0);
-            const auto marker = bounds.removeFromLeft(15).toFloat().getCentre();
+            const auto scale = getTextScale();
+            auto bounds = getLocalBounds().reduced(juce::roundToInt(5.0f * scale), 0);
+            const auto marker = bounds.removeFromLeft(juce::roundToInt(15.0f * scale)).toFloat().getCentre();
             g.setColour(colours::display(getToggleState() || highlighted || hasKeyboardFocus(false)
                 ? colours::target : colours::text).withAlpha(isEnabled() ? 1.0f : 0.55f));
             if (*menuMark != MenuMark::none)
@@ -636,9 +640,9 @@ public:
                     arrow.lineTo(marker.x-2.0f, marker.y+4.0f);
                 }
                 arrow.closeSubPath();
-                g.fillPath(arrow);
+                g.fillPath(arrow, juce::AffineTransform::scale(scale, scale, marker.x, marker.y));
             }
-            g.setFont(fonts.make(16.0f));
+            g.setFont(fonts.make(16.0f * scale));
             g.drawFittedText(getButtonText(), bounds, juce::Justification::centredLeft, 1);
         }
 
@@ -815,6 +819,7 @@ public:
         std::unique_ptr<juce::ParameterAttachment> amountAttachment;
         std::unique_ptr<juce::TextEditor> amountEditor;
         float amount = 0.0f, amountAtPress = 0.0f;
+        float simpleTextScale = 1.0f;
         std::optional<float> amountBeforeClick;
         bool amountDragging = false;
         bool lastExteriorActive = false;
@@ -858,7 +863,14 @@ private:
     static constexpr float panelGlowOpacity = 0.15f;
     static constexpr float panelGlowPower = 1.4f;
     static constexpr float panelGlowAmbient = 0.28f;
-    struct RightButton { std::unique_ptr<HeaderButton> control; int width, gapBefore; bool autoSize; };
+    struct RightButton
+    {
+        std::unique_ptr<HeaderButton> control;
+        int width, gapBefore;
+        bool autoSize;
+
+        int layoutWidth() const { return static_cast<int>(std::ceil(width * control->getTextScale())); }
+    };
     juce::Image panelLightingMask;
     std::vector<std::unique_ptr<HeaderButton>> leftButtons;
     std::vector<RightButton> rightButtons;

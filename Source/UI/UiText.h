@@ -104,8 +104,8 @@ namespace text
     inline constexpr auto waitingInputOrPlayback = "Waiting for input or playback";
     inline constexpr auto learnPregain = "Learn input loudness";
     inline constexpr auto learningPregain = "Learning…";
-    inline constexpr auto stopLearning = "Press again to stop";
-    inline constexpr auto learningVolumeWarning = "Prepare for potential volume increase";
+    inline constexpr auto stopLearning = "Press again to stop.";
+    inline constexpr auto learningVolumeWarning = "Volume may greatly increase";
     inline constexpr auto right = "Right";
     inline constexpr auto left = "Left";
     inline constexpr auto language = "Language";

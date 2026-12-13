@@ -47,29 +47,12 @@ public:
     {
         if (frozen == next) return;
         frozen = next;
-        if (frozen)
-        {
-            if (learning) startTimerHz(idleRate);
-            else stopTimer();
-        }
+        if (frozen) stopTimer();
         else
         {
             queue.discardPending();
             refreshRenderingMode();
         }
-    }
-
-    void setPregainLearning(bool enabled)
-    {
-        if (learning == enabled) return;
-        learning = enabled;
-        if (enabled) learningStarted = juce::Time::getMillisecondCounterHiRes();
-        if (frozen)
-        {
-            if (learning) startTimerHz(idleRate);
-            else stopTimer();
-        }
-        repaint();
     }
 
     void setGainLaneHeight(int logicalHeight)
@@ -123,11 +106,11 @@ public:
             if (g.reduceClipRegion(clip))
                 paintPlotLabels(g, screen);
         }
-        if (learning || timeline.display == history::Display::waiting)
+        if (timeline.display == history::Display::waiting)
         {
             juce::Graphics::ScopedSaveState screenState(g);
-            if (g.reduceClipRegion(learning ? screenClip : clip))
-                paintStatus(g, screen);
+            if (g.reduceClipRegion(clip))
+                paintWaitingMessage(g, screen);
         }
         if (simple)
         {
@@ -381,52 +364,21 @@ private:
         }
     }
 
-    void paintStatus(juce::Graphics& g, juce::Rectangle<float> screen) const
+    void paintWaitingMessage(juce::Graphics& g, juce::Rectangle<float> screen) const
     {
         const float height = std::clamp(screen.getWidth()*0.085f, 24.0f, 36.0f);
-        const auto lettering = [&](const char* message, float size)
-        {
-            juce::GlyphArrangement glyphs;
-            const auto area = screen.reduced(6.0f, 0.0f);
-            glyphs.addFittedText(fonts.make(size), tr(message), area.getX(), area.getY(),
-                                 area.getWidth(), area.getHeight(), juce::Justification::centred, 1);
-            juce::Path path;
-            glyphs.createPath(path);
-            return path;
-        };
-        const auto draw = [&](juce::Path& path, float y, float opacity)
-        {
-            const auto offset = screen.getCentre().translated(0.0f, y) - path.getBounds().getCentre();
-            path.applyTransform(juce::AffineTransform::translation(offset.x, offset.y));
-            if (!useFlatRendering(*this))
-                juce::DropShadow(juce::Colours::black.withAlpha(0.85f * opacity), 7, { 0, 3 }).drawForPath(g, path);
-            g.setColour(colours::text.withAlpha(opacity));
-            g.fillPath(path);
-        };
-
-        if (learning)
-        {
-            const auto elapsed = juce::Time::getMillisecondCounterHiRes() - learningStarted;
-            const float opacity = static_cast<float>(0.75 + 0.25 * std::cos(elapsed * juce::MathConstants<double>::twoPi / 1400.0));
-            std::array lines { lettering(text::learningPregain, height),
-                               lettering(text::stopLearning, height * 0.55f),
-                               lettering(text::learningVolumeWarning, height * 0.55f) };
-            const float gap = height * 0.16f;
-            float totalHeight = 2.0f * gap;
-            for (const auto& line : lines) totalHeight += line.getBounds().getHeight();
-            float top = -0.5f * totalHeight;
-            for (auto& line : lines)
-            {
-                const float lineHeight = line.getBounds().getHeight();
-                draw(line, top + 0.5f * lineHeight, opacity);
-                top += lineHeight + gap;
-            }
-        }
-        else
-        {
-            auto message = lettering(text::waitingInputOrPlayback, height);
-            draw(message, 0.0f, 1.0f);
-        }
+        const auto area = screen.reduced(6.0f, 0.0f);
+        juce::GlyphArrangement glyphs;
+        glyphs.addFittedText(fonts.make(height), tr(text::waitingInputOrPlayback), area.getX(), area.getY(),
+                             area.getWidth(), area.getHeight(), juce::Justification::centred, 1);
+        juce::Path lettering;
+        glyphs.createPath(lettering);
+        const auto offset = screen.getCentre() - lettering.getBounds().getCentre();
+        lettering.applyTransform(juce::AffineTransform::translation(offset.x, offset.y));
+        if (!useFlatRendering(*this))
+            juce::DropShadow(juce::Colours::black.withAlpha(0.85f), 7, { 0, 3 }).drawForPath(g, lettering);
+        g.setColour(colours::text);
+        g.fillPath(lettering);
     }
 
     static void paintLabelBackdrop(juce::Graphics& g, juce::Rectangle<float> lane,
@@ -525,11 +477,6 @@ private:
 
     void timerCallback() override
     {
-        if (frozen)
-        {
-            if (learning && isShowing()) repaint();
-            return;
-        }
        #if LOUDNESS_PROFILE
         dsp::profile::GuiScope capture { queue.timings, {} };
        #endif
@@ -546,15 +493,14 @@ private:
             fastTimer = active;
             startTimerHz(timerRate());
         }
-        if ((result.repaint || learning) && showing) repaint();
+        if (result.repaint && showing) repaint();
     }
 
     const Fonts& fonts;
     dsp::HistoryQueue& queue;
     const std::atomic<float>* target;
     history::Timeline timeline;
-    bool fastTimer = false, frozen = false, learning = false;
-    double learningStarted = 0.0;
+    bool fastTimer = false, frozen = false;
     int tick = 0, laneHeight = 0;
     std::array<Band, 2> downwardAreas, upwardAreas, limiterAreas, tonalAreas, bandwidthAreas;
     Trace audibleLine, downwardLine, upwardLine, limiterLine, quietCutLine, quietLiftLine;
