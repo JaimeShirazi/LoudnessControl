@@ -88,7 +88,7 @@ void AudioEngine::processVersion(float* const* audio, int samples, const paramet
     leveller.setSpectrumQueue(showSpectrum ? &spectrum : nullptr, showSpectrum ? stream : 0);
     leveller.setImagingQueue(showImaging ? &imaging : nullptr, showImaging ? stream : 0);
     leveller.setDetectorChannels(keys, firstBlock);
-    leveller.setParameters(p, firstBlock, version);
+    leveller.setParameters(p, firstBlock, version, captureHistory);
     bypass.set(bypassed ? 1.0 : 0.0, fadeSamples, firstBlock);
     wetMix.set(std::clamp(static_cast<double>(p.wetMix) * 0.01, 0.0, 1.0), fadeSamples, firstBlock);
     limiterMix.set(std::clamp(static_cast<double>(p.limiterAmount), 0.0, 1.0), fadeSamples, firstBlock);

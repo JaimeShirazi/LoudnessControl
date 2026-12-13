@@ -33,14 +33,6 @@ double speechDensity(double hz) noexcept
     return d.back() - 18.0*std::log2(hz/f.back());
 }
 
-// Pestana et al., AES 135 (2013): approximately -5 dB/octave in the
-// midrange, with steeper high-frequency decay and roll-off below the bass peak.
-double musicDensity(double hz) noexcept
-{
-    const double mid = -5.0*std::log2(std::clamp(hz, 85.0, 4000.0) / 1000.0);
-    return mid + 13.0*std::min(0.0, std::log2(hz/85.0))
-               - 8.5*std::max(0.0, std::log2(hz/4000.0));
-}
 }
 
 double SpectralBalance::Bandpass::filter(double input, std::array<double, 2>& state) const noexcept
@@ -205,7 +197,7 @@ void SpectralBalance::makeReferences(double rate)
         for (const auto& c : kWeight)
             weight *= std::norm((c.b0 + c.b1*z + c.b2*z*z) / (1.0 + c.a1*z + c.a2*z*z));
         const double voice = std::pow(10.0, 0.1*speechDensity(hz));
-        const double song = std::pow(10.0, 0.1*musicDensity(hz));
+        const double song = std::pow(10.0, 0.1*musicReferenceDensityDb(hz));
         for (int level = 0; level <= deepest; ++level)
         {
             const auto octave = octaves[level];
@@ -305,7 +297,7 @@ void SpectralBalance::collect(Analysis& a, double x) noexcept
     }
 }
 
-void SpectralBalance::process(Stereo* programme, Weighted* weighted, int count) noexcept
+void SpectralBalance::process(Stereo* programme, Weighted* weighted, int count, AudioPoint* historyPoints) noexcept
 {
 #if defined(LOUDNESS_CLI_DIAGNOSTICS)
     if (diagnostics.pitchFrame)
@@ -327,7 +319,8 @@ void SpectralBalance::process(Stereo* programme, Weighted* weighted, int count) 
             }
         position += n;
         if (position == interval) { update(); position = 0; }
-        render(programme, weighted, n);
+        render(programme, weighted, n, historyPoints);
+        if (historyPoints != nullptr) historyPoints += n;
         programme += n; weighted += n; count -= n;
     }
     if (spectrum.isActive())
@@ -365,6 +358,7 @@ void SpectralBalance::shape(Stereo& programme, Weighted& weighted, double wet, d
     // In extension-only operation the neutral bell cascade costs no audio-rate
     // work. After automation, let one control update and its ramp finish first.
     const int activePeaks = eqTail > 0 ? peaks : 0;
+    if (taps != nullptr) taps->tonalActive = activePeaks > 0 && wet > 0.0;
 #if defined(LOUDNESS_CLI_DIAGNOSTICS)
     Stereo tapped {};
 #endif
@@ -478,10 +472,12 @@ double SpectralBalance::matchLevel(Match& m, Energy e, double seconds) noexcept
     return m.db;
 }
 
-void SpectralBalance::render(Stereo* programme, Weighted* weighted, int count) noexcept
+void SpectralBalance::render(Stereo* programme, Weighted* weighted, int count, AudioPoint* historyPoints) noexcept
 {
     std::array<Energy, 2> measured {};
     auto matchMix = enable;
+    const bool showSpectrum = spectrum.isActive();
+    const bool captureStages = showSpectrum || historyPoints != nullptr;
     const bool protectCrest = adaptiveTiming && amount > 0.0;
     double dryPeak = 0.0, wetPeak = 0.0, dryAtWetPeak = 0.0;
     int wetPeakIndex = 0;
@@ -491,7 +487,7 @@ void SpectralBalance::render(Stereo* programme, Weighted* weighted, int count) n
         for (int ch = 0; ch < channels; ++ch) measured[ch].dry += weighted[i][ch]*weighted[i][ch];
         wet = enable.next();
         const double generated = tuning::enableBandwidthExtension ? generatorMix.next() : 0.0;
-        auto* taps = spectrum.isActive() ? &spectrumTaps[i] : nullptr;
+        auto* taps = captureStages ? &spectrumTaps[i] : nullptr;
         if (taps != nullptr || protectCrest)
             spectrumTaps[i].input = programme[i];
         if (taps != nullptr)
@@ -574,6 +570,18 @@ void SpectralBalance::render(Stereo* programme, Weighted* weighted, int count) n
             }
             else
                 programme[i][ch] = finiteFloat(matched);
+            if (captureStages)
+            {
+                auto& taps = spectrumTaps[i];
+                if (taps.extension)
+                {
+                    // Show the Tonal path through the same final gain and
+                    // insertion mix. With BWE alone, the middle tap is dry.
+                    const double dry = taps.input[ch];
+                    taps.tonal[ch] = taps.tonalActive
+                        ? finiteFloat(blend(dry, taps.tonal[ch] * gain, insertion)) : taps.input[ch];
+                }
+            }
 #if defined(LOUDNESS_CLI_DIAGNOSTICS)
             trim[ch] = finiteFloat(gain);
 #endif
@@ -583,14 +591,12 @@ void SpectralBalance::render(Stereo* programme, Weighted* weighted, int count) n
 #if defined(LOUDNESS_CLI_DIAGNOSTICS)
         if (diagnostics.emit && diagnostics.tap == Tap::match) diagnostics.emit(diagnostics.context, trim);
 #endif
-        if (spectrum.isActive())
+        if (captureStages)
         {
-            auto& taps = spectrumTaps[i];
-            if (taps.extension && insertion < 1.0)
-                for (int ch = 0; ch < channels; ++ch)
-                    taps.tonal[ch] = finiteFloat(blend(taps.input[ch], taps.tonal[ch], insertion));
-            // The final shared trim belongs to the last active stage in the plot.
-            spectrum.push(taps.input, taps.extension ? taps.tonal : programme[i], programme[i]);
+            const auto& taps = spectrumTaps[i];
+            const auto& tonal = taps.extension ? taps.tonal : programme[i];
+            if (showSpectrum) spectrum.push(taps.input, tonal, programme[i]);
+            if (historyPoints != nullptr) historyPoints[i].history.afterTonal = tonal;
         }
     }
     if (amount == 0.0 && !(tuning::enableBandwidthExtension && generatorWanted) && wet == 0.0) reset();

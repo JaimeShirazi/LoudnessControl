@@ -13,6 +13,7 @@ struct SpectrumFrame
     using Powers = std::array<float, bands>;
 
     std::array<Powers, stageCount> power {};
+    Powers musicReferenceDb {};
     std::uint32_t stream = 0;
 };
 
@@ -27,6 +28,7 @@ public:
     {
         channels = channelCount;
         sampleRate = rate;
+        prepareReference();
         setQueue(nullptr, 0);
     }
 
@@ -39,6 +41,7 @@ public:
         queue = next;
         taps = {};
         frame = {};
+        frame.musicReferenceDb = musicReferenceDb;
         frame.stream = stream;
         position = 0;
     }
@@ -58,9 +61,10 @@ public:
             auto& power = frame.power[stage];
             for (int band = 0; band < SpectrumFrame::bands; ++band)
             {
-                const auto mean = static_cast<float>(std::min(4.0, tap.energy[band] /
-                    std::max(1, tap.count[band] * channels)));
-                power[band] += (mean > power[band] ? 0.66f : 0.37f) * (mean - power[band]);
+                const auto mean = tap.energy[band] / std::max(1, tap.count[band] * channels);
+                // Identical averaging for all taps keeps their power ratios
+                // meaningful even when the stages move in opposite directions.
+                power[band] = finiteFloat(0.40 * power[band] + 0.60 * mean);
             }
             tap.energy = {};
             tap.count = {};
@@ -69,6 +73,36 @@ public:
     }
 
 private:
+    void prepareReference() noexcept
+    {
+        // Integrate the music reference through the actual display tree,
+        // including the terminal low-pass remainder and the Nyquist band.
+        constexpr double twoPi = 6.283185307179586;
+        constexpr int steps = 768;
+        const double stride = std::pow(sampleRate * 0.5 / 8.0, 1.0/steps);
+        double hz = 8.0*std::sqrt(stride);
+        std::array<double, SpectrumFrame::bands> energy {};
+        for (int i = 0; i < steps; ++i, hz *= stride)
+        {
+            double power = hz * std::pow(10.0, 0.1*musicReferenceDensityDb(hz));
+            double omega = twoPi*hz/sampleRate;
+            for (int band = 0; band < SpectrumFrame::bands-1; ++band)
+            {
+                double low = 0.5;
+                for (int tap = 0; tap < 4; ++tap)
+                    low += 2.0*HalfBandDecimator::sides[tap]*std::cos((7-2*tap)*omega);
+                const double high = 1.0-low;
+                energy[band] += power*high*high;
+                power *= low*low;
+                omega *= 2.0;
+            }
+            energy.back() += power;
+        }
+        const double anchor = *std::max_element(energy.begin(), energy.end());
+        for (int band = 0; band < SpectrumFrame::bands; ++band)
+            musicReferenceDb[band] = static_cast<float>(10.0*std::log10(energy[band]/anchor));
+    }
+
     struct Tap
     {
         std::array<std::array<HalfBandDecimator, SpectrumFrame::bands-1>, 2> tree {};
@@ -93,6 +127,7 @@ private:
 
     SpectrumQueue* queue = nullptr;
     SpectrumFrame frame;
+    SpectrumFrame::Powers musicReferenceDb {};
     std::array<Tap, SpectrumFrame::stageCount> taps {};
     double sampleRate = 48000.0;
     unsigned frameRate = 0;

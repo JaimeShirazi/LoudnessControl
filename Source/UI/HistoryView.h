@@ -151,6 +151,14 @@ private:
         }
         const auto cutY = gainAxis(zones.cut, timeline.cutScale, true);
         const auto liftY = gainAxis(zones.lift, timeline.liftScale, false);
+        const auto minimumVisibleGain = [](const auto& axis, float maximum)
+        {
+            // Require enough gain to matter and enough separation to see it.
+            const float span = std::abs(axis(maximum)-axis(0.0f));
+            return std::max(0.15f, 1.5f*maximum/std::max(1.0f, span));
+        };
+        const float cutThreshold = minimumVisibleGain(cutY, timeline.cutScale.maximum);
+        const float liftThreshold = minimumVisibleGain(liftY, timeline.liftScale.maximum);
         const auto gainGrid = [&](juce::Rectangle<float> lane, const history::GainScale& scale, const auto& y)
         {
             const int step = scale.tickStep(tickHeight(lane));
@@ -175,9 +183,10 @@ private:
         if (targetY >= plot.getY() && targetY <= plot.getBottom())
             g.drawLine(plot.getX(), targetY, plot.getRight(), targetY, 1.5f);
 
-        for (auto* bands : { &upwardAreas, &downwardAreas, &limiterAreas })
+        for (auto* bands : { &upwardAreas, &downwardAreas, &limiterAreas, &tonalAreas, &bandwidthAreas })
             for (auto& band : *bands) band.path.clear();
-        for (auto* trace : { &audibleLine, &upwardLine, &downwardLine, &limiterLine, &quietCutLine, &quietLiftLine }) trace->clear();
+        for (auto* trace : { &audibleLine, &upwardLine, &downwardLine, &limiterLine, &quietCutLine, &quietLiftLine,
+                             &tonalCutLine, &tonalLiftLine, &bandwidthCutLine, &bandwidthLiftLine }) trace->clear();
         const float top = plot.getY() + 1.0f, bottom = plot.getBottom() - 1.0f;
         history::visibleSegments(timeline.samples, timeline.clock.time, timeline.duration(), [&](const auto& a, const auto& b, float reduction)
         {
@@ -201,19 +210,48 @@ private:
             {
                 const auto e0 = history::edgeOffsets(first, reduction), e1 = history::edgeOffsets(last, reduction);
                 const float x0 = xForTime(first.time), x1 = xForTime(last.time);
-                const auto edge = [&](Trace& line, bool cut, float offset0, float offset1, bool active)
+                const auto edge = [&](Trace& line, bool cut, float offset0, float offset1,
+                                      float contribution0, float contribution1)
                 {
-                    if (!active) return;
+                    const float threshold = cut ? cutThreshold : liftThreshold;
+                    if (std::max(contribution0, contribution1) <= threshold) return;
                     const auto& y = cut ? cutY : liftY;
-                    const juce::Point<float> start { x0, y(offset0) };
-                    if (line.started && line.end.x == x0 && line.end != start) line.add(line.end, start);
-                    line.add(start, { x1, y(offset1) });
+                    const auto pointAt = [&](float t)
+                    {
+                        if (t == 0.0f) return juce::Point<float> { x0, y(offset0) };
+                        if (t == 1.0f) return juce::Point<float> { x1, y(offset1) };
+                        return juce::Point<float> { x0 + t*(x1-x0), y(offset0 + t*(offset1-offset0)) };
+                    };
+                    const auto crossing = [&] { return (threshold-contribution0)/(contribution1-contribution0); };
+                    const auto start = pointAt(contribution0 < threshold ? crossing() : 0.0f);
+                    const auto end = pointAt(contribution1 < threshold ? crossing() : 1.0f);
+                    if (line.started && line.end.x == start.x && line.end != start) line.add(line.end, start);
+                    line.add(start, end);
                 };
-                edge(limiterLine, true, reduction, reduction, reduction > 0.0f);
-                edge(downwardLine, true, e0.downward, e1.downward, e0.downward > reduction || e1.downward > reduction);
-                edge(upwardLine, false, e0.upward, e1.upward, e0.upward > 0.0f || e1.upward > 0.0f);
-                edge(quietCutLine, true, e0.cutTotal(), e1.cutTotal(), e0.silenceCut > 0.0f || e1.silenceCut > 0.0f);
-                edge(quietLiftLine, false, e0.liftTotal(), e1.liftTotal(), e0.silenceLift > 0.0f || e1.silenceLift > 0.0f);
+                edge(limiterLine, true, reduction, reduction, reduction, reduction);
+                edge(downwardLine, true, e0.downward, e1.downward, e0.downward-reduction, e1.downward-reduction);
+                edge(upwardLine, false, e0.upwardEdge(), e1.upwardEdge(), e0.upward, e1.upward);
+                edge(quietCutLine, true, e0.cutTotal(), e1.cutTotal(), e0.silenceCut, e1.silenceCut);
+                edge(quietLiftLine, false, e0.liftTotal(), e1.liftTotal(), e0.silenceLift, e1.silenceLift);
+                edge(tonalCutLine, true, e0.tonalCutEdge(), e1.tonalCutEdge(), -e0.tonal, -e1.tonal);
+                edge(tonalLiftLine, false, e0.tonalLiftEdge(), e1.tonalLiftEdge(), e0.tonal, e1.tonal);
+                edge(bandwidthCutLine, true, e0.bandwidthCutEdge(), e1.bandwidthCutEdge(), -e0.bandwidth, -e1.bandwidth);
+                edge(bandwidthLiftLine, false, e0.bandwidthLiftEdge(), e1.bandwidthLiftEdge(), e0.bandwidth, e1.bandwidth);
+
+                const auto stageBand = [&](Band& band, float a0, float a1, float b0, float b1)
+                {
+                    band.add(x0, x1, yForLUFS(std::max(a0, b0)), yForLUFS(std::max(a1, b1)),
+                             yForLUFS(std::min(a0, b0)), yForLUFS(std::min(a1, b1)));
+                };
+                const float compression = (first.afterCompression-first.beforeCompression)
+                                        + (last.afterCompression-last.beforeCompression);
+                if (compression*(e0.tonal+e1.tonal) < 0.0f)
+                    stageBand(tonalAreas[mode], first.output, last.output,
+                              first.output-e0.tonal, last.output-e1.tonal);
+                else
+                    stageBand(tonalAreas[mode], first.beforeTonal, last.beforeTonal, first.afterTonal, last.afterTonal);
+                stageBand(bandwidthAreas[mode], first.afterTonal, last.afterTonal,
+                          first.beforeCompression, last.beforeCompression);
             });
 
             history::splitAtCorrectionCrossing(a, b, [&](const auto& first, const auto& last)
@@ -234,9 +272,13 @@ private:
             for (int mode = 0; mode < 2; ++mode)
             {
                 const float opacity = mode == 1 ? 1.0f : fillOpacity;
+                tonalAreas[mode].finish();
+                bandwidthAreas[mode].finish();
                 upwardAreas[mode].finish();
                 downwardAreas[mode].finish();
                 limiterAreas[mode].finish();
+                fill(g, tonalAreas[mode].path, colours::tonal, opacity);
+                fill(g, bandwidthAreas[mode].path, colours::bandwidth, opacity);
                 fill(g, upwardAreas[mode].path, colours::upward, opacity);
                 fill(g, downwardAreas[mode].path, colours::downward, opacity);
                 fill(g, limiterAreas[mode].path, colours::limiter, opacity);
@@ -247,6 +289,10 @@ private:
         stroke(g, limiterLine.path, colours::limiter);
         stroke(g, quietCutLine.path, colours::silence);
         stroke(g, quietLiftLine.path, colours::silence);
+        stroke(g, tonalCutLine.path, colours::tonal);
+        stroke(g, tonalLiftLine.path, colours::tonal);
+        stroke(g, bandwidthCutLine.path, colours::bandwidth);
+        stroke(g, bandwidthLiftLine.path, colours::bandwidth);
         if (audibleLine.started)
         {
             g.setColour(colours::trace);
@@ -346,71 +392,6 @@ private:
     }
 
     static constexpr float labelPadding = 8.0f;
-
-    static constexpr float gridVignetteWidth = 108.0f;
-    static constexpr float gridVignetteFraction = 0.33f;
-
-    static float smoothstep(float t)
-    {
-        t = juce::jlimit(0.0f, 1.0f, t);
-        return t * t * (3.0f - 2.0f * t);
-    }
-
-    static float gridFadeWidth(float length)
-    {
-        return juce::jmin(gridVignetteWidth, length * gridVignetteFraction);
-    }
-
-    // A separable vignette: the gradient fades along each line, and its
-    // perpendicular position controls the opacity of the entire line.
-    // No intermediate image, and no fading of labels or loudness traces.
-    void drawGridLine(juce::Graphics& g, juce::Rectangle<float> plot,
-                      float position, bool horizontal, float opacity) const
-    {
-        if (useFlatRendering(*this))
-        {
-            g.setColour(colours::display(colours::border).withAlpha(0.48f*opacity));
-            const auto pixel = juce::roundToInt(position);
-            if (horizontal) g.drawHorizontalLine(pixel, plot.getX(), plot.getRight());
-            else g.drawVerticalLine(pixel, plot.getY(), plot.getBottom());
-            return;
-        }
-        const auto crossStart = horizontal ? plot.getY() : plot.getX();
-        const auto crossLength = horizontal ? plot.getHeight() : plot.getWidth();
-        const auto crossFade = gridFadeWidth(crossLength);
-        if (crossFade <= 0.0f) return;
-        const auto crossDistance = juce::jmin(position - crossStart,
-                                             crossStart + crossLength - position);
-        opacity *= smoothstep(crossDistance / crossFade);
-        if (opacity <= 0.0f) return;
-
-        const auto start = horizontal ? juce::Point<float>(plot.getX(), position)
-                                      : juce::Point<float>(position, plot.getY());
-        const auto length = horizontal ? plot.getWidth() : plot.getHeight();
-        if (length <= 0.0f) return;
-        const auto end = horizontal ? start.translated(length, 0.0f)
-                                    : start.translated(0.0f, length);
-        const auto fadeFraction = gridFadeWidth(length) / length;
-        const auto colour = colours::border.withAlpha(opacity);
-        const auto transparent = colour.withAlpha(0.0f);
-        juce::ColourGradient gradient(transparent, start, transparent, end, false);
-        // Sample a smoothstep instead of using a hard linear transition.
-        for (int i = 1; i <= 4; ++i)
-        {
-            const auto t = static_cast<float>(i) / 4.0f;
-            const auto c = colour.withAlpha(opacity * smoothstep(t));
-            gradient.addColour(fadeFraction * t, c);
-            gradient.addColour(1.0f - fadeFraction * t, c);
-        }
-        g.setGradientFill(gradient);
-        const auto pixel = static_cast<float>(juce::roundToInt(position));
-        if (horizontal)
-            g.fillRect(start.x, pixel, length, 1.0f);
-        else
-            g.fillRect(pixel, start.y, 1.0f, length);
-    }
-
-
 
     static constexpr int idleRate = 15;
     static constexpr float fillOpacity = 0.24f;
@@ -515,7 +496,8 @@ private:
     history::Timeline timeline;
     bool fastTimer = false, frozen = false;
     int tick = 0, laneHeight = 0;
-    std::array<Band, 2> downwardAreas, upwardAreas, limiterAreas;
+    std::array<Band, 2> downwardAreas, upwardAreas, limiterAreas, tonalAreas, bandwidthAreas;
     Trace audibleLine, downwardLine, upwardLine, limiterLine, quietCutLine, quietLiftLine;
+    Trace tonalCutLine, tonalLiftLine, bandwidthCutLine, bandwidthLiftLine;
 };
 }

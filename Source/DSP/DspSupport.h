@@ -7,6 +7,13 @@
 
 namespace loudness::dsp
 {
+// Power density of the fixed music reference, relative to 1 kHz.
+inline double musicReferenceDensityDb(double hz) noexcept
+{
+    const double mid = -5.0*std::log2(std::clamp(hz, 85.0, 4000.0) / 1000.0);
+    return mid + 13.0*std::min(0.0, std::log2(hz/85.0))
+               - 8.5*std::max(0.0, std::log2(hz/4000.0));
+}
 struct BiquadCoefficients { double b0, b1, b2, a1, a2; };
 
 inline double filterSample(double input, const BiquadCoefficients& c, std::array<double, 2>& state) noexcept
@@ -71,6 +78,7 @@ struct HistoryTap
     Stereo beforeCompression {}, afterRegularCompression {};
     float silenceMix = 0.0f;
     bool pregainActive = false;
+    Stereo beforeTonal {}, afterTonal {};
 };
 
 struct AudioPoint

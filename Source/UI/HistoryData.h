@@ -21,7 +21,8 @@ inline Sample interpolate(const Sample& a, const Sample& b, double t) noexcept
              mix(a.beforeCompression, b.beforeCompression), mix(a.afterCompression, b.afterCompression),
              mix(a.output, b.output), b.limiterReductionDb, mix(a.silenceMix, b.silenceMix),
              mix(a.pregainMix, b.pregainMix), a.programmePresent || b.programmePresent, false,
-             mix(a.afterRegularCompression, b.afterRegularCompression), b.deltaMonitoring };
+             mix(a.afterRegularCompression, b.afterRegularCompression), b.deltaMonitoring,
+             mix(a.beforeTonal, b.beforeTonal), mix(a.afterTonal, b.afterTonal) };
 }
 
 // Split a linearly interpolated segment exactly where correction changes sign.
@@ -46,8 +47,14 @@ void splitAtCorrectionCrossing(const Sample& a, const Sample& b, Callback&& call
 struct EdgeOffsets
 {
     float downward, upward, silenceCut, silenceLift;
+    float tonal, bandwidth;
     float cutTotal() const noexcept { return downward + silenceCut; }
-    float liftTotal() const noexcept { return upward + silenceLift; }
+    float tonalCutEdge() const noexcept { return cutTotal() + std::max(0.0f, -tonal); }
+    float tonalLiftEdge() const noexcept { return std::max(0.0f, tonal); }
+    float bandwidthCutEdge() const noexcept { return tonalCutEdge() + std::max(0.0f, -bandwidth); }
+    float bandwidthLiftEdge() const noexcept { return tonalLiftEdge() + std::max(0.0f, bandwidth); }
+    float upwardEdge() const noexcept { return bandwidthLiftEdge() + upward; }
+    float liftTotal() const noexcept { return upwardEdge() + silenceLift; }
 };
 
 inline EdgeOffsets edgeOffsets(const Sample& point, float limiter) noexcept
@@ -55,7 +62,8 @@ inline EdgeOffsets edgeOffsets(const Sample& point, float limiter) noexcept
     const float normal = point.afterRegularCompression - point.beforeCompression;
     const float quiet = point.afterCompression - point.afterRegularCompression;
     return { limiter + std::max(0.0f, -normal), std::max(0.0f, normal),
-             std::max(0.0f, -quiet), std::max(0.0f, quiet) };
+             std::max(0.0f, -quiet), std::max(0.0f, quiet),
+             point.afterTonal-point.beforeTonal, point.beforeCompression-point.afterTonal };
 }
 
 // Draw straight lines through the exact zero of each signed contribution.
@@ -68,9 +76,12 @@ void gainSegments(const Sample& a, const Sample& b, Callback&& visit)
         return (x < 0.0f && y > 0.0f) || (x > 0.0f && y < 0.0f)
             ? static_cast<double>(x)/(static_cast<double>(x)-y) : 1.0;
     };
-    double t[] = { crossing(a.afterRegularCompression-a.beforeCompression, b.afterRegularCompression-b.beforeCompression),
-                   crossing(a.afterCompression-a.afterRegularCompression, b.afterCompression-b.afterRegularCompression) };
-    if (t[1] < t[0]) std::swap(t[0], t[1]);
+    std::array t { crossing(a.afterRegularCompression-a.beforeCompression, b.afterRegularCompression-b.beforeCompression),
+                   crossing(a.afterCompression-a.afterRegularCompression, b.afterCompression-b.afterRegularCompression),
+                   crossing(a.afterCompression-a.beforeCompression, b.afterCompression-b.beforeCompression),
+                   crossing(a.afterTonal-a.beforeTonal, b.afterTonal-b.beforeTonal),
+                   crossing(a.beforeCompression-a.afterTonal, b.beforeCompression-b.afterTonal) };
+    std::sort(t.begin(), t.end());
     Sample left = a;
     for (double at : t)
         if (at < 1.0)
@@ -107,6 +118,62 @@ struct GainScale
             if (step * height / maximum >= 27.0f) return step;
         return 192;
     }
+};
+
+// Shared centre-pinned zoom for the Delta displays. Only the target range
+// changes in steps. The data and grid both use the animated range.
+class SteppedDeltaRange
+{
+public:
+    SteppedDeltaRange(float smallest, float next, float interval) noexcept
+        : minimum(smallest), firstExpansion(next), step(interval),
+          displayed(smallest), source(smallest), target(smallest) {}
+
+    void reset() noexcept
+    {
+        displayed = source = target = minimum;
+        elapsed = glide;
+        above = below = 0.0;
+        wasAbove = false;
+    }
+
+    float extent() const noexcept { return displayed; }
+
+    bool follow(float peak, double dt) noexcept
+    {
+        const bool exceeded = peak > target;
+        above = exceeded && wasAbove ? above+dt : 0.0;
+        wasAbove = exceeded;
+        const float previous = target <= firstExpansion ? minimum : target-step;
+        below = target > minimum && peak < previous ? below+dt : 0.0;
+        if (elapsed >= glide)
+        {
+            if (above >= 0.12)
+                retarget(target == minimum ? firstExpansion : target+step);
+            else if (below >= 1.0)
+                retarget(previous);
+        }
+        const auto old = displayed;
+        elapsed = std::min(glide, elapsed+dt);
+        const float t = static_cast<float>(elapsed/glide);
+        displayed = elapsed >= glide ? target : source + t*t*(3.0f-2.0f*t)*(target-source);
+        return old != displayed;
+    }
+
+private:
+    void retarget(float next) noexcept
+    {
+        source = displayed;
+        target = next;
+        elapsed = above = below = 0.0;
+        wasAbove = false;
+    }
+
+    static constexpr double glide = 0.18;
+    const float minimum, firstExpansion, step;
+    float displayed, source, target;
+    double elapsed = glide, above = 0.0, below = 0.0;
+    bool wasAbove = false;
 };
 
 inline constexpr double windowSeconds = 7.5;
@@ -158,13 +225,20 @@ struct LevelRange
     void include(const Sample& s) noexcept
     {
         if (!s.programmePresent) return;
-        for (float v : { s.beforeCompression, s.afterCompression, s.output })
+        for (float v : { s.beforeTonal, s.afterTonal, s.beforeCompression, s.afterCompression, s.output })
             if (v > static_cast<float>(dsp::tuning::estimatorFloorLufs) + 0.01f)
             {
                 hasProgramme = true;
                 low = std::min(low, v);
                 high = std::max(high, v);
             }
+        const float tonal = s.afterTonal-s.beforeTonal;
+        if ((s.afterCompression-s.beforeCompression)*tonal < 0.0f)
+        {
+            const float edge = s.output-tonal;
+            low = std::min(low, std::max(static_cast<float>(dsp::tuning::estimatorFloorLufs), edge));
+            high = std::max(high, edge);
+        }
     }
 };
 
@@ -174,10 +248,15 @@ struct Scale
     bool seeded = false;
     bool advance(const LevelRange& r, double dt) noexcept
     {
-        const float range = r.high - r.low;
+        return advance(r.low, r.high, r.hasProgramme, dt);
+    }
+
+    bool advance(float lowest, float highest, bool hasProgramme, double dt) noexcept
+    {
+        const float range = highest - lowest;
         const float pad = std::max(2.0f, 0.09f * range);
         const float span = std::max(12.0f, range + 2.0f * pad);
-        const float centre = 0.5f * (r.low + r.high);
+        const float centre = 0.5f * (lowest + highest);
         const auto follow = [dt](float current, float goal, bool expanding)
         {
             if (std::abs(current - goal) < 0.025f) return goal;
@@ -185,7 +264,7 @@ struct Scale
             return static_cast<float>(current + alpha * (goal - current));
         };
         const float bottom = centre - span * 0.5f, top = centre + span * 0.5f;
-        if (r.hasProgramme && !seeded)
+        if (hasProgramme && !seeded)
         {
             // Fit the first real picture immediately; later changes glide.
             seeded = true;
@@ -202,7 +281,12 @@ struct Scale
 
     int tickStep(float height, int previous) const noexcept
     {
-        const float perLu = height / (high - low);
+        return tickStep(high - low, height, previous);
+    }
+
+    static int tickStep(float span, float pixels, int previous) noexcept
+    {
+        const float perLu = pixels / span;
         if (previous > 0 && previous * perLu >= 32.0f && previous * perLu <= 72.0f) return previous;
         for (int step : { 1, 2, 3, 6, 12, 24, 48, 96, 192 })
             if (step * perLu >= 40.0f) return step;
@@ -317,7 +401,7 @@ public:
             {
                 range.include(point);
                 const auto edges = edgeOffsets(point, reduction);
-                cutPeak = std::max(cutPeak, edges.cutTotal());
+                cutPeak = std::max(cutPeak, edges.bandwidthCutEdge());
                 liftPeak = std::max(liftPeak, edges.liftTotal());
             };
             include(a);

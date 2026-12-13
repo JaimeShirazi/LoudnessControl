@@ -52,9 +52,63 @@ protected:
         paintFrameLighting(g, bounds, radiusFor(bounds), rimFor(bounds));
     }
 
+    static float gridFadeWidth(float length)
+    {
+        return juce::jmin(108.0f, length * 0.33f);
+    }
+
+    // A separable vignette: the gradient fades along each line, and its
+    // perpendicular position controls the opacity of the entire line.
+    // No intermediate image, and no fading of labels or loudness traces.
+    void drawGridLine(juce::Graphics& g, juce::Rectangle<float> plot,
+                      float position, bool horizontal, float opacity) const
+    {
+        if (useFlatRendering(*this))
+        {
+            g.setColour(colours::display(colours::border).withAlpha(0.48f*opacity));
+            const auto pixel = juce::roundToInt(position);
+            if (horizontal) g.drawHorizontalLine(pixel, plot.getX(), plot.getRight());
+            else g.drawVerticalLine(pixel, plot.getY(), plot.getBottom());
+            return;
+        }
+        const auto crossStart = horizontal ? plot.getY() : plot.getX();
+        const auto crossLength = horizontal ? plot.getHeight() : plot.getWidth();
+        const auto crossFade = gridFadeWidth(crossLength);
+        if (crossFade <= 0.0f) return;
+        const auto crossDistance = juce::jmin(position - crossStart,
+                                             crossStart + crossLength - position);
+        opacity *= smoothstep(crossDistance / crossFade);
+        if (opacity <= 0.0f) return;
+
+        const auto start = horizontal ? juce::Point<float>(plot.getX(), position)
+                                      : juce::Point<float>(position, plot.getY());
+        const auto length = horizontal ? plot.getWidth() : plot.getHeight();
+        if (length <= 0.0f) return;
+        const auto end = horizontal ? start.translated(length, 0.0f)
+                                    : start.translated(0.0f, length);
+        const auto fadeFraction = gridFadeWidth(length) / length;
+        const auto colour = colours::border.withAlpha(opacity);
+        const auto transparent = colour.withAlpha(0.0f);
+        juce::ColourGradient gradient(transparent, start, transparent, end, false);
+        // Sample a smoothstep instead of using a hard linear transition.
+        for (int i = 1; i <= 4; ++i)
+        {
+            const auto t = static_cast<float>(i) / 4.0f;
+            const auto c = colour.withAlpha(opacity * smoothstep(t));
+            gradient.addColour(fadeFraction * t, c);
+            gradient.addColour(1.0f - fadeFraction * t, c);
+        }
+        g.setGradientFill(gradient);
+        const auto pixel = static_cast<float>(juce::roundToInt(position));
+        if (horizontal)
+            g.fillRect(start.x, pixel, length, 1.0f);
+        else
+            g.fillRect(pixel, start.y, 1.0f, length);
+    }
+
     template <std::size_t points>
     static void fillChange(juce::Graphics& g, const std::array<juce::Point<float>, points>& from,
-                           const std::array<juce::Point<float>, points>& to, juce::Colour colour)
+                           const std::array<juce::Point<float>, points>& to, juce::Colour colour, float alpha = 0.48f)
     {
         juce::Path area;
         area.setUsingNonZeroWinding(false);
@@ -67,7 +121,7 @@ protected:
             area.lineTo(to[i-1]);
             area.closeSubPath();
         }
-        g.setColour(colours::display(colour).withAlpha(0.48f));
+        g.setColour(colours::display(colour).withAlpha(alpha));
         g.fillPath(area);
     }
 

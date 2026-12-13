@@ -144,8 +144,9 @@ double LoudnessLeveller::balanceSpeed() const noexcept
     return std::clamp(0.01*(lift + cutShare*(cut-lift)), 0.0, 1.0);
 }
 
-void LoudnessLeveller::setParameters(const parameters::Values& p, bool initialise, DspVersion version) noexcept
+void LoudnessLeveller::setParameters(const parameters::Values& p, bool initialise, DspVersion version, bool captureHistory) noexcept
 {
+    captureBalanceHistory = captureHistory;
     pregain.set(fromDb(p.pregain), automationSamples, initialise);
     commandedCeiling = static_cast<float>(fromDb(p.limiterTarget));
     ceiling.set(commandedCeiling, automationSamples, initialise);
@@ -192,6 +193,7 @@ AudioPoint LoudnessLeveller::push(const Stereo& dry, const Stereo& key) noexcept
     s.audio = {};
     for (int ch = 0; ch < channels; ++ch) s.audio[ch] = finiteFloat(dry[ch] * trim);
     s.audio = spatial.process(s.audio);
+    if (captureBalanceHistory) s.history.beforeTonal = s.history.afterTonal = s.audio;
     const double bound = std::min(commandedCeiling, ceiling.next());
     s.ceiling = limiterOn ? static_cast<float>(bound) : 0.0f;
     s.limiterSpeed = static_cast<float>(limiterSpeed.next());
@@ -241,7 +243,8 @@ void LoudnessLeveller::finishPending() noexcept
     // The acquisition hop is already buffered before the leveller can classify
     // it. Use these same samples for spectral preview and loudness matching.
     if (balance.isActive())
-        balance.process(current.programme.data()+pendingStart, programmeK.data()+pendingStart, pos-pendingStart);
+        balance.process(current.programme.data()+pendingStart, programmeK.data()+pendingStart, pos-pendingStart,
+                        captureBalanceHistory ? current.signal.data()+pendingStart : nullptr);
     const int detectorChannels = keyChannels != 0 ? keyChannels : channels;
     current.detectorChannels = std::max(current.detectorChannels, detectorChannels);
     for (int i = pendingStart; i < pos; ++i)

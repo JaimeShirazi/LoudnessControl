@@ -22,7 +22,7 @@ public:
 #endif
     void prepare(double rate, int channels, int hopSamples);
     void reset() noexcept;
-    void setParameters(const parameters::Values&, bool initialise, DspVersion) noexcept;
+    void setParameters(const parameters::Values&, bool initialise, DspVersion, bool captureHistory) noexcept;
     void setDetectorChannels(int externalChannels, bool initialise) noexcept;
     AudioPoint push(const Stereo&, const Stereo& key = {}) noexcept;
     void playbackStarted() noexcept;
@@ -91,6 +91,7 @@ private:
     SpatialBalance spatial;
     parameters::Values balanceParameters {};
     bool balanceDirty = true;
+    bool captureBalanceHistory = false;
     bool adaptiveBalance = false;
     double cutShare = 0.5, compressionMask = 0.0, balanceContextFollow = 0.0;
     std::vector<SpectralBalance::Weighted> programmeK;

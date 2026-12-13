@@ -51,10 +51,10 @@ public:
 #endif
         return running || spectrum.isActive();
     }
-    void process(Stereo* programme, Weighted* weighted, int count) noexcept;
+    void process(Stereo* programme, Weighted* weighted, int count, AudioPoint* historyPoints) noexcept;
 
 private:
-    struct SpectrumTaps { Stereo input {}, tonal {}; bool extension = false; };
+    struct SpectrumTaps { Stereo input {}, tonal {}; bool extension = false, tonalActive = false; };
     SpectrumMeter spectrum;
     std::vector<SpectrumTaps> spectrumTaps;
 #if defined(LOUDNESS_CLI_DIAGNOSTICS)
@@ -131,7 +131,7 @@ private:
     void configure(int firstChannel, int endChannel, const Profile& separate, double mix) noexcept;
     double requestedDb(const Profile&, int peak) const noexcept;
     void shape(Stereo&, Weighted&, double wet, double generated, SpectrumTaps*) noexcept;
-    void render(Stereo*, Weighted*, int count) noexcept;
+    void render(Stereo*, Weighted*, int count, AudioPoint* historyPoints) noexcept;
     double matchLevel(Match&, Energy, double seconds) noexcept;
     double pooled(const Bands&, int centre) const noexcept;
 

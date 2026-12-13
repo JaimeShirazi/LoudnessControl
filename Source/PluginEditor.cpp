@@ -72,8 +72,12 @@ LoudnessControlAudioProcessorEditor::LoudnessControlAudioProcessorEditor (Loudne
     timerCallback();
     startTimerHz(12);
     auto& delta = view.getDeltaButton();
-    delta.setToggleState(p.isDeltaMonitoringEnabled(), juce::dontSendNotification);
-    delta.onClick = [this, &p] { p.setDeltaMonitoringEnabled(view.getDeltaButton().getToggleState()); };
+    delta.onClick = [this, &p]
+    {
+        const bool enabled = view.getDeltaButton().getToggleState();
+        p.setDeltaMonitoringEnabled(enabled);
+        view.setDeltaMonitoring(enabled);
+    };
     addAndMakeVisible(view);
     setResizable(true, true);
     const auto minimumSize = view.getMinimumLogicalSize();
@@ -112,6 +116,7 @@ void LoudnessControlAudioProcessorEditor::resized()
 
 void LoudnessControlAudioProcessorEditor::timerCallback()
 {
+    view.setDeltaMonitoring(processor.isDeltaMonitoringEnabled());
     view.setDspVersions(processor.getDspVersions());
     view.syncGuiPreferences();
    #if JUCE_WINDOWS || JUCE_MAC

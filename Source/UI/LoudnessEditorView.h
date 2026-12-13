@@ -355,6 +355,12 @@ public:
     GroupBase::HeaderButton& getLimiterButton()    { return *limit.getRightButton(); }
     GroupBase::HeaderButton& getPowerButton()      { return *titleBar.getLeftButton(powerButtonIndex); }
     juce::Button& getDeltaButton()      { return *titleBar.getLeftButton(deltaButtonIndex); }
+    void setDeltaMonitoring(bool enabled)
+    {
+        getDeltaButton().setToggleState(enabled, juce::dontSendNotification);
+        imaging.setDeltaMonitoring(enabled);
+        spectral.setDeltaMonitoring(enabled);
+    }
     juce::Button& getHelpButton()       { return *titleBar.getRightButton(helpButtonIndex); }
     juce::Button& getSettingsButton()   { return *titleBar.getRightButton(settingsButtonIndex); }
     
