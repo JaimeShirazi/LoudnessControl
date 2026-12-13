@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DspVersion.h"
 #include "SpectralLoudness.h"
 #include "SpectralBalance.h"
 #include "SpatialBalance.h"
@@ -21,10 +22,10 @@ public:
 #endif
     void prepare(double rate, int channels, int hopSamples);
     void reset() noexcept;
-    void setParameters(const parameters::Values&, bool initialise) noexcept;
+    void setParameters(const parameters::Values&, bool initialise, DspVersion) noexcept;
     void setDetectorChannels(int externalChannels, bool initialise) noexcept;
     AudioPoint push(const Stereo&, const Stereo& key = {}) noexcept;
-    void playbackStarted() noexcept { finishPending(); at(index).restart = true; balance.reset(); balanceDirty = true; }
+    void playbackStarted() noexcept;
     const KWeighting::Coefficients& weighting() const noexcept { return coefficients; }
     int latency() const noexcept { return (tuning::previewHops + 3) * hop; }
 
@@ -83,12 +84,15 @@ private:
     double guardGainBound(std::int64_t n, int lane, double freshPower, double timbreDb) noexcept;
     void estimate(std::int64_t centre, int lane) noexcept;
     void render(std::int64_t n) noexcept;
+    double balanceSpeed() const noexcept;
 
     SpectralLoudness spectral;
     SpectralBalance balance;
     SpatialBalance spatial;
     parameters::Values balanceParameters {};
     bool balanceDirty = true;
+    bool adaptiveBalance = false;
+    double cutShare = 0.5, compressionMask = 0.0, balanceContextFollow = 0.0;
     std::vector<SpectralBalance::Weighted> programmeK;
     int pendingStart = 0;
     std::array<Coefficients, 2> coefficients {};

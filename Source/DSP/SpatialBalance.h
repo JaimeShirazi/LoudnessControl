@@ -20,6 +20,10 @@ public:
         lowFollow = follow(1.0/rate, 1.0/(twoPi*170.0));
         highFollow = follow(1.0/rate, 1.0/(twoPi*2300.0));
         recentDecay = std::exp(-step/1.1);
+        observeSlow = follow(step, 0.48);
+        observeFast = follow(step, 0.22);
+        steerSlow = follow(step, 0.26);
+        steerFast = follow(step, 0.12);
         lastSpeed = -1.0;
         imaging.prepare(rate, stereo);
         reset();
@@ -34,15 +38,21 @@ public:
 
     void setImagingQueue(ImagingQueue* queue, std::uint32_t stream) noexcept { imaging.setQueue(queue, stream); }
 
-    void setParameters(double strength, double speed, bool initialise) noexcept
+    void setParameters(double strength, double speed, bool initialise, bool directionalTiming) noexcept
     {
         amount.set(enabled ? std::clamp(strength, 0.0, 1.0) : 0.0, automation, initialise);
+        setTiming(speed, directionalTiming);
+    }
+
+    void setTiming(double speed, bool directionalTiming) noexcept
+    {
         const auto timing = std::clamp(speed, 0.0, 1.0);
-        if (timing != lastSpeed)
+        if (timing != lastSpeed || directionalTiming != lastDirectionalTiming)
         {
             lastSpeed = timing;
-            observe = follow(step, lerp(0.48, 0.22, timing));
-            steer = follow(step, lerp(0.26, 0.12, timing));
+            lastDirectionalTiming = directionalTiming;
+            observe = directionalTiming ? lerp(observeSlow, observeFast, timing) : follow(step, lerp(0.48, 0.22, timing));
+            steer = directionalTiming ? lerp(steerSlow, steerFast, timing) : follow(step, lerp(0.26, 0.12, timing));
         }
     }
 
@@ -87,6 +97,8 @@ public:
     }
 
 private:
+    double observeSlow = 0.0, observeFast = 0.0, steerSlow = 0.0, steerFast = 0.0;
+    bool lastDirectionalTiming = false;
     static constexpr double twoPi = 6.283185307179586;
     static constexpr double floor = 1.0e-11;
     // Side-power share of each band. Give the bass a centre anchor and leave

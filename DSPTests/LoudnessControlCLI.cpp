@@ -53,6 +53,7 @@ struct Options
     juce::String input, output, sidechain;
     int blockSize = defaultBlockSize;
     bool delta = false;
+    dsp::DspVersion dspVersion = dsp::latestDspVersion;
     Tap tap = Tap::output;
     PitchTap pitchTap = PitchTap::none;
     juce::String pitchTrace;
@@ -150,6 +151,17 @@ Options parse(const juce::StringArray& arguments)
         else if (flag == "--output") options.output = value;
         else if (flag == "--sidechain-input") options.sidechain = value;
         else if (flag == "--block-size") options.blockSize = readNumber(flag, value, 1, maxBlockSize);
+        else if (flag == "--dsp-version")
+        {
+            const auto found = std::find_if(dsp::dspVersions.begin(), dsp::dspVersions.end(),
+                [&](auto version)
+                {
+                    const auto id = dsp::versionId(version);
+                    return value == juce::String(id >> 8) + "-" + juce::String(id & 0xff);
+                });
+            if (found == dsp::dspVersions.end()) argumentError("Unknown DSP version: " + value.toStdString());
+            options.dspVersion = *found;
+        }
         else if (flag == deltaMonitoring) options.delta = readBool(flag, value);
         else if (flag == "--bwe-target-influence") options.bweTarget = 0.01*readNumber(flag, value, 0.0, 100.0);
         else if (flag == "--spectral-tap")
@@ -186,6 +198,7 @@ void printHelp()
               << "       LoudnessControlCLI bass --help   Standalone raw-source bass comparisons\n"
               << "       LoudnessControlCLI mixer --help  Adaptive extension and post-BWE SI\n"
               << "  --sidechain-input PATH    External key WAV for --sidechain true\n"
+              << "  --dsp-version MAJOR-MINOR  DSP algorithm version (default latest)\n"
               << "  --bwe-target-influence %  Generator target weight, 0..100 (default follows spectral independence)\n"
               << "  --spectral-tap NAME      Write output (default), bass, treble, generated, pre-eq, post-eq,\n"
               << "                           match, air-send, eq-4k-db, eq-11k-db, or evidence-11k\n"
@@ -758,7 +771,7 @@ void render(const Options& options,const ExtensionMixer::Settings* mixerSettings
                 for (int c=0;c<channels;++c) audio.setSample(c,i,out[c]);
             }
         if (useEngine) engine.process(audio.getArrayOfWritePointers(), channels, count, values, history, false,
-                       sidechain ? keyAudio.getArrayOfReadPointers() : nullptr, keyChannels);
+                       sidechain ? keyAudio.getArrayOfReadPointers() : nullptr, keyChannels, options.dspVersion);
         const int skip = static_cast<int>(std::min<Frame>(toSkip, count));
         toSkip -= skip;
         if (captured.overflow) throw std::runtime_error("Spectral tap exceeded its block capacity");

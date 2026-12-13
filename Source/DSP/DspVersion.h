@@ -8,8 +8,8 @@ namespace loudness::dsp
 {
 // High byte = major, low byte = minor. Never reuse an ID or reorder the
 // existing catalog. Append new versions and add their AudioEngine dispatch.
-enum class DspVersion : std::uint16_t { none = 0, v1_0 = 0x0100 };
-inline constexpr std::array dspVersions { DspVersion::v1_0 };
+enum class DspVersion : std::uint16_t { none = 0, v1_0 = 0x0100, v1_1 = 0x0101 };
+inline constexpr std::array dspVersions { DspVersion::v1_0, DspVersion::v1_1 };
 inline constexpr auto latestDspVersion = dspVersions.back();
 inline constexpr auto unversionedDspVersion = DspVersion::v1_0;
 

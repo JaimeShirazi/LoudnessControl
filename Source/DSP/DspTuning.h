@@ -38,6 +38,19 @@ inline constexpr double spectralReferenceSeconds = 1.5;
 inline constexpr double spectralWeight = 0.60, binauralWeight = 0.50;
 inline constexpr double spectralDeadbandDb = 0.12, spectralLimitDb = 2.0;
 
+namespace balanceV11
+{
+inline constexpr double slowTiming = 0.20, fastTiming = 0.80;
+// Together these reach 70% at full Speed, Tonal and compression masking.
+inline constexpr double speedSmoothing = 0.14, amountSmoothing = 0.09, compressionSmoothing = 0.07;
+inline constexpr double compressionContextSeconds = 0.028, fullMaskDb = 6.0;
+inline constexpr double baselineSeconds = 0.125;
+inline constexpr double maximumFastCutDb = 4.0;
+inline constexpr double bodyLiftKneeDb = 4.0, bodyLiftAboveKnee = 0.48;
+inline constexpr double levelMatchSeconds = 0.190;
+inline constexpr double crestAllowanceDb = 1.6, crestMemorySeconds = 0.036, crestRecoverySeconds = 0.012;
+}
+
 // Finite interpolation grid and reconstruction-filter variation. The reserve
 // includes the 8x phase-grid allowance in BS.1770-5 Annex 2 and extra headroom
 // for differences seen between independent interpolation filters in burst tests.

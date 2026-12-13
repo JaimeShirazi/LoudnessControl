@@ -38,6 +38,12 @@ public:
     void reset() noexcept;
     void setSpectrumQueue(SpectrumQueue* queue, std::uint32_t stream) noexcept { spectrum.setQueue(queue, stream); }
     void setParameters(const parameters::Values&) noexcept;
+    void setCompressionContext(bool adaptive, double timing, double masking) noexcept
+    {
+        adaptiveTiming = adaptive;
+        compressorSpeed = timing;
+        compressionMask = masking;
+    }
     bool isActive() const noexcept
     {
 #if defined(LOUDNESS_CLI_DIAGNOSTICS)
@@ -88,6 +94,7 @@ private:
 #endif
         Bands noise {}, minimum {}, previousMinimum {}, shape {}, previousShare {}, evidenceTime {};
         PeakValues tonalDb {}, onsetDb {}, directDb {}, fluxPower {}, previousPower {}, opportunity {};
+        PeakValues eqRequestDb {}, upperDetailDb {};
         PeakValues liftEvidence {};
         struct Change { double background = 0.0, anchor = 0.0, remaining = 0.0, acquire = 0.0; };
         std::array<Change, maxPeaks> changes {};
@@ -119,6 +126,7 @@ private:
     void collect(Analysis&, double sample) noexcept;
     void update() noexcept;
     void estimate(Profile&, const Bands&, const Bands& attack, double dry, double periodicity) noexcept;
+    void smoothRequests(Profile&) const noexcept;
     void updateSends(Profile&, const Bands&, const Bands& reliable, double voice, double activity, double slow) noexcept;
     void configure(int firstChannel, int endChannel, const Profile& separate, double mix) noexcept;
     double requestedDb(const Profile&, int peak) const noexcept;
@@ -136,16 +144,24 @@ private:
     Bands attackFollow {}, attackSpeech {}, attackMusic {};
     std::array<Octave, maxDecimations + 1> octaves {};
     std::array<Bandpass, maxBands> bandpass {};
-    PeakValues warp {}, inverseQ {}, peakWeight {};
-    std::array<PeakValues, maxPeaks> overlap {}; // small-signal dB response per dB of bell gain
+    PeakValues warp {}, upperBlend {};
+    struct BellFit
+    {
+        PeakValues inverseQ {}, weight {};
+        std::array<PeakValues, maxPeaks> overlap {}; // small-signal dB response per dB of bell gain
+    };
+    BellFit legacyBells, wideBells;
     BandwidthExtension extension;
     Ramp enable, generatorMix;
+    double recentDryPeak = 0.0, crestAllowance = 1.0, crestMix = 1.0;
     int channels = 0, bands = 0, peaks = 0, deepest = 0;
     int interval = 1, fadeSamples = 1, position = 0, eqTail = 0;
     int pitchTap = 0, pitchWindow = 0, shortestLag = 0, longestLag = 0;
     int minAge = 0, minLength = 1, pitchAge = 0, pitchInterval = 1;
     double dt = 0.003, sampleSeconds = 0.0, amount = 0.0, independence = 0.0, speed = 0.5, gatePower = 0.0;
     double directWeight = 0.0;
+    double compressorSpeed = 0.5, compressionMask = 0.0;
+    bool adaptiveTiming = false;
     bool running = false, generatorWanted = true, generatorWasActive = false, separateReady = false;
 };
 }
