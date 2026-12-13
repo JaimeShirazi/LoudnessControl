@@ -38,7 +38,7 @@ inline constexpr double spectralReferenceSeconds = 1.5;
 inline constexpr double spectralWeight = 0.60, binauralWeight = 0.50;
 inline constexpr double spectralDeadbandDb = 0.12, spectralLimitDb = 2.0;
 
-namespace balanceV11
+namespace balanceV10
 {
 inline constexpr double slowTiming = 0.20, fastTiming = 0.80;
 // Together these reach 70% at full Speed, Tonal and compression masking.

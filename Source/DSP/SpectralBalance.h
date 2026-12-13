@@ -38,9 +38,8 @@ public:
     void reset() noexcept;
     void setSpectrumQueue(SpectrumQueue* queue, std::uint32_t stream) noexcept { spectrum.setQueue(queue, stream); }
     void setParameters(const parameters::Values&) noexcept;
-    void setCompressionContext(bool adaptive, double timing, double masking) noexcept
+    void setCompressionContext(double timing, double masking) noexcept
     {
-        adaptiveTiming = adaptive;
         compressorSpeed = timing;
         compressionMask = masking;
     }
@@ -96,8 +95,6 @@ private:
         PeakValues tonalDb {}, onsetDb {}, directDb {}, fluxPower {}, previousPower {}, opportunity {};
         PeakValues eqRequestDb {}, upperDetailDb {};
         PeakValues liftEvidence {};
-        struct Change { double background = 0.0, anchor = 0.0, remaining = 0.0, acquire = 0.0; };
-        std::array<Change, maxPeaks> changes {};
         std::array<double, 6> envelope {}; // local octave shares, including the body below the first donor
         double acquisition = 0.0;
         double recent = 0.0, mass = 0.0, quietTime = 0.0;
@@ -144,13 +141,13 @@ private:
     Bands attackFollow {}, attackSpeech {}, attackMusic {};
     std::array<Octave, maxDecimations + 1> octaves {};
     std::array<Bandpass, maxBands> bandpass {};
-    PeakValues warp {}, upperBlend {};
+    PeakValues warp {}, upperBlend {}, initialInverseQ {};
     struct BellFit
     {
         PeakValues inverseQ {}, weight {};
         std::array<PeakValues, maxPeaks> overlap {}; // small-signal dB response per dB of bell gain
     };
-    BellFit legacyBells, wideBells;
+    BellFit wideBells;
     BandwidthExtension extension;
     Ramp enable, generatorMix;
     double recentDryPeak = 0.0, crestAllowance = 1.0, crestMix = 1.0;
@@ -159,9 +156,7 @@ private:
     int pitchTap = 0, pitchWindow = 0, shortestLag = 0, longestLag = 0;
     int minAge = 0, minLength = 1, pitchAge = 0, pitchInterval = 1;
     double dt = 0.003, sampleSeconds = 0.0, amount = 0.0, independence = 0.0, speed = 0.5, gatePower = 0.0;
-    double directWeight = 0.0;
     double compressorSpeed = 0.5, compressionMask = 0.0;
-    bool adaptiveTiming = false;
     bool running = false, generatorWanted = true, generatorWasActive = false, separateReady = false;
 };
 }

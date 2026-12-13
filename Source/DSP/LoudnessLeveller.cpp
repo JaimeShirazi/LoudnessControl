@@ -61,7 +61,7 @@ void LoudnessLeveller::prepare(double sampleRate, int channelCount, int hopSampl
     channels = channelCount;
     hop = hopSamples;
     hopSeconds = hop / rate;
-    balanceContextFollow = response(hopSeconds, tuning::balanceV11::compressionContextSeconds);
+    balanceContextFollow = response(hopSeconds, tuning::balanceV10::compressionContextSeconds);
     guardDecay = std::exp(-hopSeconds / 0.028);
     automationSamples = std::max(1, static_cast<int>(std::lround(tuning::automationSeconds * rate)));
     automationHops = std::max(1, static_cast<int>(std::ceil(tuning::automationSeconds / hopSeconds)));
@@ -144,7 +144,7 @@ double LoudnessLeveller::balanceSpeed() const noexcept
     return std::clamp(0.01*(lift + cutShare*(cut-lift)), 0.0, 1.0);
 }
 
-void LoudnessLeveller::setParameters(const parameters::Values& p, bool initialise, DspVersion version, bool captureHistory) noexcept
+void LoudnessLeveller::setParameters(const parameters::Values& p, bool initialise, bool captureHistory) noexcept
 {
     captureBalanceHistory = captureHistory;
     pregain.set(fromDb(p.pregain), automationSamples, initialise);
@@ -158,11 +158,10 @@ void LoudnessLeveller::setParameters(const parameters::Values& p, bool initialis
     upward.set(p.upward * 0.01, automationHops, initialise);
     threshold.set(p.silence, automationHops, initialise);
     silence.set(std::clamp(p.silenceCompress * 0.01, -1.0, 1.0), automationHops, initialise);
-    adaptiveBalance = version == DspVersion::v1_1;
     balanceParameters = p;
-    const double timing = adaptiveBalance ? balanceSpeed() : p.spectralSpeed() * 0.01;
-    spatial.setParameters(p.stereoIndependence * 0.01, timing, initialise, adaptiveBalance && p.splitSpeed);
-    balance.setCompressionContext(adaptiveBalance, timing, compressionMask);
+    const double timing = balanceSpeed();
+    spatial.setParameters(p.stereoIndependence * 0.01, timing, initialise, p.splitSpeed);
+    balance.setCompressionContext(timing, compressionMask);
     balanceParameters.stereoIndependence = 0.0f;
     balanceDirty = true;
     silenceAmount.set(std::clamp(static_cast<double>(p.silenceAmount), 0.0, 1.0), automationHops, initialise);
@@ -355,22 +354,19 @@ void LoudnessLeveller::finishHop() noexcept
     if (centre < 0) return;
     auto& centreHop = at(centre);
     estimate(centre, 0);
-    if (adaptiveBalance)
-    {
-        // The settled regular compressor anchor trails the input by a few hops.
-        // Use its sign for split timing, and ignore the silence envelope.
-        const auto& level = centreHop.levels[0];
-        const double db = !level.excluded && level.power > floorPower ? level.regularDb : 0.0;
-        const double depth = std::min(1.0, std::abs(db) / tuning::balanceV11::fullMaskDb);
-        const double strength = db < 0.0 ? centreHop.curve.down : centreHop.curve.up;
-        const double cut = std::clamp(0.5 - 0.25*db, 0.0, 1.0);
-        cutShare += balanceContextFollow*(cut - cutShare);
-        compressionMask += balanceContextFollow*(depth*strength - compressionMask);
-        const double speed = balanceSpeed();
-        balance.setCompressionContext(true, speed, compressionMask);
-        if (balanceParameters.splitSpeed && channels == 2)
-            spatial.setTiming(speed, true);
-    }
+    // The settled regular compressor anchor trails the input by a few hops.
+    // Use its sign for split timing, and ignore the silence envelope.
+    const auto& linkedLevel = centreHop.levels[0];
+    const double db = !linkedLevel.excluded && linkedLevel.power > floorPower ? linkedLevel.regularDb : 0.0;
+    const double depth = std::min(1.0, std::abs(db) / tuning::balanceV10::fullMaskDb);
+    const double strength = db < 0.0 ? centreHop.curve.down : centreHop.curve.up;
+    const double cut = std::clamp(0.5 - 0.25*db, 0.0, 1.0);
+    cutShare += balanceContextFollow*(cut - cutShare);
+    compressionMask += balanceContextFollow*(depth*strength - compressionMask);
+    const double speed = balanceSpeed();
+    balance.setCompressionContext(speed, compressionMask);
+    if (balanceParameters.splitSpeed && channels == 2)
+        spatial.setTiming(speed, true);
     if (channels == 2 && centreHop.detectorChannels == 2 && centreHop.curve.independence > 0.0)
     {
         estimate(centre, 1);

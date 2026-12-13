@@ -65,9 +65,6 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
         case DspVersion::v1_0:
             processVersion<DspVersion::v1_0>(audio, samples, p, history, bypassed, sidechain, sidechainChannels, learningSession);
             break;
-        case DspVersion::v1_1:
-            processVersion<DspVersion::v1_1>(audio, samples, p, history, bypassed, sidechain, sidechainChannels, learningSession);
-            break;
         case DspVersion::none: break;
     }
 }
@@ -98,9 +95,9 @@ void AudioEngine::processVersion(float* const* audio, int samples, const paramet
             learner.begin(learningSession, firstBlock ? p.pregain : leveller.getPregainDb());
         auto preview = p;
         preview.pregain = learner.previewDb();
-        leveller.setParameters(preview, firstBlock, version, captureHistory);
+        leveller.setParameters(preview, firstBlock, captureHistory);
     }
-    else leveller.setParameters(p, firstBlock, version, captureHistory);
+    else leveller.setParameters(p, firstBlock, captureHistory);
     const bool canRelyOnDownward = !bypassed && keys == 0;
     bypass.set(bypassed ? 1.0 : 0.0, fadeSamples, firstBlock);
     wetMix.set(std::clamp(static_cast<double>(p.wetMix) * 0.01, 0.0, 1.0), fadeSamples, firstBlock);

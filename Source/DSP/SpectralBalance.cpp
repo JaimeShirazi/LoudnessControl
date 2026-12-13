@@ -82,7 +82,7 @@ void SpectralBalance::prepare(double rate, int channelCount, int hop, const std:
     kWeight = coefficients;
     interval = 2*hop;
     sampleSeconds = 1.0/rate;
-    crestAllowance = fromDb(tuning::balanceV11::crestAllowanceDb);
+    crestAllowance = fromDb(tuning::balanceV10::crestAllowanceDb);
     spectrum.prepare(rate, channelCount);
     spectrumTaps.resize(static_cast<std::size_t>(hop));
     fadeSamples = std::max(1, static_cast<int>(std::lround(tuning::automationSeconds * rate)));
@@ -150,22 +150,21 @@ void SpectralBalance::prepareEqualiser(double rate)
         const double omega = 2.0*pi*hz/rate;
         warp[j] = std::tan(0.5*omega);
         upperBlend[j] = smooth((hz-1700.0)/3200.0);
-        legacyBells.inverseQ[j] = 0.50 * omega/std::sin(omega);
-        wideBells.inverseQ[j] = legacyBells.inverseQ[j]*(1.0 + 1.35*upperBlend[j]);
+        initialInverseQ[j] = 0.50 * omega/std::sin(omega);
+        wideBells.inverseQ[j] = initialInverseQ[j]*(1.0 + 1.35*upperBlend[j]);
     }
-    for (auto* fit : { &legacyBells, &wideBells })
-        for (int i = 0; i < peaks; ++i)
+    for (int i = 0; i < peaks; ++i)
+    {
+        double sum = 0.0;
+        for (int j = 0; j < peaks; ++j)
         {
-            double sum = 0.0;
-            for (int j = 0; j < peaks; ++j)
-            {
-                const double u = warp[i]/warp[j];
-                const double detune = (u - 1.0/u)/fit->inverseQ[j];
-                fit->overlap[i][j] = 1.0/(1.0 + detune*detune);
-                sum += fit->overlap[i][j];
-            }
-            fit->weight[i] = 1.0/sum;
+            const double u = warp[i]/warp[j];
+            const double detune = (u - 1.0/u)/wideBells.inverseQ[j];
+            wideBells.overlap[i][j] = 1.0/(1.0 + detune*detune);
+            sum += wideBells.overlap[i][j];
         }
+        wideBells.weight[i] = 1.0/sum;
+    }
 }
 
 double SpectralBalance::pooled(const Bands& values, int centre) const noexcept
@@ -245,7 +244,7 @@ void SpectralBalance::reset() noexcept
         for (int j = 0; j < peaks; ++j)
         {
             const double g = warp[j];
-            eq.peaks[j].damping.set(1.0/(1.0 + g*(legacyBells.inverseQ[j]+g)), 1, true);
+            eq.peaks[j].damping.set(1.0/(1.0 + g*(initialInverseQ[j]+g)), 1, true);
         }
     }
     if constexpr (tuning::enableBandwidthExtension) extension.reset();
@@ -264,7 +263,6 @@ void SpectralBalance::setParameters(const parameters::Values& p) noexcept
     if (amount > 0.0) eqTail = 2*interval;
     independence = std::clamp(p.stereoIndependence * 0.01, 0.0, 1.0);
     speed = std::clamp(p.spectralSpeed() * 0.01, 0.0, 1.0);
-    directWeight = adaptiveTiming ? 0.0 : smooth((amount - 0.75)/0.25) * smooth((speed - 0.75)/0.25);
     if constexpr (tuning::enableBandwidthExtension)
     {
         generatorWanted = p.bandwidthExtension > 0.0f;
@@ -418,12 +416,8 @@ void SpectralBalance::shape(Stereo& programme, Weighted& weighted, double wet, d
                 case Tap::eq11k:
                 {
                     const int i = std::min(diagnostics.tap == Tap::eq4k ? 14 : 17, peaks-1);
-                    const auto request = [this, i](const Profile& profile)
-                    {
-                        return adaptiveTiming ? requestedDb(profile, i)
-                                              : blend(profile.tonalDb[i], profile.directDb[i], directWeight);
-                    };
-                    tapped[ch] = finiteFloat(amount*blend(request(profiles[0]), request(profiles[ch+1]),
+                    tapped[ch] = finiteFloat(amount*blend(requestedDb(profiles[0], i),
+                                                          requestedDb(profiles[ch+1], i),
                                                           channels == 2 ? independence : 0.0));
                     break;
                 }
@@ -450,9 +444,9 @@ double SpectralBalance::matchLevel(Match& m, Energy e, double seconds) noexcept
         average.dry += follow*(e.dry-average.dry);
         average.wet += follow*(e.wet-average.wet);
     };
-    const bool steadyMatch = adaptiveTiming && amount > 0.0;
-    integrate(m.fast, blend(0.012, 0.006, directWeight));
-    integrate(m.slow, steadyMatch ? tuning::balanceV11::levelMatchSeconds : blend(0.040, 0.022, directWeight));
+    const bool steadyMatch = amount > 0.0;
+    integrate(m.fast, 0.012);
+    integrate(m.slow, steadyMatch ? tuning::balanceV10::levelMatchSeconds : 0.040);
     if (m.fast.dry < 0.04*gatePower || m.fast.wet < tiny)
     {
         m.db *= std::exp(-seconds/0.25);
@@ -467,7 +461,7 @@ double SpectralBalance::matchLevel(Match& m, Energy e, double seconds) noexcept
                                     : 0.75*std::clamp(ratio(m.fast)-slow, -4.0, 4.0);
     const double target = std::clamp(slow + trim, -16.0, 16.0);
     const double error = target-m.db;
-    const double move = std::min(blend(200.0, 340.0, directWeight)*seconds, std::max(0.0, std::abs(error)-0.06));
+    const double move = std::min(200.0*seconds, std::max(0.0, std::abs(error)-0.06));
     m.db += std::copysign(move, error);
     return m.db;
 }
@@ -478,7 +472,7 @@ void SpectralBalance::render(Stereo* programme, Weighted* weighted, int count, A
     auto matchMix = enable;
     const bool showSpectrum = spectrum.isActive();
     const bool captureStages = showSpectrum || historyPoints != nullptr;
-    const bool protectCrest = adaptiveTiming && amount > 0.0;
+    const bool protectCrest = amount > 0.0;
     double dryPeak = 0.0, wetPeak = 0.0, dryAtWetPeak = 0.0;
     int wetPeakIndex = 0;
     double wet = 0.0;
@@ -535,12 +529,12 @@ void SpectralBalance::render(Stereo* programme, Weighted* weighted, int count, A
     {
         // Use the audio already buffered for the next render. Reduce the
         // insertion on excessive crests, preserving the original waveform.
-        recentDryPeak = std::max(dryPeak, recentDryPeak*std::exp(-seconds/tuning::balanceV11::crestMemorySeconds));
+        recentDryPeak = std::max(dryPeak, recentDryPeak*std::exp(-seconds/tuning::balanceV10::crestMemorySeconds));
         const double candidate = wetPeak*peakTrim;
         const double ceiling = recentDryPeak*crestAllowance;
         const double admitted = candidate > ceiling
             ? std::clamp((ceiling-dryAtWetPeak)/(candidate-dryAtWetPeak), 0.0, 1.0) : 1.0;
-        const double follow = alpha(seconds, tuning::balanceV11::crestRecoverySeconds);
+        const double follow = alpha(seconds, tuning::balanceV10::crestRecoverySeconds);
         if (admitted < insertion) insertionSamples = wetPeakIndex + 1;
         crestMix = admitted < insertion ? admitted : blend(insertion, admitted, follow);
         insertionStep = (crestMix-insertion)/insertionSamples;
@@ -686,8 +680,7 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, const Bands& a
     p.modulation += alpha(dt, 0.65) * (std::abs(p.fastMid - p.slowMid) - p.modulation);
     const double voice = 0.15 + 0.75 * smooth((p.modulation - 1.1) / 3.5);
 
-    const double timing = adaptiveTiming ? blend(tuning::balanceV11::slowTiming, tuning::balanceV11::fastTiming, compressorSpeed)
-                                         : speed;
+    const double timing = blend(tuning::balanceV10::slowTiming, tuning::balanceV10::fastTiming, compressorSpeed);
     const double slow = (1.0-timing)*(1.0-timing);
     const double broadRise = powerDb((attackTotal+gatePower)/(p.fluxDry+gatePower));
     if (p.quietTime > 0.45) p.acquisition = 0.0;
@@ -697,13 +690,12 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, const Bands& a
     const auto acquiring = [&](int j)
     {
         const double age = p.acquisition-bandDelay[j];
-        const double startup = smooth(age/0.018)*(1.0-smooth((age-0.115-0.16*slow)/(0.14+0.22*slow)));
-        return adaptiveTiming ? startup : std::max(startup, p.changes[j/peakSpacing].acquire);
+        return smooth(age/0.018)*(1.0-smooth((age-0.115-0.16*slow)/(0.14+0.22*slow)));
     };
     const double seedFollow = alpha(dt, 0.019+0.15*slow);
-    const double learning = alpha(dt, adaptiveTiming ? 0.60 : 0.26 + 1.5*slow);
-    const double confirmedLearning = alpha(dt, adaptiveTiming ? 0.20 : 0.060 + 0.48*slow);
-    const double learnOnset = adaptiveTiming && p.acquisition > 0.060 ? 1.0 - 0.8*smooth((broadRise-3.0)/8.0) : 1.0;
+    const double learning = alpha(dt, 0.60);
+    const double confirmedLearning = alpha(dt, 0.20);
+    const double learnOnset = p.acquisition > 0.060 ? 1.0 - 0.8*smooth((broadRise-3.0)/8.0) : 1.0;
     if (p.quietTime > 0.45) p.mass *= std::exp(-dt/0.22);
     p.mass += activity * alpha(dt, 0.030 + 0.15*slow) * (1.0 - p.mass);
     const double confidence = smooth(p.mass);
@@ -729,25 +721,20 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, const Bands& a
         double bounded = std::min(held, blend(2.5*(baseline+seed), 1.0, confirmed));
         // A strong hit can push every other band's relative share down.
         // Limit that loss of established evidence until it persists.
-        if (adaptiveTiming) bounded = std::max(bounded, 0.65*baseline*(1.0-confirmed));
+        bounded = std::max(bounded, 0.65*baseline*(1.0-confirmed));
         const double acquire = acquiring(j);
         const double follow = blend(blend(learning, confirmedLearning, confirmed), seedFollow, acquire);
-        const double observation = adaptiveTiming ? bounded : blend(bounded, held, acquire);
-        p.shape[j] += activity*learnOnset*follow*(observation-baseline);
+        p.shape[j] += activity*learnOnset*follow*(bounded-baseline);
         shapeTotal += p.shape[j];
     }
     for (int j = 0; j < bands; ++j) p.shape[j] /= std::max(tiny, shapeTotal);
-    const double fallback = adaptiveTiming ? 0.0 : alpha(dt, 0.30 + slow);
-    const double maskedCut = adaptiveTiming ? 0.0 : alpha(dt, 0.006 + 0.070*slow);
-    const double maskedLift = adaptiveTiming ? 0.0 : alpha(dt, 0.012 + 0.16*slow);
     const double onsetAttack = alpha(dt, 0.0012 + 0.020*slow);
-    const double onsetRelease = alpha(dt, (adaptiveTiming ? 0.015 : 0.009) + 0.018*slow);
-    const double fluxFollow = alpha(dt, 0.045), maskDecay = std::exp(-dt/(adaptiveTiming ? 0.010 : 0.004));
+    const double onsetRelease = alpha(dt, 0.015 + 0.018*slow);
+    const double fluxFollow = alpha(dt, 0.045), maskDecay = std::exp(-dt/0.010);
     const double evidenceRise = alpha(dt, 0.024), longFall = alpha(dt, 0.42), shortFall = alpha(dt, 0.07);
-    const double initialFollow = adaptiveTiming ? 0.0 : alpha(dt, 0.022+0.15*slow);
-    const double baselineFollow = adaptiveTiming ? alpha(dt, tuning::balanceV11::baselineSeconds) : 0.0;
-    const double liveFollow = adaptiveTiming ? alpha(dt, blend(0.048, 0.003, timing)) : 0.0;
-    const double liveRelease = adaptiveTiming ? alpha(dt, blend(0.150, 0.065, timing)) : 0.0;
+    const double baselineFollow = alpha(dt, tuning::balanceV10::baselineSeconds);
+    const double liveFollow = alpha(dt, blend(0.048, 0.003, timing));
+    const double liveRelease = alpha(dt, blend(0.150, 0.065, timing));
     const double quietDecay = p.quietTime > 0.45 ? std::exp(-dt/0.25) : 1.0;
     p.fluxDry += fluxFollow*(attackTotal-p.fluxDry);
     for (int j = 0; j < bands; j += peakSpacing)
@@ -781,13 +768,10 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, const Bands& a
         const double lift = std::max(0.0, tonalDb-0.9);
         double sustained = tonalDb > 0.0 ? blend(population*lift, occupancy*std::min(16.0,lift), upper)
                                         : std::min(0.0, tonalDb+cutTolerance);
-        if (adaptiveTiming)
-        {
-            // Large body boosts can dominate the mix and rotate the phase
-            // of nearby bass. Keep full reach in the occupied upper edge.
-            const double excess = std::max(0.0, sustained-tuning::balanceV11::bodyLiftKneeDb);
-            sustained -= (1.0-upper)*(1.0-tuning::balanceV11::bodyLiftAboveKnee)*excess;
-        }
+        // Large body boosts can dominate the mix and rotate the phase
+        // of nearby bass. Keep full reach in the occupied upper edge.
+        const double excess = std::max(0.0, sustained-tuning::balanceV10::bodyLiftKneeDb);
+        sustained -= (1.0-upper)*(1.0-tuning::balanceV10::bodyLiftAboveKnee)*excess;
         const double edge = std::min(smooth((hz-32.0)/48.0), 1.0-smooth((hz-12000.0)/7000.0));
         const double error = edge * std::clamp(sustained, -12.0 + 8.0*presence, 16.0);
         // First-section energy arrives earlier than the narrower two-section
@@ -807,107 +791,42 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, const Bands& a
         p.previousPower[i] = power;
         p.fluxPower[i] += fluxFollow*(power - p.fluxPower[i]);
 
-        if (adaptiveTiming)
-        {
-            // Give established tone the lift. A drop in local share often
-            // means a competing hit has arrived elsewhere in the spectrum.
-            const double target = confidence*error;
-            const double follow = blend(baselineFollow, seedFollow, acquiring(j));
-            const double evidence = target > 0.0 ? blend(1.0, credibility, upper) : 1.0;
-            auto& baseline = p.tonalDb[i];
-            baseline += activity*evidence*follow*(target - baseline);
-            baseline *= quietDecay;
-            const double supportFloor = 0.05*reference + tiny;
-            const double localDb = powerDb((tonal + supportFloor)/(immediate + supportFloor));
-            const double residual = std::clamp(localDb + 0.5, -tuning::balanceV11::maximumFastCutDb, 0.0);
-            const double live = edge*activity*confidence*timing*signalQuality*residual;
-            auto& local = p.directDb[i];
-            local += (live < local ? liveFollow : liveRelease)*(live - local);
-
-            // An attack can briefly suspend an established lift when that
-            // region is already rising. Overlapping cuts share one budget.
-            const double fastDb = powerDb(attackRef*(attackTotal+tiny)/(power+tiny));
-            const double cut = edge*std::clamp(fastDb + 1.2 + 2.0*presence, -12.0, 0.0);
-            const double onset = cut < 0.0 ? activity*opportunity*specific*(0.35 + 0.65*timing)
-                                                    * std::min(0.0, cut-baseline) : 0.0;
-            const double liftPressure = activity*opportunity*smooth((rise-2.0)/6.0)*(0.30 + 0.55*timing);
-            const double attackTarget = std::min(onset, -liftPressure*std::max(0.0, baseline));
-            auto& transient = p.onsetDb[i];
-            transient += (attackTarget < transient ? onsetAttack : onsetRelease)*(attackTarget-transient);
-            p.eqRequestDb[i] = baseline + std::min(local, transient);
-            continue;
-        }
-
-        // Capture the pre-onset share, then check the band's new level AFTER
-        // the attack. A single spike cannot open this acquisition window.
-        auto& change = p.changes[i];
-        constexpr double window = 0.18;
-        if (change.remaining <= 0.0 && p.acquisition > 0.35 && activity > 0.5 &&
-            audible*attackEdge > 0.30 && rise > 4.0)
-        {
-            change.anchor = change.background;
-            change.remaining = window;
-        }
-        // Familiar note attacks recur above the mean. Compare against the
-        // recent upper envelope so each repetition does not seed a new scene.
-        change.background += (immediate > change.background ? evidenceRise : longFall)*(immediate-change.background);
-        change.acquire = 0.0;
-        if (change.remaining > 0.0)
-        {
-            const double bedShare = 0.012*reference + tiny;
-            const double step = powerDb((immediate+bedShare)/(change.anchor+bedShare));
-            const double persistence = smooth((window-change.remaining-0.040)/0.030);
-            change.acquire = activity*speed*persistence*smooth(change.remaining/0.045)*smooth((step-4.0)/5.0);
-            change.remaining -= dt;
-        }
-        const double fastDb = powerDb(attackRef*(attackTotal+tiny)/(power+tiny));
-        // Recompute the candidate on every tick. Only move rapidly while
-        // the event is local and a stronger correction still has support.
+        // Give established tone the lift. A drop in local share often
+        // means a competing hit has arrived elsewhere in the spectrum.
         const double target = confidence*error;
-        const double diff = target-p.tonalDb[i];
-        const double support = target*diff <= 0.0 || target*fastDb >= 0.0 ? 1.0 : 0.20;
-        const double slew = dt*blend(8.0, 2.2, protection)*(0.32 + 0.68*speed);
-        const double exposed = activity*std::clamp(fallback*diff, -slew, slew);
-        const double masked = (diff > 0.0 ? maskedLift : maskedCut)*diff;
-        const double initial = std::clamp(initialFollow*diff, -dt*125.0, dt*125.0);
-        const double evidenceForMove = target > 0.0 ? blend(1.0, credibility, upper) : 1.0;
-        p.tonalDb[i] += evidenceForMove*blend(blend(exposed, masked, opportunity*support), initial, activity*acquiring(j));
-        if (p.quietTime > 0.45) p.tonalDb[i] *= quietDecay;
+        const double follow = blend(baselineFollow, seedFollow, acquiring(j));
+        const double evidence = target > 0.0 ? blend(1.0, credibility, upper) : 1.0;
+        auto& baseline = p.tonalDb[i];
+        baseline += activity*evidence*follow*(target - baseline);
+        baseline *= quietDecay;
+        const double supportFloor = 0.05*reference + tiny;
+        const double localDb = powerDb((tonal + supportFloor)/(immediate + supportFloor));
+        const double residual = std::clamp(localDb + 0.5, -tuning::balanceV10::maximumFastCutDb, 0.0);
+        const double live = edge*activity*confidence*timing*signalQuality*residual;
+        auto& local = p.directDb[i];
+        local += (live < local ? liveFollow : liveRelease)*(live - local);
 
-        // A broadband onset can mask a move without requesting transient
-        // attenuation. Cut only a local excess that rose above its surround.
+        // An attack can briefly suspend an established lift when that
+        // region is already rising. Overlapping cuts share one budget.
+        const double fastDb = powerDb(attackRef*(attackTotal+tiny)/(power+tiny));
         const double cut = edge*std::clamp(fastDb + 1.2 + 2.0*presence, -12.0, 0.0);
-        const double onset = cut < 0.0 ? opportunity*specific*(0.35 + 0.65*speed)
-                                       * std::min(0.0, cut-p.tonalDb[i]) : 0.0;
-        p.onsetDb[i] += (onset < p.onsetDb[i] ? onsetAttack : onsetRelease)*(onset - p.onsetDb[i]);
-
-        if (directWeight > 0.0)
-        {
-            // At the fast corner, measure the error against the current
-            // spectrum. The faster first section can lead a local cut, but
-            // gains on weak bands still need reliable current occupancy.
-            const double currentDb = powerDb(reference/std::max(tiny, immediate));
-            const double cutDb = std::min(currentDb, blend(currentDb, fastDb, 0.45));
-            const double attenuation = std::clamp(cutDb + 0.30, -18.0, 0.0);
-            const double occupied = signalQuality*smooth(immediate/(0.16*reference+tiny));
-            const double boost = attenuation < 0.0 ? 0.0 : occupied*std::clamp(currentDb - 0.55, 0.0, 14.0);
-            const double request = edge*activity*(attenuation + boost);
-            auto& direct = p.directDb[i];
-            const double time = request < direct ? 0.006 : 0.016;
-            direct += alpha(dt, std::max(time, 0.8/hz))*(request - direct);
-        }
-        else
-            p.directDb[i] = p.tonalDb[i] + p.onsetDb[i];
+        const double onset = cut < 0.0 ? activity*opportunity*specific*(0.35 + 0.65*timing)
+                                                * std::min(0.0, cut-baseline) : 0.0;
+        const double liftPressure = activity*opportunity*smooth((rise-2.0)/6.0)*(0.30 + 0.55*timing);
+        const double attackTarget = std::min(onset, -liftPressure*std::max(0.0, baseline));
+        auto& transient = p.onsetDb[i];
+        transient += (attackTarget < transient ? onsetAttack : onsetRelease)*(attackTarget-transient);
+        p.eqRequestDb[i] = baseline + std::min(local, transient);
     }
-    if (adaptiveTiming) smoothRequests(p);
+    smoothRequests(p);
     if constexpr (tuning::enableBandwidthExtension)
         if (generatorWanted)
-            updateSends(p, fast, reliable, voice, activity, adaptiveTiming ? (1.0-speed)*(1.0-speed) : slow);
+            updateSends(p, fast, reliable, voice, activity, (1.0-speed)*(1.0-speed));
 }
 
 void SpectralBalance::smoothRequests(Profile& p) const noexcept
 {
-    using namespace tuning::balanceV11;
+    using namespace tuning::balanceV10;
     const double smoothing = 1.0 - speedSmoothing*compressorSpeed
                                  - amount*(amountSmoothing + compressionSmoothing*compressionMask);
     // Two short sweeps on the half-octave log grid. The symmetric kernel
@@ -1027,8 +946,7 @@ void SpectralBalance::updateSends(Profile& p, const Bands& fast, const Bands& re
 
 double SpectralBalance::requestedDb(const Profile& profile, int peak) const noexcept
 {
-    if (adaptiveTiming) return profile.eqRequestDb[peak];
-    return blend(profile.tonalDb[peak] + profile.onsetDb[peak], profile.directDb[peak], directWeight);
+    return profile.eqRequestDb[peak];
 }
 
 void SpectralBalance::configure(int firstChannel, int endChannel, const Profile& separate, double mix) noexcept
@@ -1045,7 +963,7 @@ void SpectralBalance::configure(int firstChannel, int endChannel, const Profile&
     // The generator can run on its own. Fit the bells through their existing
     // fade to unity, then leave the neutral coefficients in place.
     if (eqTail == 0) return;
-    const auto& fit = adaptiveTiming ? wideBells : legacyBells;
+    const auto& fit = wideBells;
     PeakValues requested {}, shares {};
     for (int i = 0; i < peaks; ++i)
     {
