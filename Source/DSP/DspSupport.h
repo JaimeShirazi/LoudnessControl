@@ -102,6 +102,8 @@ inline float finiteFloat(double x) noexcept
 class Ramp
 {
 public:
+    double getCurrent() const noexcept { return current; }
+
     void set(double value, int ticks, bool initialise = false) noexcept
     {
         if (initialise) { current = target = value; remaining = 0; return; }

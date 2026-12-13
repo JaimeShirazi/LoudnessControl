@@ -174,6 +174,13 @@ public:
     juce::Slider& getSlider() { return *this; }
     const juce::Slider& getSlider() const { return *this; }
 
+    // Keep the visible scale and stepped adjustments inside the text-entry range.
+    void setDragRange(double minimum, double maximum)
+    {
+        dragRange.emplace(minimum, maximum);
+        repaint();
+    }
+
     // A constraint on user interaction and presentation, not on the host's range.
     // The host may retain a requested value above this maximum.
     void setUserMaximum(std::optional<double> maximum)
@@ -181,7 +188,7 @@ public:
         if (userMaximum == maximum) return;
         userMaximum = maximum;
         if (activeSource)
-            dragAmount = juce::jmin(dragAmount, valueToProportionOfLength(getUserMaximum()));
+            dragAmount = juce::jmin(dragAmount, dragProportion(getUserMaximum()));
         repaint();
     }
 
@@ -253,8 +260,7 @@ public:
         }
         if (!geometry.bounds.isEmpty())
         {
-            const auto amount = static_cast<float>(juce::jlimit(0.0, 1.0,
-                                                    valueToProportionOfLength(getDisplayedValue())));
+            const auto amount = static_cast<float>(juce::jlimit(0.0, 1.0, dragProportion(getDisplayedValue())));
             if (style.shape == Shape::radial)
                 drawRadial(g, geometry, amount);
             else
@@ -350,27 +356,32 @@ public:
         dragChangedValue = false;
         lastPosition = e.position;
         pressedValue = isOverValue(e.position);
-        dragAmount = valueToProportionOfLength(getDisplayedValue());
+        dragAmount = dragProportion(getDisplayedValue());
         repaint();
     }
 
     void mouseDrag(const juce::MouseEvent& e) override
     {
         if (!activeSource || *activeSource != e.source || !isEnabled()) return;
+        const auto previousValue = getDisplayedValue();
         if (!drag)
         {
             // Small movements are taps, not edits. The same rule applies to touch.
             if (e.position.getDistanceFrom(lastPosition) < 4.0f) return;
             drag.emplace(*this);
             setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
+            if (dragRange && (previousValue < dragRange->start || previousValue > dragRange->end))
+            {
+                dragAmount = dragProportion(previousValue);
+                lastPosition = e.position;
+            }
         }
         const auto sensitivity = e.mods.isShiftDown() ? 0.1 : 1.0;
-        dragAmount = juce::jlimit(0.0, valueToProportionOfLength(getUserMaximum()), dragAmount
+        dragAmount = juce::jlimit(0.0, dragProportion(getUserMaximum()), dragAmount
                     + (lastPosition.y - e.position.y) * sensitivity / dragDistance);
         lastPosition = e.position;
-        const auto previousValue = getDisplayedValue();
-        setValue(juce::jmin(proportionOfLengthToValue(dragAmount), getUserMaximum()),
-                 juce::sendNotificationSync);
+        const auto value = dragRange ? dragRange->convertFrom0to1(dragAmount) : proportionOfLengthToValue(dragAmount);
+        setValue(juce::jmin(value, getUserMaximum()), juce::sendNotificationSync);
 
         // Latch precision mode only after a drag actually changes the displayed value.
         if (!dragChangedValue && activeSource && *activeSource == e.source && drag
@@ -419,10 +430,12 @@ public:
             return true;
         }
         const auto code = key.getKeyCode();
+        const auto minimum = dragRange ? dragRange->start : getMinimum();
+        const auto maximum = dragRange ? dragRange->end : getMaximum();
         if (code == juce::KeyPress::homeKey || code == juce::KeyPress::endKey)
         {
             stopTimer();
-            applyUserValue(code == juce::KeyPress::homeKey ? getMinimum() : getMaximum());
+            applyUserValue(code == juce::KeyPress::homeKey ? minimum : maximum);
             return true;
         }
         if (code == juce::KeyPress::upKey || code == juce::KeyPress::rightKey
@@ -431,8 +444,8 @@ public:
             stopTimer();
             const auto direction = code == juce::KeyPress::upKey || code == juce::KeyPress::rightKey ? 1.0 : -1.0;
             const auto step = getInterval() > 0.0 ? getInterval()
-                : (getMaximum() - getMinimum()) * (key.getModifiers().isShiftDown() ? 0.001 : 0.01);
-            applyUserValue(getDisplayedValue() + direction * step);
+                : (maximum - minimum) * (key.getModifiers().isShiftDown() ? 0.001 : 0.01);
+            applyUserValue(juce::jlimit(minimum, maximum, getDisplayedValue() + direction * step));
             return true;
         }
         return false;
@@ -1477,6 +1490,12 @@ private:
         }
     }
 
+    double dragProportion(double value)
+    {
+        if (!dragRange) return valueToProportionOfLength(value);
+        return dragRange->convertTo0to1(juce::jlimit(dragRange->start, dragRange->end, value));
+    }
+
     double getUserMaximum() const
     {
         return juce::jlimit(getMinimum(), getMaximum(), userMaximum.value_or(getMaximum()));
@@ -1715,6 +1734,7 @@ private:
     juce::String initialEditText;
     ReadoutFormatter readoutFormatter;
     ReadoutParser readoutParser;
+    std::optional<juce::NormalisableRange<double>> dragRange;
     std::optional<double> userMaximum, displayOverride;
     std::optional<juce::MouseInputSource> activeSource;
     std::optional<ScopedDragNotification> drag;

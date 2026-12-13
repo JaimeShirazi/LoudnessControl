@@ -78,6 +78,12 @@ LoudnessControlAudioProcessorEditor::LoudnessControlAudioProcessorEditor (Loudne
         p.setDeltaMonitoringEnabled(enabled);
         view.setDeltaMonitoring(enabled);
     };
+    auto& learn = view.getPregainLearningButton();
+    learn.onClick = [this]
+    {
+        processor.setPregainLearningEnabled(view.getPregainLearningButton().getToggleState());
+        view.setPregainLearning(processor.isPregainLearningEnabled(), processor.getPregainLearningPreview());
+    };
     addAndMakeVisible(view);
     setResizable(true, true);
     const auto minimumSize = view.getMinimumLogicalSize();
@@ -117,6 +123,7 @@ void LoudnessControlAudioProcessorEditor::resized()
 void LoudnessControlAudioProcessorEditor::timerCallback()
 {
     view.setDeltaMonitoring(processor.isDeltaMonitoringEnabled());
+    view.setPregainLearning(processor.isPregainLearningEnabled(), processor.getPregainLearningPreview());
     view.setDspVersions(processor.getDspVersions());
     view.syncGuiPreferences();
    #if JUCE_WINDOWS || JUCE_MAC

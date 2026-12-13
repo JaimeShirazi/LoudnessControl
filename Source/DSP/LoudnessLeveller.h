@@ -23,6 +23,8 @@ public:
     void prepare(double rate, int channels, int hopSamples);
     void reset() noexcept;
     void setParameters(const parameters::Values&, bool initialise, DspVersion, bool captureHistory) noexcept;
+    void setPregain(float db, int samples) noexcept { pregain.set(fromDb(db), samples); }
+    float getPregainDb() const noexcept { return static_cast<float>(20.0 * std::log10(pregain.getCurrent())); }
     void setDetectorChannels(int externalChannels, bool initialise) noexcept;
     AudioPoint push(const Stereo&, const Stereo& key = {}) noexcept;
     void playbackStarted() noexcept;

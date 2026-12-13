@@ -94,6 +94,7 @@ public:
         independence.addControl(spectralIndependence, layout.smallDialHeight);
         silenceGroup.addControl(silence, layout.smallDialHeight);
         silenceGroup.addControl(silenceCompress, layout.smallDialHeight);
+        pregain.setDragRange(-parameters::pregainWorkingLimit, parameters::pregainWorkingLimit);
         limit.addControl(pregain, layout.smallDialHeight);
         limit.addControl(limiterTarget, layout.smallDialHeight);
 
@@ -152,8 +153,11 @@ public:
         ControlHelp::describe(getSilenceButton(), helpText::silence);
         ControlHelp::describe(getSilenceLinkButton(), helpText::silenceLink);
         ControlHelp::describe(getLimiterButton(), helpText::limiter);
+        ControlHelp::describe(getPregainLearningButton(), helpText::pregainLearning);
         ControlHelp::describe(getPowerButton(), text::powerHelp);
         ControlHelp::describe(history, helpText::history);
+        ControlHelp::describe(imaging, helpText::imaging);
+        ControlHelp::describe(spectral, helpText::spectrum);
         getHelpButton().onClick = [this] { help.enableHelp(getHelpButton().getToggleState(), getHelpButton()); };
 
         // Silence Compress remains a signed percentage internally. Positive
@@ -353,6 +357,14 @@ public:
     GroupBase::HeaderButton& getSilenceButton()    { return *silenceGroup.getLeftButton(); }
     juce::Button& getSilenceLinkButton(){ return *silenceGroup.getRightButton(); }
     GroupBase::HeaderButton& getLimiterButton()    { return *limit.getRightButton(); }
+    juce::Button& getPregainLearningButton()       { return *limit.getLeftButton(); }
+    void setPregainLearning(bool enabled, std::optional<double> preview)
+    {
+        getPregainLearningButton().setToggleState(enabled, juce::dontSendNotification);
+        pregain.setEnabled(!enabled);
+        pregain.setDisplayOverride(preview);
+        history.setPregainLearning(enabled);
+    }
     GroupBase::HeaderButton& getPowerButton()      { return *titleBar.getLeftButton(powerButtonIndex); }
     juce::Button& getDeltaButton()      { return *titleBar.getLeftButton(deltaButtonIndex); }
     void setDeltaMonitoring(bool enabled)
@@ -1014,6 +1026,12 @@ private:
     {
         ControlGroup::Style s;
         s.layout = ControlGroup::Layout::horizontal;
+        juce::Path circle;
+        circle.addEllipse(0.0f, 0.0f, 1.0f, 1.0f);
+        s.leftButton = ControlGroup::ButtonStyle { text::learnPregain, circle,
+            ControlGroup::ButtonMode::latching, false, juce::Colours::white };
+        s.leftButton->iconScale = 0.55f;
+        s.leftButton->activeIconColour = juce::Colours::red;
         s.rightButton = ControlGroup::ButtonStyle { text::enableLimiter, icons::power(),
             ControlGroup::ButtonMode::latching, true, colours::limiter };
         return s;

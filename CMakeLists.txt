@@ -105,6 +105,7 @@ set(LOUDNESS_DSP_SOURCES
     Source/DSP/DspSupport.h
     Source/DSP/LoudnessLeveller.h
     Source/DSP/LoudnessLeveller.cpp
+    Source/DSP/PregainLearner.h
     Source/DSP/PeakLimiter.h
     Source/DSP/PeakLimiter.cpp
     Source/DSP/SpectralLoudness.h

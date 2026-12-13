@@ -12,6 +12,9 @@
 #include "Parameters.h"
 #include "DSP/AudioEngine.h"
 #include <atomic>
+#include <cstdint>
+#include <limits>
+#include <optional>
 
 //==============================================================================
 /**
@@ -67,6 +70,9 @@ public:
     loudness::parameters::Values getParameterValues() const noexcept;
     void setDeltaMonitoringEnabled(bool enabled) noexcept { deltaMonitoring.store(enabled, std::memory_order_relaxed); }
     bool isDeltaMonitoringEnabled() const noexcept { return deltaMonitoring.load(std::memory_order_relaxed); }
+    void setPregainLearningEnabled(bool enabled);
+    bool isPregainLearningEnabled() const noexcept { return pregainLearning.load().enabled; }
+    std::optional<double> getPregainLearningPreview() const noexcept;
     juce::AudioParameterBool* getEditorOnlySidechain() noexcept { return editorOnlySidechain.get(); }
     const auto& getSpeedParameters() const noexcept { return speedParameters; }
     loudness::dsp::HistoryQueue& getHistoryQueue() noexcept { return historyQueue; }
@@ -74,6 +80,18 @@ public:
     void selectDspVersion(loudness::dsp::DspVersion version) noexcept { dspVersions.select(version); }
 
 private:
+    // Publish progress and its session together so old audio cannot update a new take.
+    static constexpr auto unmeasured = std::numeric_limits<std::int16_t>::min();
+    struct PregainLearningState
+    {
+        std::uint16_t session = 0;
+        bool enabled = false;
+        std::uint8_t reserved = 0;
+        std::int16_t anchor = unmeasured, preview = unmeasured; // Hundredths of a LU or dB.
+    };
+    static_assert(sizeof(PregainLearningState) == 8 && std::atomic<PregainLearningState>::is_always_lock_free);
+    std::atomic<PregainLearningState> pregainLearning { PregainLearningState {} };
+
     void restoreState(juce::ValueTree, bool preset);
     void updateTransport(int blockSamples) noexcept;
     void processAudio(juce::AudioBuffer<float>&, bool bypassed);

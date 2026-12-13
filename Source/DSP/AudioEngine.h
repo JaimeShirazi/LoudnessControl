@@ -4,6 +4,7 @@
 #include "DspVersion.h"
 #include "PeakLimiter.h"
 #include "OutputHistoryMeter.h"
+#include "PregainLearner.h"
 
 namespace loudness::dsp
 {
@@ -37,21 +38,24 @@ public:
     void process(float* const* audio, int channelCount, int samples, const parameters::Values&,
                  HistoryQueue&, bool bypassed = false,
                  const float* const* sidechain = nullptr, int sidechainChannels = 0,
-                 DspVersion version = latestDspVersion) noexcept;
+                 DspVersion version = latestDspVersion, std::uint16_t learningSession = 0) noexcept;
 
     int getLatencySamples() const noexcept { return static_cast<int>(dryDelay.size()); }
+    const PregainLearner& getPregainLearner() const noexcept { return learner; }
 
 private:
     // Versioned DSP starts at this block boundary. A new version can select
     // different stages here while keeping the old path and its latency intact.
     template <DspVersion version>
     void processVersion(float* const*, int samples, const parameters::Values&, HistoryQueue&,
-                        bool bypassed, const float* const* sidechain, int sidechainChannels) noexcept;
+                        bool bypassed, const float* const* sidechain, int sidechainChannels,
+                        std::uint16_t learningSession) noexcept;
 
     DspVersion activeVersion = latestDspVersion;
     OutputHistoryMeter outputMeter;
     std::uint64_t clock = 0, firstHistoryClock = 0;
     LoudnessLeveller leveller;
+    PregainLearner learner;
     PeakLimiter limiter;
     std::vector<Stereo> dryDelay;
     Ramp bypass, wetMix, limiterMix, deltaMix;

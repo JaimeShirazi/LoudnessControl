@@ -340,6 +340,14 @@ constexpr Translation catalog[] {
     // The timeline is waiting for live input or playback.
     { text::waitingInputOrPlayback,
       "入力または再生を待機中", "Warte auf Eingangssignal oder Wiedergabe", "等待输入或播放", "En attente d’un signal d’entrée ou de la lecture", "Esperando entrada o reproducción" },
+    { text::learnPregain,
+      "入力ラウドネスを測定", "Eingangslautheit lernen", "自动调整输入响度", "Apprendre le niveau d’entrée", "Aprender la sonoridad de entrada" },
+    { text::learningPregain,
+      "ラーニング中…", "Lerne…", "正在调整…", "Apprentissage…", "Aprendiendo…" },
+    { text::stopLearning,
+      "もう一度タップすると終了", "Zum Beenden erneut drücken", "再次轻点关闭", "Appuyez à nouveau pour arrêter", "Pulsa de nuevo para terminar" },
+    { text::learningVolumeWarning,
+      "音量が上がることがあります", "Die Lautstärke kann ansteigen", "音量可能升高", "Préparez-vous à une possible hausse du volume", "Prepárate para un posible aumento de volumen" },
     // Right audio channel, labelled at the top of the imaging display.
     { text::right,
       "右", "Rechts", "右", "Droite", "Derecha" },
@@ -514,6 +522,12 @@ constexpr Translation catalog[] {
     // Controls wet-path peak limiting.
     { helpText::limiter,
       "処理音のピークを制限します。", "Begrenzt Pegelspitzen im bearbeiteten Signal.", "限制处理信号的峰值。", "Limite les crêtes du signal traité.", "Limita los picos de la señal procesada." },
+    { helpText::pregainLearning,
+      "メイン入力のラウドネスを測定し、目標に向けて入力ゲインを調整します。ゲインが上がる速さを制限します。オフにすると調整した値を保持します。",
+      "Misst den Haupteingang und passt die Eingangsverstärkung an die Ziellautheit an. Die Verstärkung steigt allmählich. Beim Ausschalten bleibt der ermittelte Wert erhalten.",
+      "自动调节输入增益，使主输入的响度接近目标。限制增益提升的速度。关闭后保留调节后的增益。",
+      "Mesure l’entrée principale et ajuste le gain d’entrée pour se rapprocher de la cible. Le gain augmente progressivement. Désactivez la fonction pour conserver la valeur obtenue.",
+      "Mide la entrada principal y ajusta la ganancia de entrada para acercarse al objetivo. La ganancia aumenta de forma gradual. Desactiva la función para conservar el valor obtenido." },
     // Legacy link description. The current editor has no limiter-speed link button.
     { helpText::limiterLink,
       "リミッターの速度と圧縮速度の連動を設定します。",
@@ -549,6 +563,20 @@ constexpr Translation catalog[] {
       "显示处理后的响度历史。红色和绿色分别表示压低和提升，橙色表示限幅，黄色表示微弱信号处理量。监听差值时隐藏灰线，增益色块变为不透明。",
       "Affiche la sonie après traitement. Rouge et vert indiquent l’atténuation et le relèvement, orange la limitation et jaune l’action sur les bas niveaux. En écoute delta, la courbe grise disparaît et les zones de gain deviennent opaques.",
       "Muestra la sonoridad procesada. Rojo y verde indican atenuación y realce, naranja la limitación y amarillo el efecto sobre los niveles bajos. En escucha delta se oculta la curva gris y las áreas de ganancia se vuelven opacas." },
+    // Stereo image and the two Delta arrows.
+    { helpText::imaging,
+      "灰色の線はステレオ補正後の音の位置を示します。下が左、上が右です。音が強い位置ほど線が右端から離れ、ピンクは変化を示します。差分表示では、上の矢印が中心の移動、下の矢印が広がりを示します。100% は元の広がりです。",
+      "Die graue Kurve zeigt das bearbeitete Stereobild. Links liegt unten, rechts oben. Je stärker der Klang an einer Position ist, desto weiter reicht die Kurve vom rechten Rand weg. Rosa zeigt die Änderung. In Delta zeigt der obere Pfeil die Verschiebung der Mitte. Der untere zeigt die Breite. 100 % entspricht der ursprünglichen Breite.",
+      "灰线显示声像处理后的声音分布。下方代表左侧，上方代表右侧。某处声音越强，灰线就越远离右边缘。粉色表示变化。在差值模式下，上方箭头表示中心偏移，下方箭头表示宽度，100% 为原始宽度。",
+      "La courbe grise montre la position du son après le traitement stéréo. La gauche est en bas, la droite en haut. Plus le son est fort à un endroit, plus la courbe s’écarte du bord droit. Le rose indique le changement. En mode delta, la flèche du haut montre le déplacement du centre. Celle du bas indique la largeur, à 100 % pour la largeur d’origine.",
+      "La línea gris muestra dónde se sitúa el sonido tras el ajuste estéreo. La izquierda está abajo y la derecha arriba. Cuanto más intenso es el sonido en una posición, más se aleja la línea del borde derecho. El rosa muestra el cambio. En modo delta, la flecha superior indica el desplazamiento del centro y la inferior, la anchura. El 100 % es la anchura original." },
+    // Reference-relative spectrum and net gain changes in Delta.
+    { helpText::spectrum,
+      "灰色の線は、音色補正と帯域拡張を適用したスペクトルを一般的な音楽のカーブと比較したものです。下が低音、上が高音です。紫は音色補正、青は帯域拡張による変化です。差分表示では両方を合わせた変化を dB で示します。中心より右が増加、左が減少です。",
+      "Die graue Kurve vergleicht das Spektrum nach Klanganpassung und Bandbreitenerweiterung mit einer typischen Musikkurve. Der Bass liegt unten, die Höhen oben. Violett zeigt die Klanganpassung, Blau die Bandbreitenerweiterung. In Delta zeigen die Farben die Gesamtänderung in dB. Rechts der Mitte liegen Anhebungen, links Absenkungen.",
+      "灰线将音色调整和频段补全后的频谱与典型音乐曲线比较。下方是低音，上方是高音。紫色表示音色调整带来的变化，蓝色表示频段补全带来的变化。在差值模式下，颜色以 dB 显示合计变化。中心右侧为提升，左侧为衰减。",
+      "La courbe grise compare le spectre après les réglages de timbre et d’extension de bande à une courbe musicale typique. Les graves sont en bas, les aigus en haut. Le violet indique les changements de timbre, le bleu ceux de l’extension de bande. En mode delta, les couleurs montrent le changement total en dB. Les hausses sont à droite du centre, les baisses à gauche.",
+      "La línea gris compara el espectro tras el ajuste de timbre y la extensión de banda con una curva musical típica. Los graves están abajo y los agudos arriba. El morado indica los cambios de timbre y el azul los de la extensión de banda. En modo delta, los colores muestran el cambio combinado en dB. Los realces quedan a la derecha del centro y los recortes, a la izquierda." },
     // Slider changes control size.
     { helpText::scale,
       "操作部の表示倍率を変更します。", "Ändert die Größe der Bedienelemente.", "调整插件控件的显示大小。", "Change la taille des commandes.", "Cambia el tamaño de los controles." },

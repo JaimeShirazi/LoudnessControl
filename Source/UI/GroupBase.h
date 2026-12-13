@@ -36,6 +36,7 @@ public:
         int width = 0; // Optional fixed width in a title row.
         int gapBefore = -1; // Negative uses the standard gap.
         float iconScale = 1.0f;
+        std::optional<juce::Colour> activeIconColour = std::nullopt;
     };
 
     ~GroupBase() override
@@ -575,6 +576,8 @@ public:
             const auto& icon = fillAmount > 0.0f && !activeIcon.isEmpty() ? activeIcon : style.icon;
             if (!icon.isEmpty())
             {
+                if (style.activeIconColour && fillAmount > 0.0f)
+                    g.setColour(*style.activeIconColour);
                 const auto bounds = area.reduced(8.0f);
                 const auto iconArea = bounds.withSizeKeepingCentre(bounds.getWidth() * style.iconScale,
                                                                   bounds.getHeight() * style.iconScale);

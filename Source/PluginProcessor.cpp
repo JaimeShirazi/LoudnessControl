@@ -149,6 +149,43 @@ loudness::parameters::Values LoudnessControlAudioProcessor::getParameterValues()
     return resolveValues(dial, toggle, lane, isDeltaMonitoringEnabled());
 }
 
+void LoudnessControlAudioProcessor::setPregainLearningEnabled(bool enabled)
+{
+    auto state = pregainLearning.load();
+    if (state.enabled == enabled) return;
+
+    if (enabled)
+    {
+        if (++state.session == 0) ++state.session;
+        state.anchor = state.preview = unmeasured;
+    }
+    else if (state.anchor != unmeasured)
+    {
+        using namespace loudness::parameters;
+        auto& parameter = *parameters.getParameter(spec(DialId::pregain).id);
+        const auto target = rawDials[static_cast<std::size_t>(DialId::target)]->load(std::memory_order_relaxed);
+        const float learned = loudness::dsp::PregainLearner::recommendation(target, state.anchor * 0.01f);
+        const float value = parameter.convertTo0to1(learned);
+        if (parameter.getValue() != value)
+        {
+            parameter.beginChangeGesture();
+            parameter.setValueNotifyingHost(value);
+            parameter.endChangeGesture();
+        }
+    }
+    // Publish the off state after writing the parameter, so the next audio
+    // block switches straight from the preview to the committed gain.
+    state.enabled = enabled;
+    pregainLearning.store(state);
+}
+
+std::optional<double> LoudnessControlAudioProcessor::getPregainLearningPreview() const noexcept
+{
+    const auto state = pregainLearning.load();
+    if (state.enabled && state.preview != unmeasured) return state.preview * 0.01;
+    return {};
+}
+
 const juce::String LoudnessControlAudioProcessor::getName() const
 {
     return JucePlugin_Name;
@@ -301,6 +338,7 @@ void LoudnessControlAudioProcessor::processAudio(juce::AudioBuffer<float>& buffe
    #endif
     juce::ScopedNoDenormals noDenormals;
     updateTransport(buffer.getNumSamples());
+    auto learning = pregainLearning.load();
     const auto values = getParameterValues();
     auto main = getBusBuffer(buffer, false, 0);
     for (int ch = getMainBusNumInputChannels(); ch < main.getNumChannels(); ++ch)
@@ -317,7 +355,21 @@ void LoudnessControlAudioProcessor::processAudio(juce::AudioBuffer<float>& buffe
             count = 0;
     }
     engine.process(main.getArrayOfWritePointers(), main.getNumChannels(), main.getNumSamples(),
-                   values, historyQueue, bypassed, key, count, dspVersions.get().current);
+                   values, historyQueue, bypassed, key, count, dspVersions.get().current,
+                   learning.enabled ? learning.session : 0);
+
+    const auto& learner = engine.getPregainLearner();
+    if (learning.enabled && learning.session == learner.sessionId())
+    {
+        auto progress = learning;
+        const float anchor = learner.anchorLufs();
+        if (std::isfinite(anchor))
+            progress.anchor = static_cast<std::int16_t>(std::lround(100.0f * std::clamp(anchor, -100.0f, 100.0f)));
+        progress.preview = static_cast<std::int16_t>(std::lround(100.0f * learner.previewDb()));
+        // A block already in flight must not publish into a newer session.
+        if (progress.anchor != learning.anchor || progress.preview != learning.preview)
+            pregainLearning.compare_exchange_strong(learning, progress);
+    }
 }
 
 void LoudnessControlAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)

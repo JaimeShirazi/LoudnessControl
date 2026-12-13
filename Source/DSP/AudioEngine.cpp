@@ -13,6 +13,7 @@ void AudioEngine::prepare(double rate, int /*maximumBlockSize*/, int channelCoun
     const int tile = std::max(1, static_cast<int>(std::lround(rate * tuning::tileSeconds)));
     const int hop = 2 * std::max(1, static_cast<int>(std::lround(rate * tuning::controlHopSeconds * 0.5)));
     leveller.prepare(rate, channels, hop);
+    learner.prepare(rate);
     limiter.prepare(rate, channels, std::max(tuning::peakTaps, tile));
     outputMeter.prepare(rate, hop, channels, leveller.weighting());
     dryDelay.resize(static_cast<std::size_t>(leveller.latency() + limiter.latency()));
@@ -25,6 +26,7 @@ void AudioEngine::prepare(double rate, int /*maximumBlockSize*/, int channelCoun
 void AudioEngine::reset() noexcept
 {
     leveller.reset();
+    learner.restartWindow();
     limiter.reset();
     std::fill(dryDelay.begin(), dryDelay.end(), Stereo {});
     delayPos = 0;
@@ -47,7 +49,8 @@ void AudioEngine::releaseResources() noexcept
 
 void AudioEngine::process(float* const* audio, int channelCount, int samples,
                           const parameters::Values& p, HistoryQueue& history, bool bypassed,
-                          const float* const* sidechain, int sidechainChannels, DspVersion version) noexcept
+                          const float* const* sidechain, int sidechainChannels, DspVersion version,
+                          std::uint16_t learningSession) noexcept
 {
     if (dryDelay.empty() || channelCount != channels || samples <= 0) return;
     if (!supports(version)) version = latestDspVersion;
@@ -60,10 +63,10 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
     switch (version)
     {
         case DspVersion::v1_0:
-            processVersion<DspVersion::v1_0>(audio, samples, p, history, bypassed, sidechain, sidechainChannels);
+            processVersion<DspVersion::v1_0>(audio, samples, p, history, bypassed, sidechain, sidechainChannels, learningSession);
             break;
         case DspVersion::v1_1:
-            processVersion<DspVersion::v1_1>(audio, samples, p, history, bypassed, sidechain, sidechainChannels);
+            processVersion<DspVersion::v1_1>(audio, samples, p, history, bypassed, sidechain, sidechainChannels, learningSession);
             break;
         case DspVersion::none: break;
     }
@@ -72,7 +75,8 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
 template <DspVersion version>
 void AudioEngine::processVersion(float* const* audio, int samples, const parameters::Values& p,
                                  HistoryQueue& history, bool bypassed,
-                                 const float* const* sidechain, int sidechainChannels) noexcept
+                                 const float* const* sidechain, int sidechainChannels,
+                                 std::uint16_t learningSession) noexcept
 {
     const int keys = p.sidechain && sidechain != nullptr && (sidechainChannels == 1 || sidechainChannels == 2)
                    ? sidechainChannels : 0;
@@ -88,7 +92,16 @@ void AudioEngine::processVersion(float* const* audio, int samples, const paramet
     leveller.setSpectrumQueue(showSpectrum ? &spectrum : nullptr, showSpectrum ? stream : 0);
     leveller.setImagingQueue(showImaging ? &imaging : nullptr, showImaging ? stream : 0);
     leveller.setDetectorChannels(keys, firstBlock);
-    leveller.setParameters(p, firstBlock, version, captureHistory);
+    if (learningSession != 0)
+    {
+        if (learner.sessionId() != learningSession)
+            learner.begin(learningSession, firstBlock ? p.pregain : leveller.getPregainDb());
+        auto preview = p;
+        preview.pregain = learner.previewDb();
+        leveller.setParameters(preview, firstBlock, version, captureHistory);
+    }
+    else leveller.setParameters(p, firstBlock, version, captureHistory);
+    const bool canRelyOnDownward = !bypassed && keys == 0;
     bypass.set(bypassed ? 1.0 : 0.0, fadeSamples, firstBlock);
     wetMix.set(std::clamp(static_cast<double>(p.wetMix) * 0.01, 0.0, 1.0), fadeSamples, firstBlock);
     limiterMix.set(std::clamp(static_cast<double>(p.limiterAmount), 0.0, 1.0), fadeSamples, firstBlock);
@@ -113,6 +126,8 @@ void AudioEngine::processVersion(float* const* audio, int samples, const paramet
         for (int ch = 0; ch < keys; ++ch)
             key[ch] = std::isfinite(sidechain[ch][i]) ? sidechain[ch][i] : 0.0f;
         const auto limited = limiter.push(leveller.push(input, key));
+        if (learningSession != 0 && learner.push(input, channels, leveller.weighting(), p, canRelyOnDownward))
+            leveller.setPregain(learner.previewDb(), learner.rampSamples());
         auto wet = limited.audio;
         const double mix = bypass.next();
         if (mix == 1.0) wet = dry;

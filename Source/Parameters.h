@@ -21,13 +21,15 @@ struct DialSpec
     int versionHint = 1;
 };
 
+inline constexpr float pregainWorkingLimit = 32.0f;
+
 inline constexpr std::array<DialSpec, 12> dials {{
     { "target",        "Target Loudness",  "LUFS", -70.0f,   0.0f, -14.0f },
     { "speed",         "Algorithm Speed",  "%",      0.0f, 100.0f,  50.0f },
     { "downward",      "Downward Compression", "%",  0.0f, 100.0f,  50.0f },
     { "upward",        "Upward Compression",   "%",  0.0f, 100.0f,  50.0f },
     { "silence",       "Silence Threshold", "LUFS", -100.0f,  0.0f, -40.0f },
-    { "pregain",       "Pregain",          "dB",    -12.0f,  12.0f,   0.0f },
+    { "pregain",       "Pregain",          "dB",    -48.0f,  48.0f,   0.0f },
     { "limiterTarget", "Limiter Target",   "dB",    -12.0f,   0.0f,  -1.0f },
     { "limiterSpeed",  "Limiter Speed",    "%",      0.0f, 100.0f,  50.0f },
     { "silenceCompress", "Silence Compression", "%", -100.0f, 100.0f, 50.0f, 3 },
