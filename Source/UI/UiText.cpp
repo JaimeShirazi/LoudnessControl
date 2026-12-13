@@ -202,8 +202,18 @@ constexpr Translation catalog[] {
     { text::confirmRename,
       "決定", "OK", "确定", "OK", "Aceptar" },
     // Moves the chosen file to the system trash.
+   #if JUCE_WINDOWS
+    { text::deletePreset,
+      "ごみ箱に移動", "In den Papierkorb verschieben", "移到回收站",
+      "Déplacer vers la Corbeille", "Mover a la papelera de reciclaje" },
+   #elif JUCE_MAC
+    { text::deletePreset,
+      "ゴミ箱に入れる", "In den Papierkorb legen", "移到废纸篓",
+      "Placer dans la corbeille", "Trasladar a la papelera" },
+   #else
     { text::deletePreset,
       "削除", "Löschen", "删除", "Supprimer", "Eliminar" },
+   #endif
     // Opening or applying the selected preset failed.
     { text::presetLoadError,
       "プリセットを開けませんでした。", "Preset konnte nicht geöffnet werden.", "无法打开预设。", "Impossible d’ouvrir le préréglage.", "No se pudo abrir el preajuste." },

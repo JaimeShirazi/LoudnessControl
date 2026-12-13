@@ -60,7 +60,13 @@ namespace text
     inline constexpr auto overwritePreset = "Overwrite with current settings";
     inline constexpr auto renamePreset = "Rename";
     inline constexpr auto confirmRename = "OK";
+   #if JUCE_WINDOWS
+    inline constexpr auto deletePreset = "Move to Recycle Bin";
+   #elif JUCE_MAC
+    inline constexpr auto deletePreset = "Move to Trash";
+   #else
     inline constexpr auto deletePreset = "Delete";
+   #endif
     inline constexpr auto presetLoadError = "This preset could not be opened.";
     inline constexpr auto presetSaveError = "The preset could not be saved.";
     inline constexpr auto presetTrashError = "The preset could not be moved to the Recycle Bin.";
