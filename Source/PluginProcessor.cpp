@@ -9,15 +9,45 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
+#include <string_view>
+
 namespace
 {
 constexpr auto& sidechainSpec = loudness::parameters::spec(loudness::parameters::ToggleId::sidechain);
+
+constexpr struct { std::string_view id; float value; } parameterDefaults[] {
+    #include <LoudnessControlParameterDefaults.inc>
+};
+
+constexpr float parameterDefault(std::string_view id, float fallback, float minimum, float maximum) noexcept
+{
+    for (const auto& entry : parameterDefaults)
+        if (entry.id == id) return std::clamp(entry.value, minimum, maximum);
+    return fallback;
+}
+
+constexpr float parameterDefault(const loudness::parameters::DialSpec& spec) noexcept
+{
+    return parameterDefault(spec.id, spec.defaultValue, spec.minimum, spec.maximum);
+}
+
+constexpr float originalToggleDefault(const loudness::parameters::ToggleSpec& spec) noexcept
+{
+    return spec.defaultValue ? (spec.isPercent ? 100.0f : 1.0f) : 0.0f;
+}
+
+constexpr float parameterDefault(const loudness::parameters::ToggleSpec& spec) noexcept
+{
+    return parameterDefault(spec.id, originalToggleDefault(spec), 0.0f, spec.isPercent ? 100.0f : 1.0f);
+}
 
 std::unique_ptr<juce::RangedAudioParameter> makeSpeedParameter(const loudness::parameters::SpeedSpec& spec)
 {
     using namespace loudness::parameters;
     const juce::ParameterID id { spec.id, 5 };
-    if (!spec.isPercent) return std::make_unique<juce::AudioParameterBool>(id, loudness::ui::tr(spec.nameKey), defaultSpeedLane(spec) != 0.0f);
+    if (!spec.isPercent)
+        return std::make_unique<juce::AudioParameterBool>(id, loudness::ui::tr(spec.nameKey),
+            parameterDefault(spec.id, defaultSpeedLane(spec), 0.0f, 1.0f) >= 0.5f);
     // Unassigned lanes inherit the current shared speed, also during headless automation.
     const auto attributes = juce::AudioParameterFloatAttributes().withLabel(loudness::ui::trUnit("%"))
         .withStringFromValueFunction([](float v, int) { return v < 0.0f ? loudness::ui::tr(loudness::ui::text::shared) : juce::String(v, 2); })
@@ -32,7 +62,8 @@ std::unique_ptr<juce::RangedAudioParameter> makeSpeedParameter(const loudness::p
             return text.getFloatValue();
         });
     return std::make_unique<juce::AudioParameterFloat>(id, loudness::ui::tr(spec.nameKey),
-        juce::NormalisableRange<float> { sharedSpeedLane, maxDirectionalSpeed }, defaultSpeedLane(spec), attributes);
+        juce::NormalisableRange<float> { sharedSpeedLane, maxDirectionalSpeed },
+        parameterDefault(spec.id, defaultSpeedLane(spec), sharedSpeedLane, maxDirectionalSpeed), attributes);
 }
 
 juce::ValueTree toggleState(const loudness::parameters::ToggleSpec& spec, bool enabled)
@@ -73,14 +104,9 @@ LoudnessControlAudioProcessor::LoudnessControlAudioProcessor()
     // AUv3 cannot guarantee stable host parameter indices when adding a lane.
     // Keep the original tree exposed to the host and store the latch in state.
     if (wrapperType == wrapperType_AudioUnitv3)
-    {
-        const auto makePrivateToggle = [](const auto& spec)
-        {
-            return std::make_unique<juce::AudioParameterBool>(
-                juce::ParameterID { spec.id, spec.versionHint }, loudness::ui::tr(spec.nameKey), spec.defaultValue);
-        };
-        editorOnlySidechain = makePrivateToggle(sidechainSpec);
-    }
+        editorOnlySidechain = std::make_unique<juce::AudioParameterBool>(
+            juce::ParameterID { sidechainSpec.id, sidechainSpec.versionHint },
+            loudness::ui::tr(sidechainSpec.nameKey), parameterDefault(sidechainSpec) >= 0.5f);
     for (std::size_t i = 0; i < speedParameters.size(); ++i)
     {
         const auto& spec = loudness::parameters::speedControls[i];
@@ -112,7 +138,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout LoudnessControlAudioProcesso
             layout.add(std::make_unique<juce::AudioParameterFloat>(
                 juce::ParameterID { spec.id, spec.versionHint }, loudness::ui::tr(spec.nameKey),
                 juce::NormalisableRange<float> { spec.minimum, spec.maximum, 0.0f },
-                spec.defaultValue,
+                parameterDefault(spec),
                 juce::AudioParameterFloatAttributes().withLabel(loudness::ui::trUnit(spec.units))));
         }
         for (const auto& spec : loudness::parameters::toggles)
@@ -124,12 +150,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout LoudnessControlAudioProcesso
                 layout.add(std::make_unique<juce::AudioParameterFloat>(
                     juce::ParameterID { spec.id, spec.versionHint }, loudness::ui::tr(spec.nameKey),
                     juce::NormalisableRange<float> { 0.0f, 100.0f },
-                    spec.defaultValue ? 100.0f : 0.0f, juce::AudioParameterFloatAttributes().withLabel(loudness::ui::trUnit("%"))));
+                    parameterDefault(spec), juce::AudioParameterFloatAttributes().withLabel(loudness::ui::trUnit("%"))));
                 continue;
             }
             layout.add(std::make_unique<juce::AudioParameterBool>(
                 juce::ParameterID { spec.id, spec.versionHint },
-                loudness::ui::tr(spec.nameKey), spec.defaultValue));
+                loudness::ui::tr(spec.nameKey), parameterDefault(spec) >= 0.5f));
         }
     }
     if (publishOptionalToggles)
@@ -493,10 +519,28 @@ bool LoudnessControlAudioProcessor::applyPreset(const juce::String& text)
 
 void LoudnessControlAudioProcessor::restoreState(juce::ValueTree saved, bool preset)
 {
+    using namespace loudness::parameters;
     saved.removeProperty("presetSchema", nullptr);
     if (preset) saved.removeProperty("dspVersion", nullptr);
+
+    // Migrate old IDs before interpreting control values or filling missing parameters.
+    constexpr struct { const char* oldId; const char* id; } renamedControls[] {
+        { "stereoIndependence", spec(DialId::spatialBalance).id },
+        { "spectralIndependence", spec(DialId::tonalBalance).id },
+        { "bandwidthExtension", spec(ToggleId::tonalExpansion).id }
+    };
+    for (const auto& [oldId, id] : renamedControls)
+        for (auto child = saved.getChildWithProperty("id", oldId); child.isValid();
+             child = saved.getChildWithProperty("id", oldId))
+        {
+            if (saved.getChildWithProperty("id", id).isValid())
+                saved.removeChild(child, nullptr);
+            else
+                child.setProperty("id", id, nullptr);
+        }
+
     if (!saved.hasProperty("continuousControls"))
-        for (const auto& spec : loudness::parameters::toggles)
+        for (const auto& spec : toggles)
             if (spec.isPercent)
             {
                 auto child = saved.getChildWithProperty("id", spec.id);
@@ -513,55 +557,49 @@ void LoudnessControlAudioProcessor::restoreState(juce::ValueTree saved, bool pre
         }
         else saved.removeChild(dry, nullptr);
     }
-    if (!saved.getChildWithProperty("id", sidechainSpec.id).isValid())
-        saved.appendChild(toggleState(sidechainSpec, sidechainSpec.defaultValue), nullptr);
     // Fill missing lanes without retaining values from another session.
-    const auto ensureDefault = [&saved, preset](const auto& spec, float defaultValue)
+    const auto ensureDefault = [&saved](const auto& control, float defaultValue)
     {
-        if ((!preset && spec.versionHint < 3) || saved.getChildWithProperty("id", spec.id).isValid()) return;
+        if (saved.getChildWithProperty("id", control.id).isValid()) return;
         juce::ValueTree node("PARAM");
-        node.setProperty("id", spec.id, nullptr);
+        node.setProperty("id", control.id, nullptr);
         node.setProperty("value", defaultValue, nullptr);
         saved.appendChild(node, nullptr);
     };
-    using namespace loudness::parameters;
     // Sessions saved before the separate Silence controls used linked Upward gain.
     for (const auto& control : dials)
-        ensureDefault(control, !preset && &control == &spec(DialId::silenceCompress) ? 50.0f : control.defaultValue);
+    {
+        if (!preset && control.versionHint < 3) continue;
+        const auto legacyDefault = &control == &spec(DialId::silenceCompress) ? 50.0f : control.defaultValue;
+        ensureDefault(control, preset ? parameterDefault(control) : legacyDefault);
+    }
     for (const auto& control : toggles)
     {
-        const bool missing = !saved.getChildWithProperty("id", control.id).isValid();
-        if (missing && control.isPercent)
-        {
-            auto node = toggleState(control, control.defaultValue);
-            node.setProperty("value", control.defaultValue ? 100.0f : 0.0f, nullptr);
-            saved.appendChild(node, nullptr);
-        }
-        else
-        {
-            const bool legacyLink = !preset && &control == &spec(ToggleId::silenceCompressLinked);
-            ensureDefault(control, legacyLink || control.defaultValue ? 1.0f : 0.0f);
-        }
+        if (!preset && control.versionHint < 3 && !control.isPercent && &control != &sidechainSpec) continue;
+        const auto legacyDefault = &control == &spec(ToggleId::silenceCompressLinked) ? 1.0f : originalToggleDefault(control);
+        ensureDefault(control, preset ? parameterDefault(control) : legacyDefault);
     }
     saved.setProperty("continuousControls", 1, nullptr);
-    const auto restorePrivateToggle = [&saved](const auto& spec, auto* parameter)
+    const auto restorePrivateToggle = [&saved, preset](const auto& spec, auto* parameter)
     {
         if (parameter == nullptr) return;
         auto child = saved.getChildWithProperty("id", spec.id);
-        *parameter = static_cast<float>(child.getProperty("value", float(spec.defaultValue))) >= 0.5f;
+        const auto fallback = preset ? parameterDefault(spec) : originalToggleDefault(spec);
+        *parameter = static_cast<float>(child.getProperty("value", fallback)) >= 0.5f;
         saved.removeChild(child, nullptr);
     };
     restorePrivateToggle(sidechainSpec, editorOnlySidechain.get());
     for (std::size_t i = 0; i < speedParameters.size(); ++i)
     {
         auto& p = *speedParameters[i];
-        const auto id = loudness::parameters::speedControls[i].id;
-        auto child = saved.getChildWithProperty("id", id);
+        const auto& control = speedControls[i];
+        auto child = saved.getChildWithProperty("id", control.id);
         if (!child.isValid())
         {
             child = juce::ValueTree("PARAM");
-            child.setProperty("id", id, nullptr);
-            child.setProperty("value", p.convertFrom0to1(p.getDefaultValue()), nullptr);
+            child.setProperty("id", control.id, nullptr);
+            const auto fallback = preset ? p.convertFrom0to1(p.getDefaultValue()) : defaultSpeedLane(control);
+            child.setProperty("value", fallback, nullptr);
             saved.appendChild(child, nullptr);
         }
         if (privateSpeed[i])

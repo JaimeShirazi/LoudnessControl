@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(LoudnessControl VERSION 0.2.1 LANGUAGES C CXX)
+project(LoudnessControl VERSION 0.3.0 LANGUAGES C CXX)
 
 # C++17 baseline; JUCE module targets raise the minimum if required.
 set(CMAKE_CXX_STANDARD 17)
@@ -163,6 +163,34 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
 endif()
 target_sources(LoudnessControl PRIVATE ${LOUDNESS_SOURCES})
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/Source" PREFIX Source FILES ${LOUDNESS_SOURCES})
+
+# Generate plain parameter values from the same XML format used for saved controls.
+set(_defaults_xml "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Presets/Defaults.xml")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_defaults_xml}")
+file(READ "${_defaults_xml}" _defaults_xml_text)
+string(REGEX REPLACE "<!--([^-]|-[^-])*-->" "" _defaults_xml_text "${_defaults_xml_text}")
+string(REGEX MATCHALL "<PARAM[ \t\r\n]+[^>]*>" _default_controls "${_defaults_xml_text}")
+if(NOT _default_controls)
+    message(FATAL_ERROR "${_defaults_xml} must define PARAM entries.")
+endif()
+set(_default_entries "")
+foreach(_control IN LISTS _default_controls)
+    string(REGEX MATCH "[ \t\r\n]id[ \t\r\n]*=[ \t\r\n]*[\"']([A-Za-z0-9_]+)[\"']" _id_match "${_control}")
+    set(_id "${CMAKE_MATCH_1}")
+    string(REGEX MATCH "[ \t\r\n]value[ \t\r\n]*=[ \t\r\n]*[\"']([+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?)[\"']"
+        _value_match "${_control}")
+    if(NOT _id_match OR NOT _value_match)
+        message(FATAL_ERROR "Invalid parameter ID or numeric value in ${_defaults_xml}: ${_control}")
+    endif()
+    set(_value "${CMAKE_MATCH_1}")
+    if(_value MATCHES "^[+-]?[0-9]+$")
+        string(APPEND _value ".0")
+    endif()
+    string(APPEND _default_entries "    { \"${_id}\", ${_value}f },\n")
+endforeach()
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/LoudnessControlParameterDefaults.inc"
+    CONTENT "${_default_entries}" @ONLY NEWLINE_STYLE LF)
+target_include_directories(LoudnessControl PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 set(_font_dir "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Fonts")
 set(_font_subset_dir "${CMAKE_CURRENT_BINARY_DIR}/FontSubsets")

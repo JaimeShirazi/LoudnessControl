@@ -646,11 +646,21 @@ public:
         left.removeFromTop(layout.gap);
         independence.setBounds(left.removeFromTop(independence.getPreferredHeight()));
         left.removeFromTop(layout.gap);
-        auto displays = left.removeFromTop(limit.getPreferredHeight());
+        const int displayHeight = limit.getPreferredHeight();
+        auto displays = left.removeFromTop(displayHeight);
         if (!monoOutput)
         {
-            imaging.setBounds(displays.removeFromLeft((displays.getWidth() - layout.gap) / 2));
-            displays.removeFromLeft(layout.gap);
+            if (left.getHeight() >= layout.gap + displayHeight)
+            {
+                imaging.setBounds(displays);
+                left.removeFromTop(layout.gap);
+                displays = left.removeFromTop(displayHeight);
+            }
+            else
+            {
+                imaging.setBounds(displays.removeFromLeft((displays.getWidth() - layout.gap) / 2));
+                displays.removeFromLeft(layout.gap);
+            }
         }
         spectral.setBounds(displays);
         compress.setBounds(right.removeFromTop(compress.getPreferredHeight()));
@@ -1104,7 +1114,7 @@ private:
         bool hosted;
     };
 
-    // A normal 0..100 slider with a host-side "Shared" default. Only explicit
+    // A normal 0..100 slider with a host-side "Shared" sentinel. Only explicit
     // user edits open a gesture. Incoming automation never writes back.
     class SpeedBinding final : private juce::Slider::Listener
     {
@@ -1113,7 +1123,8 @@ private:
             : dial(d), shared(main), binding(p, [this](float v) { stored = v; refresh(); })
         {
             dial.setRange(0.0, 100.0);
-            dial.setDefaultValue(50.0);
+            const auto defaultValue = p.convertFrom0to1(p.getDefaultValue());
+            dial.setDefaultValue(parameters::directionalSpeed(defaultValue, static_cast<float>(shared.getDoubleClickReturnValue())));
             dial.addListener(this);
             binding.initialise();
         }
