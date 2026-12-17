@@ -36,6 +36,21 @@ public:
 
     static UiLanguage language() { return languageChoice().load(std::memory_order_relaxed); }
 
+    static bool presetLearningTipDismissed()
+    {
+        auto& settings = file();
+        if (!settings.getBoolValue(presetLearningTipKey) && !settings.needsToBeSaved()) settings.reload();
+        return settings.getBoolValue(presetLearningTipKey);
+    }
+
+    static void dismissPresetLearningTip()
+    {
+        auto& settings = file();
+        if (!settings.needsToBeSaved()) settings.reload();
+        settings.setValue(presetLearningTipKey, true);
+        settings.saveIfNeeded();
+    }
+
     struct GuiSettings
     {
         double scale, history;
@@ -75,6 +90,7 @@ public:
     }
 
 private:
+    static constexpr auto presetLearningTipKey = "presetLearningTipDismissed";
     inline static unsigned guiRevision = 1; // Settings refreshes and editor timers run on the GUI thread.
 
     static void updateCachedPreferences()

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Parameters.h"
+#include "AnchoredBubble.h"
 #include "ControlGroup.h"
 #include "ControlHelp.h"
 #include "TitleGroup.h"
@@ -81,6 +82,7 @@ public:
         addChildComponent(settings); // Above the root, initially hidden.
         addChildComponent(help);
         root.addChildComponent(learningOverlay);
+        root.addChildComponent(presetLearningTip);
         root.addChildComponent(legacyOverlay);
        #if JUCE_WINDOWS || JUCE_MAC
         addChildComponent(updateConsent);
@@ -415,7 +417,10 @@ public:
 
     void bindPresets(std::function<juce::String()> capture, std::function<bool(const juce::String&)> restore)
     {
-        presets.bind(*titleBar.getRightButton(presetButtonIndex), root, std::move(capture), std::move(restore));
+        presets.bind(*titleBar.getRightButton(presetButtonIndex), root, std::move(capture), std::move(restore), [this]
+        {
+            presetLearningTip.showIfNeeded(limit, getPregainLearningButton());
+        });
         auto& previous = *titleBar.getRightButton(previousPresetButtonIndex);
         auto& next = *titleBar.getRightButton(nextPresetButtonIndex);
         previous.onClick = [this] { presets.cycle(false); };
@@ -643,6 +648,7 @@ public:
             if (getPregainLearningButton().getToggleState()) learningOverlay.positionAbove(limit, getPregainLearningButton());
             else learningOverlay.positionAbove(silenceGroup, getSilenceButton());
         }
+        if (presetLearningTip.isVisible()) presetLearningTip.positionAbove(limit, getPregainLearningButton());
         if (presets.isVisible()) presets.setBounds(root.getLocalBounds());
         if (deviceMenu && deviceMenu->isVisible()) deviceMenu->setBounds(root.getLocalBounds());
         if (legacyOverlay.isVisible()) legacyOverlay.positionBy(*titleBar.getRightButton(legacyButtonIndex));
@@ -740,12 +746,11 @@ private:
 
    #endif
 
-    class LearningOverlay final : public juce::Component, private juce::Timer
+    class LearningOverlay final : public AnchoredBubble, private juce::Timer
     {
     public:
         explicit LearningOverlay(const Fonts& f) : fonts(f)
         {
-            setInterceptsMouseClicks(false, false);
             setAccessible(false);
             addChildComponent(accept);
             addChildComponent(dismiss);
@@ -787,19 +792,13 @@ private:
 
         void positionAbove(const juce::Component& panel, const juce::Component& button)
         {
-            const auto& parent = *getParentComponent();
-            const auto panelArea = parent.getLocalArea(&panel, panel.getLocalBounds());
-            const auto buttonArea = parent.getLocalArea(&button, button.getLocalBounds());
-            pointerX = static_cast<float>(buttonArea.getCentreX() - panelArea.getX());
-            const int height = getBoxHeight() + pointerHeight;
-            setBounds(panelArea.getX(), buttonArea.getY() - height, panelArea.getWidth(), height);
-            repaint();
+            AnchoredBubble::positionAbove(panel, button, getBoxHeight());
         }
 
         void resized() override
         {
             if (!suggestion) return;
-            auto actions = getLocalBounds().removeFromTop(getBoxHeight()).reduced(padding);
+            auto actions = getBodyBounds().reduced(padding);
             actions.removeFromTop(headingHeight + lineHeight + 2 * sectionGap);
             constexpr int gap = 6;
             if (actions.getWidth() <= gap) return;
@@ -810,16 +809,9 @@ private:
 
         void paint(juce::Graphics& g) override
         {
-            const auto outer = getLocalBounds().toFloat().reduced(0.5f);
-            juce::Path bubble;
-            bubble.addBubble(outer.withTrimmedBottom(static_cast<float>(pointerHeight)), outer,
-                             { pointerX, outer.getBottom() - 0.5f }, 7.0f, 7.0f);
-            g.setColour(colours::panel);
-            g.fillPath(bubble);
-            g.setColour(colours::neutral.withAlpha(0.72f));
-            g.strokePath(bubble, juce::PathStrokeType(1.0f));
+            AnchoredBubble::paint(g);
 
-            auto content = getLocalBounds().removeFromTop(getBoxHeight()).reduced(padding);
+            auto content = getBodyBounds().reduced(padding);
             const auto elapsed = juce::Time::getMillisecondCounterHiRes() - started;
             const auto opacity = suggestion ? 1.0f
                 : static_cast<float>(0.75 + 0.25 * std::cos(elapsed * juce::MathConstants<double>::twoPi / 1400.0));
@@ -857,7 +849,7 @@ private:
             if (isShowing()) repaint(getLocalBounds().removeFromTop(padding + headingHeight));
         }
 
-        static constexpr int padding = 10, headingHeight = 30, lineHeight = 19, pointerHeight = 10;
+        static constexpr int padding = 10, headingHeight = 30, lineHeight = 19;
         static constexpr int sectionGap = 10, actionHeight = 24;
 
         int getBoxHeight() const noexcept
@@ -868,7 +860,73 @@ private:
         const Fonts& fonts;
         std::optional<float> suggestion;
         double started = 0.0;
-        float pointerX = 0.0f;
+    };
+
+    class PresetLearningTip final : public AnchoredBubble
+    {
+    public:
+        explicit PresetLearningTip(const Fonts& f) : AnchoredBubble(Style::tip), fonts(f) {}
+        ~PresetLearningTip() override { stopListening(); }
+
+        void showIfNeeded(const juce::Component& panel, const juce::Component& button)
+        {
+            if (tipShowing || UiPreferences::presetLearningTipDismissed()) return;
+            positionAbove(panel, button);
+            setVisible(true);
+            toFront(false);
+            tipShowing = listening = true;
+            juce::Desktop::getInstance().addGlobalMouseListener(this);
+        }
+
+        void positionAbove(const juce::Component& panel, const juce::Component& button)
+        {
+            const auto language = resolvedUiLanguage(UiPreferences::language());
+            juce::AttributedString message;
+            message.setJustification(juce::Justification::topLeft);
+            if (language == UiLanguage::japanese || language == UiLanguage::simplifiedChinese)
+                message.setWordWrap(juce::AttributedString::byChar);
+            message.append(tr(text::presetLearningTipBody), fonts.make(16.0f), textColour());
+            body.createLayout(message, static_cast<float>(std::max(1, panel.getWidth() - 2 * padding)));
+            const int bodyHeight = static_cast<int>(std::ceil(body.getHeight()));
+            AnchoredBubble::positionAbove(panel, button, 2 * padding + headingHeight + gap + bodyHeight);
+        }
+
+        void paint(juce::Graphics& g) override
+        {
+            AnchoredBubble::paint(g);
+            auto content = getBodyBounds().reduced(padding);
+            g.setColour(textColour());
+            g.setFont(fonts.make(24.0f));
+            g.drawFittedText(tr(text::presetLearningTipTitle), content.removeFromTop(headingHeight),
+                             juce::Justification::centredLeft, 1);
+            content.removeFromTop(gap);
+            body.draw(g, content.toFloat());
+        }
+
+    private:
+        void mouseDown(const juce::MouseEvent&) override { dismiss(); }
+        void mouseDrag(const juce::MouseEvent&) override { dismiss(); }
+
+        void dismiss()
+        {
+            if (!listening) return;
+            stopListening();
+            setVisible(false);
+            UiPreferences::dismissPresetLearningTip();
+        }
+
+        void stopListening()
+        {
+            if (!listening) return;
+            juce::Desktop::getInstance().removeGlobalMouseListener(this);
+            tipShowing = listening = false;
+        }
+
+        static constexpr int padding = 10, headingHeight = 28, gap = 4;
+        inline static bool tipShowing = false;
+        const Fonts& fonts;
+        juce::TextLayout body;
+        bool listening = false;
     };
 
     class HoverOverlay final : public juce::Component
@@ -1224,6 +1282,7 @@ private:
     juce::Button* sidechainButton = nullptr;
     SettingsOverlay settings;
     LearningOverlay learningOverlay { fonts };
+    PresetLearningTip presetLearningTip { fonts };
     HoverOverlay legacyOverlay { fonts };
    #if JUCE_WINDOWS || JUCE_MAC
     std::shared_ptr<ReleaseUpdates> updates;

@@ -103,6 +103,8 @@ namespace text
     inline constexpr auto copyTimings = "Copy timings";
     inline constexpr auto waitingInputOrPlayback = "Waiting for input or playback";
     inline constexpr auto learnPregain = "Learn input loudness";
+    inline constexpr auto presetLearningTipTitle = "Learn Feature";
+    inline constexpr auto presetLearningTipBody = "Play your desired audio while learning to calibrate for this preset.";
     inline constexpr auto learningPregain = "Learning...";
     inline constexpr auto stopLearning = "Press again to stop.";
     inline constexpr auto learningVolumeWarning = "Volume may greatly increase";

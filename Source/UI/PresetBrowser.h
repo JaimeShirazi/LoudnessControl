@@ -15,12 +15,14 @@ public:
                          .getChildFile("LoudnessControl").getChildFile("Presets")) {}
 
     void bind(GroupBase::HeaderButton& button, juce::Component& parent,
-              std::function<juce::String()> capture, std::function<bool(const juce::String&)> restore)
+              std::function<juce::String()> capture, std::function<bool(const juce::String&)> restore,
+              std::function<void()> loaded)
     {
         anchor = &button;
         surface = &parent;
         capturePreset = std::move(capture);
         restorePreset = std::move(restore);
+        onPresetLoaded = std::move(loaded);
         button.setSimpleTextScale(simpleScale);
         updateCaption();
         button.onClick = [this] { show(); };
@@ -156,6 +158,7 @@ private:
         selectedFile = file;
         updateCaption();
         close();
+        if (onPresetLoaded) onPresetLoaded();
     }
 
     bool isUserPreset(const juce::File& file) const
@@ -283,6 +286,7 @@ private:
     juce::Component* surface = nullptr;
     std::function<juce::String()> capturePreset;
     std::function<bool(const juce::String&)> restorePreset;
+    std::function<void()> onPresetLoaded;
     std::unique_ptr<juce::AlertWindow> nameDialog;
 };
 }
