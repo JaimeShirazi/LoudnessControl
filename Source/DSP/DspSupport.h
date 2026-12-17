@@ -77,7 +77,7 @@ struct HistoryTap
 {
     Stereo beforeCompression {}, afterRegularCompression {};
     float silenceMix = 0.0f;
-    bool pregainActive = false;
+    double inputTrim = 1.0;
     Stereo beforeTonal {}, afterTonal {};
 };
 

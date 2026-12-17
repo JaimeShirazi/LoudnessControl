@@ -144,6 +144,7 @@ void AudioEngine::processVersion(float* const* audio, int samples, const paramet
         }
         const double shared = std::min(emergencyGain[0], emergencyGain[1]);
         const double dryAmount = 1.0 - wetMix.next();
+        const double wetShare = (1.0-dryAmount)*(1.0-mix);
         const double limitAmount = limiterMix.next();
         const double monitor = deltaMix.next();
         Stereo programmeOutput {};
@@ -166,14 +167,18 @@ void AudioEngine::processVersion(float* const* audio, int samples, const paramet
                                   + limitAmount*((1.0-dryAmount)*limitedLevel + dryAmount*dryRef);
             if (actual < limiterGain * reference) limiterGain = actual / reference;
 
-            // The residual includes the whole signal path and final mix. Keep
-            // the subtraction downstream of both dynamics detectors.
             programmeOutput[ch] = audio[ch][i];
-            if (monitor > 0.0) audio[ch][i] = finiteFloat(audio[ch][i] - monitor*dry[ch]);
+            if (monitor > 0.0)
+            {
+                // Match the output's mix using only the input trim from the delayed sample.
+                const double trimmed = finiteFloat(dry[ch] * limited.history.inputTrim);
+                const float deltaReference = finiteFloat(dry[ch] + wetShare*(trimmed - dry[ch]));
+                audio[ch][i] = finiteFloat(programmeOutput[ch] - monitor*deltaReference);
+            }
         }
         if (captureHistory && clock >= firstHistoryClock)
             outputMeter.push(dry, limited.history.beforeCompression, limited.before, programmeOutput,
-                             (1.0-dryAmount)*(1.0-mix), limited.history, limiterGain, monitor > 0.0, clock-latency, history, playback);
+                             wetShare, limited.history, limiterGain, monitor > 0.0, clock-latency, history, playback);
         ++clock;
     }
 }

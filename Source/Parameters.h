@@ -32,7 +32,7 @@ inline constexpr std::array<DialSpec, 12> dials {{
     { "pregain",       "Pregain",          "dB",    -48.0f,  48.0f,   0.0f },
     { "limiterTarget", "Limiter Target",   "dB",    -12.0f,   0.0f,  -1.0f },
     { "limiterSpeed",  "Limiter Speed",    "%",      0.0f, 100.0f,  50.0f },
-    { "silenceCompress", "Silence Compression", "%", -100.0f, 100.0f, 50.0f, 3 },
+    { "silenceCompress", "Silence Compression", "%", -100.0f, 100.0f, 0.0f, 3 },
     { "stereoIndependence", "Spatial Balance", "%", 0.0f, 100.0f, 0.0f, 3 },
     { "spectralIndependence", "Spectral Independence", "%", 0.0f, 100.0f, 0.0f, 3 },
     { "wetMix", "Wet Mix", "%", 0.0f, 100.0f, 100.0f, 3 }
@@ -52,7 +52,7 @@ inline constexpr std::array<ToggleSpec, 6> toggles {{
     { "limiterEnabled",    "Limiter Amount",            true, 1, true },
     { "limiterSpeedLinked", "Limiter Speed Linked",     true },
     { "sidechain",         "Sidechain",                 false, 2 },
-    { "silenceCompressLinked", "Silence Compression Linked", true, 3 },
+    { "silenceCompressLinked", "Silence Compression Linked", false, 3 },
     { "bandwidthExtension", "Generate Missing Bandwidth", true, 4, true }
 }};
 
@@ -98,9 +98,9 @@ struct Values
     bool limiterSpeedLinked;
     bool sidechain = false;
     // Percentages, not normalised fractions. Silence compression is signed.
-    float silenceCompress = 50.0f;
+    float silenceCompress = 0.0f;
     float stereoIndependence = 0.0f, spectralIndependence = 0.0f, wetMix = 100.0f;
-    bool silenceCompressLinked = true;
+    bool silenceCompressLinked = false;
     bool deltaMonitoring = false;
     float bandwidthExtension = 1.0f; // 0..1
     bool splitSpeed = false;

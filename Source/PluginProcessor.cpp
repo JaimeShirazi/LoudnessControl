@@ -510,27 +510,33 @@ void LoudnessControlAudioProcessor::restoreState(juce::ValueTree saved, bool pre
     }
     if (!saved.getChildWithProperty("id", sidechainSpec.id).isValid())
         saved.appendChild(toggleState(sidechainSpec, sidechainSpec.defaultValue), nullptr);
-    // Older sessions have no nodes for the new lanes. Restore their
-    // declared defaults rather than retaining values from another preset.
-    const auto ensureDefault = [&saved, preset](const auto& spec)
+    // Fill missing lanes without retaining values from another session.
+    const auto ensureDefault = [&saved, preset](const auto& spec, float defaultValue)
     {
         if ((!preset && spec.versionHint < 3) || saved.getChildWithProperty("id", spec.id).isValid()) return;
         juce::ValueTree node("PARAM");
         node.setProperty("id", spec.id, nullptr);
-        node.setProperty("value", static_cast<float>(spec.defaultValue), nullptr);
+        node.setProperty("value", defaultValue, nullptr);
         saved.appendChild(node, nullptr);
     };
-    for (const auto& spec : loudness::parameters::dials) ensureDefault(spec);
-    for (const auto& spec : loudness::parameters::toggles)
+    using namespace loudness::parameters;
+    // Sessions saved before the separate Silence controls used linked Upward gain.
+    for (const auto& control : dials)
+        ensureDefault(control, !preset && &control == &spec(DialId::silenceCompress) ? 50.0f : control.defaultValue);
+    for (const auto& control : toggles)
     {
-        const bool missing = !saved.getChildWithProperty("id", spec.id).isValid();
-        if (missing && spec.isPercent)
+        const bool missing = !saved.getChildWithProperty("id", control.id).isValid();
+        if (missing && control.isPercent)
         {
-            auto node = toggleState(spec, spec.defaultValue);
-            node.setProperty("value", spec.defaultValue ? 100.0f : 0.0f, nullptr);
+            auto node = toggleState(control, control.defaultValue);
+            node.setProperty("value", control.defaultValue ? 100.0f : 0.0f, nullptr);
             saved.appendChild(node, nullptr);
         }
-        else ensureDefault(spec);
+        else
+        {
+            const bool legacyLink = !preset && &control == &spec(ToggleId::silenceCompressLinked);
+            ensureDefault(control, legacyLink || control.defaultValue ? 1.0f : 0.0f);
+        }
     }
     saved.setProperty("continuousControls", 1, nullptr);
     const auto restorePrivateToggle = [&saved](const auto& spec, auto* parameter)

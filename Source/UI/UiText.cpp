@@ -443,6 +443,12 @@ constexpr Translation catalog[] {
       "调节频谱处理和压缩之前的输入增益。",
       "Règle le gain d’entrée avant le traitement spectral et la compression.",
       "Ajusta la ganancia de entrada antes del procesamiento espectral y la compresión." },
+    { helpText::pregainDelta,
+      "入力ゲインは処理に使用します。差分試聴では入力ゲインだけの変化は含みません。",
+      "Die Eingangsverstärkung bestimmt weiterhin den Pegel für die Bearbeitung. Die direkte Pegeländerung ist in der Differenz nicht zu hören.",
+      "处理使用输入增益。差值监听不含单独的输入增益变化。",
+      "Le gain d’entrée règle toujours le niveau avant traitement. L’écoute delta exclut le changement de niveau dû au gain d’entrée seul.",
+      "La ganancia de entrada sigue ajustando el nivel antes del procesamiento. La escucha delta excluye el cambio de nivel debido solo a esa ganancia." },
     // Wet-path peak ceiling before dry mixing.
     { helpText::dials[static_cast<size_t>(parameters::DialId::limiterTarget)],
       "原音とミックスする前の処理音に、ピークの上限を設定します。",
@@ -484,11 +490,11 @@ constexpr Translation catalog[] {
 
     // Includes the residual from the final mix, EQ and stereo stages.
     { helpText::delta,
-      "最終出力と原音の差分を試聴します。音色やステレオ像の変化も含みます。",
-      "Macht die Differenz zwischen Ausgang und Original hörbar, einschließlich Änderungen an Klang und Stereobild.",
-      "监听最终输出与原始输入的差值，包括频谱和声像变化。",
-      "Fait entendre la différence entre la sortie finale et l’entrée d’origine, y compris les changements de timbre et d’image stéréo.",
-      "Permite escuchar la diferencia entre la salida final y la entrada original, incluidos los cambios de timbre e imagen estéreo." },
+      "音色やステレオ像を含む処理の差分を試聴します。入力ゲインだけの変化は含みません。",
+      "Macht Änderungen durch die Bearbeitung hörbar, auch an Klang und Stereobild. Die direkte Änderung durch die Eingangsverstärkung bleibt außen vor.",
+      "监听处理前后的变化，包括频谱和声像变化。差值不含单独的输入增益变化。",
+      "Fait entendre les changements dus au traitement, y compris le timbre et l’image stéréo. Le changement de niveau dû au gain d’entrée seul est exclu.",
+      "Permite escuchar los cambios del procesamiento, incluidos los de timbre e imagen estéreo. Excluye el cambio de nivel debido solo a la ganancia de entrada." },
     // Explains all three ways to select a control for contextual help.
     { helpText::help,
       "ポインターを合わせた操作部や、タップ・選択した操作部の説明を表示します。もう一度タップすると終了します。",

@@ -188,7 +188,7 @@ AudioPoint LoudnessLeveller::push(const Stereo& dry, const Stereo& key) noexcept
     const AudioPoint result = ready[pos];
     auto& s = current.signal[pos];
     const double trim = pregain.next();
-    s.history.pregainActive = trim != 1.0;
+    s.history.inputTrim = trim;
     s.audio = {};
     for (int ch = 0; ch < channels; ++ch) s.audio[ch] = finiteFloat(dry[ch] * trim);
     s.audio = spatial.process(s.audio);

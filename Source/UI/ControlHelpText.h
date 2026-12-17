@@ -21,7 +21,8 @@ namespace helpText
         "Adapts the tonal balance of the signal. Higher values correct more of the difference from the spectral target.", // Spectral Independence
         "Blends in the processed signal. At 100% you hear the fully processed output." // Dry Mix
     }};
-    inline constexpr auto delta = "Auditions the difference between the final output and the original input, including spectral and stereo changes.";
+    inline constexpr auto delta = "Auditions processing changes, including spectral and stereo changes. The direct Pregain change is excluded.";
+    inline constexpr auto pregainDelta = "Pregain still sets the input level for processing. Delta excludes the direct gain change.";
     inline constexpr auto help = "Shows help for the control you hover, tap or select. Tap again to turn help off.";
     inline constexpr auto sidechain = "Uses the host sidechain to control gain on the main track. With no sidechain bus, the main input controls gain.";
     inline constexpr auto settings = "Opens the plug-in settings.";

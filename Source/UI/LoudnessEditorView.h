@@ -364,7 +364,7 @@ public:
     {
         auto& button = getPregainLearningButton();
         button.setToggleState(enabled, juce::dontSendNotification);
-        pregain.setEnabled(!enabled);
+        pregain.setEnabled(!enabled && !deltaMonitoring);
         pregain.setDisplayOverride(preview);
         if (enabled) learningOverlay.showLearning(limit, button);
         else learningOverlay.showSuggestion(suggestion, silenceGroup, getSilenceButton());
@@ -380,6 +380,14 @@ public:
     void setDeltaMonitoring(bool enabled)
     {
         getDeltaButton().setToggleState(enabled, juce::dontSendNotification);
+        if (deltaMonitoring != enabled)
+        {
+            deltaMonitoring = enabled;
+            pregain.setEnabled(!enabled && !getPregainLearningButton().getToggleState());
+            pregain.setAlpha(enabled ? 0.45f : 1.0f);
+            ControlHelp::describe(pregain, enabled ? helpText::pregainDelta
+                : helpText::dials[static_cast<std::size_t>(DialId::pregain)]);
+        }
         imaging.setDeltaMonitoring(enabled);
         spectral.setDeltaMonitoring(enabled);
     }
@@ -1198,6 +1206,7 @@ private:
     double baseScale = 1.0, effectiveScale = 1.0;
     unsigned preferenceRevision = 0;
     bool simpleRendering = UiPreferences::simpleGui();
+    bool deltaMonitoring = false;
     juce::Component root;
     juce::Image backgroundShadows;
     // Groups are declared after their non-owning children, so groups die first.

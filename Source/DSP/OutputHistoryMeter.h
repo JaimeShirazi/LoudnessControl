@@ -56,7 +56,7 @@ public:
         partial.present |= dry[0] != 0.0f || dry[1] != 0.0f
                         || std::abs(programme[0]) > 1.0e-6f || std::abs(programme[1]) > 1.0e-6f;
         partial.silence += tap.silenceMix * wetShare;
-        partial.pregain += tap.pregainActive && wetShare > 0.0;
+        partial.pregain += tap.inputTrim != 1.0 && wetShare > 0.0;
         intervalGain = std::min(intervalGain, limiterGain);
         intervalDelta |= deltaMonitoring;
         if (++position != hop) return;
