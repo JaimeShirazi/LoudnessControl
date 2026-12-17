@@ -64,14 +64,26 @@ public:
     void paint(juce::Graphics& g) override
     {
         if (getLocalBounds().toFloat().reduced(0.5f).isEmpty()) return;
+        const bool wide = getWidth() > getHeight();
         const auto clip = paintDisplayBackground(g);
         {
             juce::Graphics::ScopedSaveState save(g);
             if (g.reduceClipRegion(clip))
-                paintPlot(g, clip.getBounds().reduced(1.0f));
+            {
+                const auto plot = clip.getBounds().reduced(1.0f);
+                if (wide)
+                {
+                    // Map frequency from low to high across the view and level from bottom to top.
+                    g.addTransform(juce::AffineTransform(0.0f, -1.0f, plot.getRight(),
+                                                         -1.0f, 0.0f, plot.getBottom()));
+                    paintPlot(g, { 0.0f, 0.0f, plot.getHeight(), plot.getWidth() });
+                }
+                else paintPlot(g, plot);
+            }
         }
         paintDisplayLighting(g);
-        if (showDelta) paintDeltaLabels(g, clip);
+        if (wide) paintWideLabels(g, clip);
+        else if (showDelta) paintDeltaLabels(g, clip);
         else paintEdgeLabels(g, labelFont, clip, highLabel, lowLabel, true);
     }
 
@@ -251,6 +263,31 @@ private:
         g.setColour(colours::trace);
         g.strokePath(line, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved,
                                                juce::PathStrokeType::rounded));
+    }
+
+    void paintWideLabels(juce::Graphics& g, const juce::Path& clip) const
+    {
+        juce::Graphics::ScopedSaveState save(g);
+        if (!g.reduceClipRegion(clip)) return;
+        const auto bounds = clip.getBounds().reduced(7.0f, 4.0f);
+        if (bounds.isEmpty()) return;
+        const float height = std::min(16.0f, bounds.getHeight()*0.5f);
+        auto bottom = bounds.withTop(bounds.getBottom()-height);
+        const auto colour = colours::display(colours::text).withAlpha(0.85f);
+        const auto font = labelFont.withHeight(std::min(labelFont.getHeight(), height));
+        const float edgeWidth = bounds.getWidth() / (showDelta ? 3.0f : 2.0f);
+        drawShadowedAxisLabel(g, font, lowLabel, bottom.removeFromLeft(edgeWidth),
+                              colour, juce::Justification::centredLeft);
+        drawShadowedAxisLabel(g, font, highLabel, bottom.removeFromRight(edgeWidth),
+                              colour, juce::Justification::centredRight);
+        if (showDelta)
+        {
+            const int limit = juce::roundToInt(deltaRange.extent());
+            drawShadowedAxisLabel(g, font, "+" + juce::String(limit) + " dB", bounds.withHeight(height),
+                                  colour, juce::Justification::centred);
+            drawShadowedAxisLabel(g, font, juce::String(-limit) + " dB", bottom,
+                                  colour, juce::Justification::centred);
+        }
     }
 
     void paintDeltaLabels(juce::Graphics& g, const juce::Path& clip) const

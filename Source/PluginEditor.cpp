@@ -140,6 +140,7 @@ void LoudnessControlAudioProcessorEditor::refreshLearningControls()
 
 void LoudnessControlAudioProcessorEditor::timerCallback()
 {
+    view.setMonoOutput(processor.hasMonoOutput());
     view.setDeltaMonitoring(processor.isDeltaMonitoringEnabled());
     refreshLearningControls();
     view.setDspVersions(processor.getDspVersions());

@@ -70,6 +70,7 @@ public:
     loudness::parameters::Values getParameterValues() const noexcept;
     void setDeltaMonitoringEnabled(bool enabled) noexcept { deltaMonitoring.store(enabled, std::memory_order_relaxed); }
     bool isDeltaMonitoringEnabled() const noexcept { return deltaMonitoring.load(std::memory_order_relaxed); }
+    bool hasMonoOutput() const noexcept { return monoOutput.load(std::memory_order_relaxed); }
     void setPregainLearningEnabled(bool enabled);
     void offsetLearningTarget(float delta) noexcept;
     bool isPregainLearningEnabled() const noexcept { return pregainLearning.load().enabled; }
@@ -106,12 +107,14 @@ private:
     std::atomic<float> silenceSuggestion { noSuggestion };
 
     void restoreState(juce::ValueTree, bool preset);
+    void numChannelsChanged() override;
     void updateTransport(int blockSamples) noexcept;
     void processAudio(juce::AudioBuffer<float>&, bool bypassed);
     bool transportPlaying = false, havePosition = false;
     std::int64_t previousStart = 0;
     int previousLength = 0;
     std::atomic<bool> deltaMonitoring { false };
+    std::atomic<bool> monoOutput { getMainBusNumOutputChannels() == 1 };
     loudness::dsp::AudioEngine engine;
     loudness::dsp::DspVersionState dspVersions;
     loudness::dsp::HistoryQueue historyQueue;

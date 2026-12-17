@@ -89,7 +89,7 @@ void LoudnessLeveller::prepare(double sampleRate, int channelCount, int hopSampl
     coefficients[1] = { 1.0, -2.0, 1.0, 2.0 * (h*h - 1.0) / norm, (1.0 - damp + h*h) / norm };
     spectral.prepare(rate, channels, hop, coefficients);
     balance.prepare(rate, channels, hop, coefficients);
-    spatial.prepare(rate, channels == 2);
+    if (channels == 2) spatial.prepare(rate, true);
     programmeK.resize(static_cast<std::size_t>(hop));
     for (auto& item : timeline)
     {
@@ -160,7 +160,8 @@ void LoudnessLeveller::setParameters(const parameters::Values& p, bool initialis
     silence.set(std::clamp(p.silenceCompress * 0.01, -1.0, 1.0), automationHops, initialise);
     balanceParameters = p;
     const double timing = balanceSpeed();
-    spatial.setParameters(p.stereoIndependence * 0.01, timing, initialise, p.splitSpeed);
+    if (channels == 2)
+        spatial.setParameters(p.stereoIndependence * 0.01, timing, initialise, p.splitSpeed);
     balance.setCompressionContext(timing, compressionMask);
     balanceParameters.stereoIndependence = 0.0f;
     balanceDirty = true;
@@ -191,7 +192,7 @@ AudioPoint LoudnessLeveller::push(const Stereo& dry, const Stereo& key) noexcept
     s.history.inputTrim = trim;
     s.audio = {};
     for (int ch = 0; ch < channels; ++ch) s.audio[ch] = finiteFloat(dry[ch] * trim);
-    s.audio = spatial.process(s.audio);
+    if (channels == 2) s.audio = spatial.process(s.audio);
     if (captureBalanceHistory) s.history.beforeTonal = s.history.afterTonal = s.audio;
     const double bound = std::min(commandedCeiling, ceiling.next());
     s.ceiling = limiterOn ? static_cast<float>(bound) : 0.0f;

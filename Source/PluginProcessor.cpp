@@ -292,6 +292,11 @@ void LoudnessControlAudioProcessor::changeProgramName (int index, const juce::St
 }
 
 //==============================================================================
+void LoudnessControlAudioProcessor::numChannelsChanged()
+{
+    monoOutput.store(getMainBusNumOutputChannels() == 1, std::memory_order_relaxed);
+}
+
 void LoudnessControlAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     transportPlaying = havePosition = false;

@@ -9,14 +9,7 @@ class ImagingView final : public DisplayFrame, private juce::Timer
 {
 public:
     ImagingView(const Fonts& fontsToUse, dsp::HistoryQueue& historyToUse)
-        : history(historyToUse), fonts(fontsToUse)
-    {
-        auto& queue = history.imaging();
-        dsp::ImagingFrame stale;
-        for (unsigned i = 0; i < dsp::ImagingQueue::capacity && queue.pop(stale); ++i) {}
-        queue.setListening(true);
-        refreshRenderingMode();
-    }
+        : history(historyToUse), fonts(fontsToUse) {}
 
     ~ImagingView() override
     {
@@ -42,7 +35,7 @@ public:
         DisplayFrame::resized();
         const int rate = UiPreferences::simpleGui() ? 30 : dsp::ImagingFrame::framesPerSecond;
         history.imaging().setFrameRate(static_cast<unsigned>(rate));
-        if (!frozen) startTimerHz(rate);
+        if (isVisible() && !frozen) startTimerHz(rate);
         repaint();
     }
 
@@ -50,24 +43,13 @@ public:
     {
         if (frozen == next) return;
         frozen = next;
-        auto& queue = history.imaging();
-        if (frozen)
-        {
-            stopTimer();
-            queue.setListening(false);
-        }
-        else
-        {
-            dsp::ImagingFrame stale;
-            for (unsigned i = 0; i < dsp::ImagingQueue::capacity && queue.pop(stale); ++i) {}
-            queue.setListening(true);
-            refreshRenderingMode();
-        }
+        updateMonitoring();
     }
 
     void paint(juce::Graphics& g) override
     {
         if (getLocalBounds().toFloat().reduced(0.5f).isEmpty()) return;
+        const bool wide = getWidth() > getHeight();
         const auto clip = paintDisplayBackground(g);
         {
             juce::Graphics::ScopedSaveState save(g);
@@ -75,14 +57,51 @@ public:
             {
                 const auto plot = clip.getBounds().reduced(1.0f);
                 if (showDelta) paintDelta(g, plot);
+                else if (wide)
+                {
+                    // Rotate the profile so the left channel is at the left and energy rises from the bottom.
+                    g.addTransform(juce::AffineTransform(0.0f, -1.0f, plot.getRight(),
+                                                         1.0f, 0.0f, plot.getY()));
+                    paintProfile(g, { 0.0f, 0.0f, plot.getHeight(), plot.getWidth() });
+                }
                 else paintProfile(g, plot);
             }
         }
         paintDisplayLighting(g);
-        if (!showDelta) paintEdgeLabels(g, fonts.make(15.0f), clip, tr(text::right), tr(text::left), false);
+        if (showDelta) return;
+        const auto font = fonts.make(15.0f);
+        if (wide)
+        {
+            juce::Graphics::ScopedSaveState save(g);
+            if (!g.reduceClipRegion(clip)) return;
+            const auto bounds = clip.getBounds().reduced(7.0f, 4.0f);
+            auto row = bounds.withHeight(std::min(16.0f, bounds.getHeight()*0.5f));
+            const auto colour = colours::text.withAlpha(0.85f);
+            drawShadowedAxisLabel(g, font, tr(text::left), row.removeFromLeft(row.getWidth()*0.5f),
+                                  colour, juce::Justification::centredLeft);
+            drawShadowedAxisLabel(g, font, tr(text::right), row, colour, juce::Justification::centredRight);
+        }
+        else paintEdgeLabels(g, font, clip, tr(text::right), tr(text::left), false);
     }
 
 private:
+    void visibilityChanged() override { updateMonitoring(); }
+
+    void updateMonitoring()
+    {
+        auto& queue = history.imaging();
+        if (!isVisible() || frozen)
+        {
+            stopTimer();
+            queue.setListening(false);
+            return;
+        }
+        dsp::ImagingFrame stale;
+        for (unsigned i = 0; i < dsp::ImagingQueue::capacity && queue.pop(stale); ++i) {}
+        queue.setListening(true);
+        refreshRenderingMode();
+    }
+
     static constexpr int points = 17;
     using Profile = std::array<double, points>;
     using Curve = std::array<juce::Point<float>, points>;

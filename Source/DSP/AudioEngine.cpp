@@ -84,10 +84,11 @@ void AudioEngine::processVersion(float* const* audio, int samples, const paramet
     auto& spectrum = history.spectrum();
     auto& imaging = history.imaging();
     const bool showSpectrum = spectrum.isListening();
-    const bool showImaging = imaging.isListening();
+    const bool showImaging = channels == 2 && imaging.isListening();
     const auto stream = showSpectrum || showImaging ? history.currentStream() : 0;
     leveller.setSpectrumQueue(showSpectrum ? &spectrum : nullptr, showSpectrum ? stream : 0);
-    leveller.setImagingQueue(showImaging ? &imaging : nullptr, showImaging ? stream : 0);
+    if (channels == 2)
+        leveller.setImagingQueue(showImaging ? &imaging : nullptr, showImaging ? stream : 0);
     leveller.setDetectorChannels(keys, firstBlock);
     if (learningSession != 0)
     {

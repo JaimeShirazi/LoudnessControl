@@ -379,6 +379,18 @@ public:
     void bindLearningTarget(std::function<void(double)> changed) { target.onUserValueChange = std::move(changed); }
     GroupBase::HeaderButton& getPowerButton()      { return *titleBar.getLeftButton(powerButtonIndex); }
     juce::Button& getDeltaButton()      { return *titleBar.getLeftButton(deltaButtonIndex); }
+    void setMonoOutput(bool mono)
+    {
+        if (monoOutput == mono) return;
+        monoOutput = mono;
+        imaging.setVisible(!mono);
+        stereoIndependence.setEnabled(!mono);
+        stereoIndependence.setAlpha(mono ? 0.45f : 1.0f);
+        ControlHelp::describe(stereoIndependence, mono ? helpText::spatialMono
+            : helpText::dials[static_cast<std::size_t>(DialId::stereoIndependence)]);
+        resized();
+    }
+
     void setDeltaMonitoring(bool enabled)
     {
         getDeltaButton().setToggleState(enabled, juce::dontSendNotification);
@@ -635,8 +647,11 @@ public:
         independence.setBounds(left.removeFromTop(independence.getPreferredHeight()));
         left.removeFromTop(layout.gap);
         auto displays = left.removeFromTop(limit.getPreferredHeight());
-        imaging.setBounds(displays.removeFromLeft((displays.getWidth() - layout.gap) / 2));
-        displays.removeFromLeft(layout.gap);
+        if (!monoOutput)
+        {
+            imaging.setBounds(displays.removeFromLeft((displays.getWidth() - layout.gap) / 2));
+            displays.removeFromLeft(layout.gap);
+        }
         spectral.setBounds(displays);
         compress.setBounds(right.removeFromTop(compress.getPreferredHeight()));
         right.removeFromTop(layout.gap);
@@ -1264,7 +1279,7 @@ private:
     double baseScale = 1.0, effectiveScale = 1.0;
     unsigned preferenceRevision = 0;
     bool simpleRendering = UiPreferences::simpleGui();
-    bool deltaMonitoring = false;
+    bool deltaMonitoring = false, monoOutput = false;
     juce::Component root;
     juce::Image backgroundShadows;
     // Groups are declared after their non-owning children, so groups die first.
