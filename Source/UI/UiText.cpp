@@ -475,14 +475,14 @@ constexpr Translation catalog[] {
       "Règle le gain des bas niveaux. Une valeur positive applique un gain fixe. Une valeur négative atténue le signal vers le niveau plancher.",
       "Ajusta la ganancia de los niveles bajos. Los valores positivos aplican un realce fijo. Los negativos atenúan hacia el nivel mínimo." },
     // Long-term channel balance, stereo width and bass centring.
-    { helpText::dials[static_cast<size_t>(parameters::DialId::stereoIndependence)],
+    { helpText::dials[static_cast<size_t>(parameters::DialId::spatialBalance)],
       "左右の持続的なレベル差とステレオ幅を補正します。値を上げるほど低域が中央に寄り、全体の広がりが整います。",
       "Gleicht anhaltende Pegelunterschiede zwischen links und rechts aus und regelt die Stereobreite. Höhere Werte zentrieren den Bass stärker und gleichen die Breite an.",
       "校正左右声道持续存在的电平差，并调节立体声宽度。数值越大，低频越居中，整体宽度越接近目标。",
       "Compense les écarts de niveau durables entre gauche et droite et ajuste la largeur stéréo. Une valeur élevée recentre davantage le grave et équilibre la largeur.",
       "Compensa diferencias de nivel persistentes entre izquierda y derecha y ajusta la anchura estéreo. Un valor mayor centra más los graves y equilibra la anchura." },
     // Correction toward the target spectrum.
-    { helpText::dials[static_cast<size_t>(parameters::DialId::spectralIndependence)],
+    { helpText::dials[static_cast<size_t>(parameters::DialId::tonalBalance)],
       "音色のバランスを自動補正します。値を上げるほど目標のスペクトルに近づきます。",
       "Passt die Klangbalance an. Höhere Werte gleichen Abweichungen vom Zielspektrum stärker aus.",
       "自动调节音色平衡。数值越大，对目标频谱偏差的校正越强。",
@@ -654,7 +654,7 @@ constexpr Translation catalog[] {
     { "Spatial Balance",
       "ステレオバランス", "Stereobalance", "声像平衡", "Équilibre stéréo", "Equilibrio estéreo" },
     // Spectral correction strength.
-    { "Spectral Independence",
+    { "Tonal Balance",
       "音色バランス補正", "Spektrale Korrektur", "频谱平衡校正", "Correction spectrale", "Corrección espectral" },
     // Processed signal percentage.
     { "Wet Mix",

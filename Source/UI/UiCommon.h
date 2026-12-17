@@ -309,7 +309,7 @@ namespace icons
             "Q5.67,9.78 5.12,10.46T4.58,12q0,1.01 0.71,1.72T7,14.42Z");
     }
 
-    inline juce::Path bandwidthExtension()
+    inline juce::Path tonalExpansion()
     {
         juce::Path p;
 

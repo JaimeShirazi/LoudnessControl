@@ -33,8 +33,8 @@ def measure(source, reference, path, name, mode, ceiling, speed, cli):
     subprocess.run([str(cli), "--input", str(source), "--output", str(dest),
                     "--limiter-enabled", "true", "--limiter-target", str(ceiling),
                     "--limiter-speed-linked", "false", "--limiter-speed", str(speed),
-                    "--stereo-independence", "0", "--spectral-independence", "0",
-                    "--bandwidth-extension", "false", "--upward", "0", "--downward", "0",
+                    "--spatial-balance", "0", "--tonal-balance", "0",
+                    "--tonal-expansion", "false", "--upward", "0", "--downward", "0",
                     "--silence-enabled", "false", "--pregain", str(db(trim))], check=True)
     out, sr = sf.read(dest, always_2d=True)
     assert sr == rate and out.shape == raw.shape and np.isfinite(out).all()

@@ -11,7 +11,7 @@ import soundfile as sf
 
 ROOT = Path(__file__).resolve().parent
 CLI = ROOT.parent / 'build/cmake/windows/DSPTests/Release/LoudnessControlCLI.exe'
-NEUTRAL = ['--bandwidth-extension', 'false', '--spectral-independence', '0',
+NEUTRAL = ['--tonal-expansion', 'false', '--tonal-balance', '0',
            '--upward', '0', '--downward', '0', '--silence-enabled', 'false', '--limiter-enabled', 'false']
 
 

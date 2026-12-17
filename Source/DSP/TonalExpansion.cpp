@@ -1,4 +1,4 @@
-#include "BandwidthExtension.h"
+#include "TonalExpansion.h"
 
 namespace loudness::dsp
 {
@@ -18,14 +18,14 @@ BiquadCoefficients section(double hz, double rate, double q, bool highPass) noex
 }
 }
 
-void BandwidthExtension::Band::tune(double hz, double width, double sampleRate) noexcept
+void TonalExpansion::Band::tune(double hz, double width, double sampleRate) noexcept
 {
     const double angle = 2.0*pi*hz/sampleRate;
     feed = -std::expm1(-width*angle);
     pole = std::polar(1.0-feed, angle);
 }
 
-BandwidthExtension::Complex BandwidthExtension::Partial::push(double x, const Band& band) noexcept
+TonalExpansion::Complex TonalExpansion::Partial::push(double x, const Band& band) noexcept
 {
     // Cascaded positive-frequency resonators. Twice the input compensates the
     // half-amplitude positive-frequency component of a real sinusoid.
@@ -35,13 +35,13 @@ BandwidthExtension::Complex BandwidthExtension::Partial::push(double x, const Ba
     return value;
 }
 
-double BandwidthExtension::Partial::frequency(double sampleRate) const noexcept
+double TonalExpansion::Partial::frequency(double sampleRate) const noexcept
 {
     const auto step = value*std::conj(previous);
     return std::atan2(step.imag(), step.real()) * (sampleRate/(2.0*pi));
 }
 
-void BandwidthExtension::Coherence::observe(Complex sample, int index, int lag, double follow, int ticks) noexcept
+void TonalExpansion::Coherence::observe(Complex sample, int index, int lag, double follow, int ticks) noexcept
 {
     const auto delayed = history[(index+16-lag)&15];
     history[index] = sample;
@@ -52,7 +52,7 @@ void BandwidthExtension::Coherence::observe(Complex sample, int index, int lag, 
     trust.set(unit((correlated-0.07)/0.58), ticks);
 }
 
-void BandwidthExtension::prepare(double sampleRate, int channelCount) noexcept
+void TonalExpansion::prepare(double sampleRate, int channelCount) noexcept
 {
     rate = sampleRate;
     channels = channelCount;
@@ -83,7 +83,7 @@ void BandwidthExtension::prepare(double sampleRate, int channelCount) noexcept
     reset();
 }
 
-void BandwidthExtension::reset() noexcept
+void TonalExpansion::reset() noexcept
 {
     states = {};
     stereoBands = {};
@@ -92,7 +92,7 @@ void BandwidthExtension::reset() noexcept
     harmonic = 2;
 }
 
-BandwidthExtension::Candidate BandwidthExtension::findPair(const double* power, const double* hz, int count) noexcept
+TonalExpansion::Candidate TonalExpansion::findPair(const double* power, const double* hz, int count) noexcept
 {
     // Interpolate local maxima of the existing sixth-octave analyser. Require
     // partials in the same frame, with compatible tuning and appreciable energy.
@@ -137,7 +137,7 @@ BandwidthExtension::Candidate BandwidthExtension::findPair(const double* power, 
     return best;
 }
 
-void BandwidthExtension::trackBass(const double* sustained, const double* attack, const double* hz, int count,
+void TonalExpansion::trackBass(const double* sustained, const double* attack, const double* hz, int count,
                                    double dt, double speed, int ticks) noexcept
 {
     double low = 0.0, total = floorPower;
@@ -193,7 +193,7 @@ void BandwidthExtension::trackBass(const double* sustained, const double* attack
     }
 }
 
-BandwidthExtension::Generated BandwidthExtension::generate(double input, int ch, double bassSend, const TrebleSends& sends) noexcept
+TonalExpansion::Generated TonalExpansion::generate(double input, int ch, double bassSend, const TrebleSends& sends) noexcept
 {
     auto& s = states[ch];
     s.inputPeak = std::max(std::abs(input), peakDecay*s.inputPeak);

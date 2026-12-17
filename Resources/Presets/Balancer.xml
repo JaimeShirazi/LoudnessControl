@@ -10,17 +10,17 @@
   <PARAM id="limiterTarget" value="-1.0"/>
   <PARAM id="limiterSpeed" value="50.0"/>
   <PARAM id="silenceCompress" value="50.0"/>
-  <PARAM id="stereoIndependence" value="80.0"/>
-  <PARAM id="spectralIndependence" value="90.0"/>
+  <PARAM id="spatialBalance" value="80.0"/>
+  <PARAM id="tonalBalance" value="90.0"/>
   <PARAM id="wetMix" value="100.0"/>
   <PARAM id="silenceEnabled" value="0.0"/>
   <PARAM id="limiterEnabled" value="0.0"/>
   <PARAM id="limiterSpeedLinked" value="1.0"/>
   <PARAM id="sidechain" value="0.0"/>
   <PARAM id="silenceCompressLinked" value="1.0"/>
-  <PARAM id="bandwidthExtension" value="40.0"/>
+  <PARAM id="tonalExpansion" value="40.0"/>
   <PARAM id="splitSpeed" value="0.0"/>
   <PARAM id="downwardSpeed" value="80.0"/>
-  <PARAM id="upwardSpeed" value="25.00000190734863"/>
+  <PARAM id="upwardSpeed" value="25.0"/>
   <PARAM id="limiterLinkUp" value="0.0"/>
 </LoudnessControlParameters>

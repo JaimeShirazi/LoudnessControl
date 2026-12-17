@@ -199,7 +199,7 @@ void printHelp()
               << "       LoudnessControlCLI mixer --help  Adaptive extension and post-BWE SI\n"
               << "  --sidechain-input PATH    External key WAV for --sidechain true\n"
               << "  --dsp-version MAJOR-MINOR  DSP algorithm version (default latest)\n"
-              << "  --bwe-target-influence %  Generator target weight, 0..100 (default follows spectral independence)\n"
+              << "  --bwe-target-influence %  Generator target weight, 0..100 (default follows tonal balance)\n"
               << "  --spectral-tap NAME      Write output (default), bass, treble, generated, pre-eq, post-eq,\n"
               << "                           match, air-send, eq-4k-db, eq-11k-db, or evidence-11k\n"
               << "                           pitch-pilot or pitch-partials (resynthesis)\n"
@@ -703,7 +703,7 @@ void render(const Options& options,const ExtensionMixer::Settings* mixerSettings
     dsp::HistoryQueue history { false }; // The offline renderer has no history display.
     std::unique_ptr<ExtensionMixer> mixer;
     if (mixerSettings) mixer=std::make_unique<ExtensionMixer>(rate,channels,*mixerSettings);
-    const bool useEngine=!mixer || (mixerSettings->tap==ExtensionMixer::Tap::final && values.spectralIndependence>0);
+    const bool useEngine=!mixer || (mixerSettings->tap==ExtensionMixer::Tap::final && values.tonalBalance>0);
     if (useEngine)
     {
         engine.prepare(rate, options.blockSize, channels);
@@ -836,10 +836,10 @@ void renderMixer(const juce::StringArray& args)
     }
     if (options.input.isEmpty() || options.output.isEmpty()) argumentError("Expected --input and --output");
     options.dials[static_cast<size_t>(params::DialId::speed)]=static_cast<float>(100*s.speed);
-    options.dials[static_cast<size_t>(params::DialId::spectralIndependence)]=static_cast<float>(100*s.si);
+    options.dials[static_cast<size_t>(params::DialId::tonalBalance)]=static_cast<float>(100*s.si);
     options.dials[static_cast<size_t>(params::DialId::upward)]=0;
     options.dials[static_cast<size_t>(params::DialId::downward)]=0;
-    for (auto toggle:{params::ToggleId::bandwidthExtension,params::ToggleId::silenceEnabled,params::ToggleId::limiterEnabled})
+    for (auto toggle:{params::ToggleId::tonalExpansion,params::ToggleId::silenceEnabled,params::ToggleId::limiterEnabled})
         options.toggles[static_cast<size_t>(toggle)]=false;
     render(options,&s);
 }

@@ -6,7 +6,7 @@
 namespace loudness::dsp
 {
 // Parallel, source-driven reconstruction. All analysis and synthesis state is fixed size.
-class BandwidthExtension
+class TonalExpansion
 {
 public:
     static constexpr int regions = 3;

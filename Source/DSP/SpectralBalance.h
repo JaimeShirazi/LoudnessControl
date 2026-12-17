@@ -1,6 +1,6 @@
 #pragma once
 
-#include "BandwidthExtension.h"
+#include "TonalExpansion.h"
 #include "DspTuning.h"
 #include "SpectrumMeter.h"
 #include "../Parameters.h"
@@ -100,7 +100,7 @@ private:
         double recent = 0.0, mass = 0.0, quietTime = 0.0;
         double fastMid = 0.0, slowMid = 0.0, modulation = 0.0;
         double lowSend = 0.0, fluxDry = 0.0;
-        BandwidthExtension::TrebleSends trebleSend {};
+        TonalExpansion::TrebleSends trebleSend {};
         bool started = false;
     };
     struct Peak
@@ -113,7 +113,7 @@ private:
         std::array<Peak, maxPeaks> peaks {};
         std::array<std::array<double, 2>, 2> deltaK {}, matchK {};
         Ramp match, lowSend;
-        std::array<Ramp, BandwidthExtension::regions> trebleSend;
+        std::array<Ramp, TonalExpansion::regions> trebleSend;
     };
     struct Energy { double dry = 0.0, wet = 0.0; };
     struct Match { Energy fast, slow; double db = 0.0; };
@@ -148,7 +148,7 @@ private:
         std::array<PeakValues, maxPeaks> overlap {}; // small-signal dB response per dB of bell gain
     };
     BellFit wideBells;
-    BandwidthExtension extension;
+    TonalExpansion extension;
     Ramp enable, generatorMix;
     double recentDryPeak = 0.0, crestAllowance = 1.0, crestMix = 1.0;
     int channels = 0, bands = 0, peaks = 0, deepest = 0;

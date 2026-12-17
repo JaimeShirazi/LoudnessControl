@@ -12,7 +12,7 @@ This plug-in prioritises ease of use to get you to a "good enough" result quickl
 - Peak limiting with separate responses for short transients and sustained peaks
 - Spatial balancing that corrects sustained left/right differences and adapts stereo width
 - Adaptive tonal balancing
-- Optional bandwidth extension that derives bass and treble from the input signal
+- Optional tonal expansion that derives bass and treble from the input signal
 - Visualisations of loudness, spectral balance and stereo imaging
 
 The plug-in also includes these workflow features.

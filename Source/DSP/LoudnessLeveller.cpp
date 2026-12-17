@@ -161,9 +161,9 @@ void LoudnessLeveller::setParameters(const parameters::Values& p, bool initialis
     balanceParameters = p;
     const double timing = balanceSpeed();
     if (channels == 2)
-        spatial.setParameters(p.stereoIndependence * 0.01, timing, initialise, p.splitSpeed);
+        spatial.setParameters(p.spatialBalance * 0.01, timing, initialise, p.splitSpeed);
     balance.setCompressionContext(timing, compressionMask);
-    balanceParameters.stereoIndependence = 0.0f;
+    balanceParameters.spatialBalance = 0.0f;
     balanceDirty = true;
     silenceAmount.set(std::clamp(static_cast<double>(p.silenceAmount), 0.0, 1.0), automationHops, initialise);
     limiterOn = p.limiterAmount > 0.0f;
@@ -197,7 +197,7 @@ AudioPoint LoudnessLeveller::push(const Stereo& dry, const Stereo& key) noexcept
     const double bound = std::min(commandedCeiling, ceiling.next());
     s.ceiling = limiterOn ? static_cast<float>(bound) : 0.0f;
     s.limiterSpeed = static_cast<float>(limiterSpeed.next());
-    s.stereoIndependence = 0.0f;
+    s.spatialBalance = 0.0f;
 
     if (pos == pendingStart && balanceDirty)
     {

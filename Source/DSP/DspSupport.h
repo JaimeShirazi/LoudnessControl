@@ -86,7 +86,7 @@ struct AudioPoint
     Stereo audio {};
     float ceiling = 0.0f;       // linear amplitude; zero disables limiting
     float limiterSpeed = 0.0f;  // 0..1
-    float stereoIndependence = 0.0f;
+    float spatialBalance = 0.0f;
     HistoryTap history {};
 };
 

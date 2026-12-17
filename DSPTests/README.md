@@ -15,8 +15,8 @@ The executable is at `build/cmake/windows/DSPTests/Release/LoudnessControlCLI.ex
 $cli = ".\build\cmake\windows\DSPTests\Release\LoudnessControlCLI.exe"
 & $cli --help
 & $cli --input "DSPTests/Raw/voice_masc_1.wav" --output "DSPTests/Result/Example/voice_masc_1.wav" `
-    --speed 100 --spectral-independence 100 --upward 0 --downward 0 `
-    --silence-enabled false --limiter-enabled false --bandwidth-extension false
+    --speed 100 --tonal-balance 100 --upward 0 --downward 0 `
+    --silence-enabled false --limiter-enabled false --tonal-expansion false
 ```
 
 Pass each option and value as separate arguments. Quote paths containing spaces. Parameter names use the plugin IDs in kebab-case. Use plain numbers in the units shown by `--help`, booleans as `true` or `false` (or `1` or `0`), and `shared` or `-1` for an inherited directional speed. Omitted parameters use plugin defaults, including link settings. Wet Mix, Limit, BWE and Silence take 0�100 percentages. The former toggles still accept `true` and `false` as endpoints. The legacy `--dry-mix` CLI option sets the complement of `--wet-mix`.
@@ -27,12 +27,12 @@ An external key requires `--sidechain true --sidechain-input "path/to/key.wav"`.
 
 ### Isolating spectral processing
 
-`--spectral-independence` sets corrective EQ strength. The generator normally uses that same value for its internal target weight. The CLI-only `--bwe-target-influence 0..100` overrides the generator's target weight. The existing `--bandwidth-extension` switch controls generation. The shared analysis sees the dry programme, and the generator accounts for the EQ actually requested. Loudness matching measures the sum of both paths.
+`--tonal-balance` sets corrective EQ strength. The generator normally uses that same value for its internal target weight. The CLI-only `--bwe-target-influence 0..100` overrides the generator's target weight. The existing `--tonal-expansion` switch controls generation. The shared analysis sees the dry programme, and the generator accounts for the EQ actually requested. Loudness matching measures the sum of both paths.
 
 ```powershell
 $test = @('--speed','100','--upward','0','--downward','0','--pregain','0','--limiter-enabled','false','--silence-enabled','false')
-& $cli --input DSPTests/Raw/piano.wav --output DSPTests/Result/PianoTarget/piano.wav --bandwidth-extension true --spectral-independence 0 --bwe-target-influence 100 @test
-& $cli --input DSPTests/Raw/music_7.wav --output DSPTests/Result/Music7Taps/treble.wav --bandwidth-extension true --spectral-independence 100 --spectral-tap treble @test
+& $cli --input DSPTests/Raw/piano.wav --output DSPTests/Result/PianoTarget/piano.wav --tonal-expansion true --tonal-balance 0 --bwe-target-influence 100 @test
+& $cli --input DSPTests/Raw/music_7.wav --output DSPTests/Result/Music7Taps/treble.wav --tonal-expansion true --tonal-balance 100 --spectral-tap treble @test
 ```
 
 The optional `--spectral-tap` writes one source-aligned float WAV in place of the normal output. `pre-eq` captures the programme after pregain. `post-eq` captures the corrective EQ branch before generation and matching. `bass`, `treble` and `generated` capture the actual parallel contributions, including their enable fades. The generator reads the original programme and its output joins the EQ branch. `match` records the linear compensation multiplier. With downstream processing disabled, multiplying the sum of `post-eq` and `generated` by `match` reproduces the output to float precision.
@@ -46,7 +46,7 @@ The renderer prepares a fresh production engine, reads its total latency in samp
 ### Pitch and harmonic diagnostics
 
 ```powershell
-$neutral = @('--bandwidth-extension','false','--spectral-independence','0','--upward','0','--downward','0','--silence-enabled','false','--limiter-enabled','false')
+$neutral = @('--tonal-expansion','false','--tonal-balance','0','--upward','0','--downward','0','--silence-enabled','false','--limiter-enabled','false')
 & $cli --input DSPTests/Raw/lowbrass.wav --output DSPTests/Result/PitchExample/pilot.wav --spectral-tap pitch-pilot --pitch-trace DSPTests/Result/PitchExample/evidence.ndjson @neutral
 & $cli --input DSPTests/Raw/lowbrass.wav --output DSPTests/Result/PitchExample/partials.wav --spectral-tap pitch-partials @neutral
 ```
@@ -73,10 +73,10 @@ With Python 3.12 already installed, the equivalent setup is `py -3.12 -m venv .v
 & $python analyse.py delta --reference
 & $python analyse.py delta --reference --verify --detail
 & $python analyse.py raw --include "voice_*.wav"
-& $python analyse.py reference --category BandwidthExtension
+& $python analyse.py reference --category TonalExpansion
 & $python analyse.py result --batch FullSpectralIndependenceFullSpeed_1
-& $python analyse.py compare --batch FullSpectralIndependenceFullSpeed_1 --category SpectralIndependence
-& $python analyse.py reference --category SpectralIndependence --include voice_masc_1.wav --time 5.80 5.95 --save-detail
+& $python analyse.py compare --batch FullSpectralIndependenceFullSpeed_1 --category TonalBalance
+& $python analyse.py reference --category TonalBalance --include voice_masc_1.wav --time 5.80 5.95 --save-detail
 ```
 
 Repeat `--include`, `--exclude`, `--hold-out` or `--domain` to add selectors. Include and exclude match case-insensitive filename globs. Use separate runs to group recordings by different globs. Held-out files have their own aggregate. Times are in seconds on the source timeline. `--detail` includes full per-recording summaries in JSON. `--save-detail` saves transformation CSV and SVG diagnostics under `Analysis/`. Copy or rename those outputs to keep multiple views of the same recording.
@@ -85,7 +85,7 @@ Repeat `--include`, `--exclude`, `--hold-out` or `--domain` to add selectors. In
 
 Generated difference WAVs are 32-bit float **processed minus raw**. At 0 dB Pregain, this also reconstructs the production Delta audition once its fade settles. With Pregain applied, the audition subtracts a reference that includes the same input trim and wet/dry blend. The plugin's fade and export quantisation can affect comparisons. `delta` generates missing files and verifies existing ones. Use `--verify` for read-only checking or `--regenerate` to explicitly replace existing deltas.
 
-Pairing uses the original filename and requires identical sample rates, channel counts and frame counts. Several waveform anchors check for suspected shifts within ±100 ms. Periodic or heavily processed material can be ambiguous. After checking externally, use `--allow-uncertain` for inconclusive anchors. Suspected shifts and format mismatches still block subtraction. The existing `FullSpectralIndependenceFullSpeed_1/voice_masc_1` exports are one frame shorter than Raw even though the shared samples verify at −89.48 dBFS RMS. The curated `SpectralIndependence/voice_masc_1_delta.wav` is inconsistent with both polarities against the corresponding files, with a best residual of −35.49 dBFS RMS. Both sets are preserved.
+Pairing uses the original filename and requires identical sample rates, channel counts and frame counts. Several waveform anchors check for suspected shifts within ±100 ms. Periodic or heavily processed material can be ambiguous. After checking externally, use `--allow-uncertain` for inconclusive anchors. Suspected shifts and format mismatches still block subtraction. The existing `FullSpectralIndependenceFullSpeed_1/voice_masc_1` exports are one frame shorter than Raw even though the shared samples verify at −89.48 dBFS RMS. The curated `TonalBalance/voice_masc_1_delta.wav` is inconsistent with both polarities against the corresponding files, with a best residual of −35.49 dBFS RMS. Both sets are preserved.
 
 ### Reading the report
 
@@ -103,18 +103,18 @@ Exit status is 0 when the requested analysis has usable coverage or all delta ch
 Set up the Python environment above and make CMake and the existing Visual Studio toolchain available. From the repository root, run the following. The script resolves the build and data paths from its own location, so you can also call it by absolute path.
 
 ```powershell
-$spectral = @{ speed=100; 'spectral-independence'=100; upward=0; downward=0
-               'silence-enabled'=$false; 'limiter-enabled'=$false; 'bandwidth-extension'=$false }
-.\DSPTests\Test.ps1 -Name SpectralTest_1 -Reference SpectralIndependence -Parameters $spectral
+$spectral = @{ speed=100; 'tonal-balance'=100; upward=0; downward=0
+               'silence-enabled'=$false; 'limiter-enabled'=$false; 'tonal-expansion'=$false }
+.\DSPTests\Test.ps1 -Name SpectralTest_1 -Reference TonalBalance -Parameters $spectral
 
 # Select recordings, exclude a match and report held-out recordings separately.
-.\DSPTests\Test.ps1 -Name Voices_1 -Reference SpectralIndependence -Parameters $spectral `
+.\DSPTests\Test.ps1 -Name Voices_1 -Reference TonalBalance -Parameters $spectral `
     -Include 'voice_*.wav' -Exclude 'voice_crowd*' -HoldOut 'voice_fem_*.wav'
 
-# Compare Bandwidth Extension on brass.
+# Compare Tonal Expansion on brass.
 $extension = $spectral.Clone()
-$extension['bandwidth-extension'] = $true
-.\DSPTests\Test.ps1 -Name Extension_1 -Reference BandwidthExtension -Parameters $extension -Include '*brass.wav'
+$extension['tonal-expansion'] = $true
+.\DSPTests\Test.ps1 -Name Extension_1 -Reference TonalExpansion -Parameters $extension -Include '*brass.wav'
 
 # Analyse a batch with production defaults and no reference category.
 .\DSPTests\Test.ps1 -Name Defaults_1

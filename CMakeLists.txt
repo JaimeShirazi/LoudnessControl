@@ -113,8 +113,8 @@ set(LOUDNESS_DSP_SOURCES
     Source/DSP/SpectralLoudness.cpp
     Source/DSP/SpectralBalance.h
     Source/DSP/SpectralBalance.cpp
-    Source/DSP/BandwidthExtension.h
-    Source/DSP/BandwidthExtension.cpp
+    Source/DSP/TonalExpansion.h
+    Source/DSP/TonalExpansion.cpp
     Source/DSP/HarmonicTracker.h
     Source/DSP/HarmonicTracker.cpp
     Source/DSP/OutputHistoryMeter.h
@@ -123,6 +123,7 @@ set(LOUDNESS_DSP_SOURCES
 )
 set(LOUDNESS_SOURCES
     ${LOUDNESS_DSP_SOURCES}
+    Source/UI/AnchoredBubble.h
     Source/UI/ControlHelp.h
     Source/UI/ControlGroup.h
     Source/UI/GroupBase.h
@@ -189,12 +190,12 @@ juce_add_binary_data(LoudnessControlResources
         Resources/Fonts/M_PLUS_1/OFL.txt
         Resources/Fonts/Noto_Sans_SC/OFL.txt
         ${_font_subsets}
-        Resources/Presets/GentlePolish.xml
-        Resources/Presets/UnifyClips.xml
-        Resources/Presets/FullySmashed.xml
+        "Resources/Presets/Gentle Polish.xml"
+        "Resources/Presets/Unify Clips.xml"
+        "Resources/Presets/Fully Smashed.xml"
         Resources/Presets/Safeguard.xml
         Resources/Presets/Balancer.xml
-        Resources/Presets/BasicVoice.xml
+        "Resources/Presets/Basic Voice.xml"
 )
 
 # juce_add_plugin supplies juce_audio_plugin_client for the format wrappers.

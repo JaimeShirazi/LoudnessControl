@@ -98,7 +98,7 @@ void SpectralBalance::prepare(double rate, int channelCount, int hop, const std:
     longestLag = std::clamp(static_cast<int>(std::ceil(pitchRate/65.0)), shortestLag, 85);
     pitchWindow = std::min(256 - longestLag, std::max(8, static_cast<int>(std::lround(0.035 * pitchRate))));
     makeReferences(rate);
-    if constexpr (tuning::enableBandwidthExtension) extension.prepare(rate, channels);
+    if constexpr (tuning::enableTonalExpansion) extension.prepare(rate, channels);
     reset();
 }
 
@@ -247,7 +247,7 @@ void SpectralBalance::reset() noexcept
             eq.peaks[j].damping.set(1.0/(1.0 + g*(initialInverseQ[j]+g)), 1, true);
         }
     }
-    if constexpr (tuning::enableBandwidthExtension) extension.reset();
+    if constexpr (tuning::enableTonalExpansion) extension.reset();
     generatorWasActive = false;
     separateReady = false;
     enable.set(0.0, 1, true);
@@ -259,16 +259,16 @@ void SpectralBalance::reset() noexcept
 
 void SpectralBalance::setParameters(const parameters::Values& p) noexcept
 {
-    amount = std::clamp(p.spectralIndependence * 0.01, 0.0, 1.0);
+    amount = std::clamp(p.tonalBalance * 0.01, 0.0, 1.0);
     if (amount > 0.0) eqTail = 2*interval;
-    independence = std::clamp(p.stereoIndependence * 0.01, 0.0, 1.0);
+    independence = std::clamp(p.spatialBalance * 0.01, 0.0, 1.0);
     speed = std::clamp(p.spectralSpeed() * 0.01, 0.0, 1.0);
-    if constexpr (tuning::enableBandwidthExtension)
+    if constexpr (tuning::enableTonalExpansion)
     {
-        generatorWanted = p.bandwidthExtension > 0.0f;
-        generatorMix.set(std::clamp(static_cast<double>(p.bandwidthExtension), 0.0, 1.0), fadeSamples, !running);
+        generatorWanted = p.tonalExpansion > 0.0f;
+        generatorMix.set(std::clamp(static_cast<double>(p.tonalExpansion), 0.0, 1.0), fadeSamples, !running);
     }
-    const bool active = amount > 0.0 || (tuning::enableBandwidthExtension && generatorWanted);
+    const bool active = amount > 0.0 || (tuning::enableTonalExpansion && generatorWanted);
     if (active) running = true;
     if (!running) return;
     // With the gate disabled, use a conservative target-relative floor for learning EQ.
@@ -338,7 +338,7 @@ void SpectralBalance::process(Stereo* programme, Weighted* weighted, int count, 
 void SpectralBalance::shape(Stereo& programme, Weighted& weighted, double wet, double generated,
                             SpectrumTaps* taps) noexcept
 {
-    if constexpr (tuning::enableBandwidthExtension)
+    if constexpr (tuning::enableTonalExpansion)
     {
         if (generatorWasActive && generated == 0.0)
         {
@@ -376,17 +376,17 @@ void SpectralBalance::shape(Stereo& programme, Weighted& weighted, double wet, d
             peak.lowState = 2.0*low - peak.lowState;
             x += peak.output.next() * drive;
         }
-        BandwidthExtension::Generated parts {};
+        TonalExpansion::Generated parts {};
         if (taps != nullptr) taps->tonal[ch] = finiteFloat(input + wet*(x-input));
 #if defined(LOUDNESS_CLI_DIAGNOSTICS)
         double airSend = 0.0;
         const double eqOutput = input + wet*(x-input);
 #endif
-        if constexpr (tuning::enableBandwidthExtension)
+        if constexpr (tuning::enableTonalExpansion)
             if (generated > 0.0)
             {
-                BandwidthExtension::TrebleSends sends;
-                for (int i = 0; i < BandwidthExtension::regions; ++i) sends[i] = eq.trebleSend[i].next();
+                TonalExpansion::TrebleSends sends;
+                for (int i = 0; i < TonalExpansion::regions; ++i) sends[i] = eq.trebleSend[i].next();
                 parts = extension.generate(input, ch, eq.lowSend.next(), sends);
                 x += generated*(parts.bass + parts.treble);
 #if defined(LOUDNESS_CLI_DIAGNOSTICS)
@@ -480,7 +480,7 @@ void SpectralBalance::render(Stereo* programme, Weighted* weighted, int count, A
     {
         for (int ch = 0; ch < channels; ++ch) measured[ch].dry += weighted[i][ch]*weighted[i][ch];
         wet = enable.next();
-        const double generated = tuning::enableBandwidthExtension ? generatorMix.next() : 0.0;
+        const double generated = tuning::enableTonalExpansion ? generatorMix.next() : 0.0;
         auto* taps = captureStages ? &spectrumTaps[i] : nullptr;
         if (taps != nullptr || protectCrest)
             spectrumTaps[i].input = programme[i];
@@ -593,7 +593,7 @@ void SpectralBalance::render(Stereo* programme, Weighted* weighted, int count, A
             if (historyPoints != nullptr) historyPoints[i].history.afterTonal = tonal;
         }
     }
-    if (amount == 0.0 && !(tuning::enableBandwidthExtension && generatorWanted) && wet == 0.0) reset();
+    if (amount == 0.0 && !(tuning::enableTonalExpansion && generatorWanted) && wet == 0.0) reset();
 }
 
 void SpectralBalance::update() noexcept
@@ -627,7 +627,7 @@ void SpectralBalance::update() noexcept
         a.dry = 0.0;
     }
     estimate(profiles[0], sum, attackSum, dry/interval, weightedPeriod/std::max(tiny, dry));
-    if constexpr (tuning::enableBandwidthExtension)
+    if constexpr (tuning::enableTonalExpansion)
         if (generatorWanted) extension.trackBass(sum.data(), attackSum.data(), centreHz.data(), bands, dt, speed, interval);
     if (separate)
         for (int ch = 0; ch < channels; ++ch)
@@ -819,7 +819,7 @@ void SpectralBalance::estimate(Profile& p, const Bands& measured, const Bands& a
         p.eqRequestDb[i] = baseline + std::min(local, transient);
     }
     smoothRequests(p);
-    if constexpr (tuning::enableBandwidthExtension)
+    if constexpr (tuning::enableTonalExpansion)
         if (generatorWanted)
             updateSends(p, fast, reliable, voice, activity, (1.0-speed)*(1.0-speed));
 }
@@ -908,7 +908,7 @@ void SpectralBalance::updateSends(Profile& p, const Bands& fast, const Bands& re
     const double bassGoal = blend(0.32*bassDonor, targetShare[0], influence);
     const double bassRoom = smooth((bassGoal-corrected[0])/(bassGoal+tiny));
     followSend(p.lowSend, activity*(0.16+0.80*bassRoom)*smooth(bassDonor/0.08));
-    for (int i = 0; i < BandwidthExtension::regions; ++i)
+    for (int i = 0; i < TonalExpansion::regions; ++i)
     {
         const int donor = i+1, receiver = i+2;
         const double power = energy[donor];
@@ -952,12 +952,12 @@ double SpectralBalance::requestedDb(const Profile& profile, int peak) const noex
 void SpectralBalance::configure(int firstChannel, int endChannel, const Profile& separate, double mix) noexcept
 {
     const auto& linked = profiles[0];
-    if constexpr (tuning::enableBandwidthExtension)
+    if constexpr (tuning::enableTonalExpansion)
         for (int ch = firstChannel; ch < endChannel; ++ch)
         {
             auto& eq = equalisers[ch];
             eq.lowSend.set(blend(linked.lowSend, separate.lowSend, mix), interval);
-            for (int i = 0; i < BandwidthExtension::regions; ++i)
+            for (int i = 0; i < TonalExpansion::regions; ++i)
                 eq.trebleSend[i].set(blend(linked.trebleSend[i], separate.trebleSend[i], mix), interval);
         }
     // The generator can run on its own. Fit the bells through their existing

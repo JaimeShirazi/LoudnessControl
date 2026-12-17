@@ -52,8 +52,8 @@ public:
           pregain(fonts, text::pregain, dialStyle(DialId::pregain, ValueDial::Shape::vertical, colours::pregain)),
           limiterTarget(fonts, text::limit, dialStyle(DialId::limiterTarget, ValueDial::Shape::vertical, colours::limiter)),
           silenceCompress(fonts, text::quietGain, dialStyle(DialId::silenceCompress, ValueDial::Shape::vertical, colours::silence)),
-          stereoIndependence(fonts, text::spatial, dialStyle(DialId::stereoIndependence, ValueDial::Shape::vertical, colours::spatial)),
-          spectralIndependence(fonts, text::tonal, dialStyle(DialId::spectralIndependence, ValueDial::Shape::vertical, colours::tonal)),
+          spatialBalance(fonts, text::spatial, dialStyle(DialId::spatialBalance, ValueDial::Shape::vertical, colours::spatial)),
+          tonalBalance(fonts, text::tonal, dialStyle(DialId::tonalBalance, ValueDial::Shape::vertical, colours::tonal)),
           titleBar(fonts, "LOUDNESS control", std::move(version), titleStyle(), loudness::ui::Fonts::Style::headerBold, loudness::ui::Fonts::Style::headerVersion),
           algorithm(fonts, text::algorithm, verticalStyle()),
           compress(fonts, text::compress, verticalStyle()),
@@ -93,8 +93,8 @@ public:
         algorithm.addControl(speed, layout.largeDialHeight);
         compress.addControl(downward, layout.largeDialHeight);
         compress.addControl(upward, layout.largeDialHeight);
-        independence.addControl(stereoIndependence, layout.smallDialHeight);
-        independence.addControl(spectralIndependence, layout.smallDialHeight);
+        independence.addControl(spatialBalance, layout.smallDialHeight);
+        independence.addControl(tonalBalance, layout.smallDialHeight);
         silenceGroup.addControl(silence, layout.smallDialHeight);
         silenceGroup.addControl(silenceCompress, layout.smallDialHeight);
         pregain.setDragRange(-parameters::pregainWorkingLimit, parameters::pregainWorkingLimit);
@@ -124,10 +124,10 @@ public:
         if (state.getParameter(parameters::spec(parameters::ToggleId::sidechain).id) != nullptr)
             attachToggle(state, parameters::ToggleId::sidechain, *sidechainButton);
         auto& wand = *independence.getRightButton();
-        if constexpr (dsp::tuning::enableBandwidthExtension)
+        if constexpr (dsp::tuning::enableTonalExpansion)
         {
-            wand.bindAmount(*state.getParameter(parameters::spec(parameters::ToggleId::bandwidthExtension).id),
-                            parameters::spec(parameters::ToggleId::bandwidthExtension).name);
+            wand.bindAmount(*state.getParameter(parameters::spec(parameters::ToggleId::tonalExpansion).id),
+                            parameters::spec(parameters::ToggleId::tonalExpansion).name);
         }
         else
         {
@@ -350,8 +350,8 @@ public:
             case DialId::limiterTarget: return limiterTarget;
             case DialId::limiterSpeed: break;
             case DialId::silenceCompress: return silenceCompress;
-            case DialId::stereoIndependence: return stereoIndependence;
-            case DialId::spectralIndependence: return spectralIndependence;
+            case DialId::spatialBalance: return spatialBalance;
+            case DialId::tonalBalance: return tonalBalance;
             case DialId::wetMix: break;
         }
         jassertfalse;
@@ -384,10 +384,10 @@ public:
         if (monoOutput == mono) return;
         monoOutput = mono;
         imaging.setVisible(!mono);
-        stereoIndependence.setEnabled(!mono);
-        stereoIndependence.setAlpha(mono ? 0.45f : 1.0f);
-        ControlHelp::describe(stereoIndependence, mono ? helpText::spatialMono
-            : helpText::dials[static_cast<std::size_t>(DialId::stereoIndependence)]);
+        spatialBalance.setEnabled(!mono);
+        spatialBalance.setAlpha(mono ? 0.45f : 1.0f);
+        ControlHelp::describe(spatialBalance, mono ? helpText::spatialMono
+            : helpText::dials[static_cast<std::size_t>(DialId::spatialBalance)]);
         resized();
     }
 
@@ -1244,7 +1244,7 @@ private:
     static ControlGroup::Style independenceStyle()
     {
         auto s = horizontalStyle();
-        s.rightButton = ControlGroup::ButtonStyle { text::generateBandwidth, icons::bandwidthExtension(),
+        s.rightButton = ControlGroup::ButtonStyle { text::generateBandwidth, icons::tonalExpansion(),
             ControlGroup::ButtonMode::latching, true, colours::bandwidth };
         return s;
     }
@@ -1284,7 +1284,7 @@ private:
     juce::Image backgroundShadows;
     // Groups are declared after their non-owning children, so groups die first.
     ValueDial target, speed, downward, upward, silence, pregain, limiterTarget;
-    ValueDial silenceCompress, stereoIndependence, spectralIndependence;
+    ValueDial silenceCompress, spatialBalance, tonalBalance;
     TitleGroup titleBar;
     ControlGroup algorithm, compress, independence, silenceGroup, limit;
     HistoryView history;

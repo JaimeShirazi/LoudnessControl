@@ -1,6 +1,6 @@
 # Spatial Balance prototype
 
-The Spatial dial now controls a three-band stereo processor. The existing parameter ID stays `stereoIndependence` for saved projects and automation. Older nonzero settings now engage Spatial Balance. The leveller, limiter and Tonal/BWE processing use linked stereo settings across the dial range.
+The Spatial dial now controls a three-band stereo processor. The dial uses the `spatialBalance` parameter ID. The leveller, limiter and Tonal/BWE processing use linked stereo settings across the dial range.
 
 Spatial processes the programme after Pregain and ahead of Tonal, BWE, compression and limiting. The sidechain key stays on its existing path. At 0%, Spatial passes the programme through exactly. Mono input remains mono.
 
@@ -35,5 +35,5 @@ To reproduce a single audition from the repository root:
 
 ```powershell
 $cli = ".\build\cmake\windows\DSPTests\Release\LoudnessControlCLI.exe"
-& $cli --input DSPTests/Raw/piano.wav --output DSPTests/Result/SpatialPrototype/piano-spatial100.wav --stereo-independence 100 --speed 50 --spectral-independence 0 --bandwidth-extension false --upward 0 --downward 0 --limiter-enabled false --silence-enabled false --pregain 0
+& $cli --input DSPTests/Raw/piano.wav --output DSPTests/Result/SpatialPrototype/piano-spatial100.wav --spatial-balance 100 --speed 50 --tonal-balance 0 --tonal-expansion false --upward 0 --downward 0 --limiter-enabled false --silence-enabled false --pregain 0
 ```

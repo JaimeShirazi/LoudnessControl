@@ -27,8 +27,8 @@ def render(cli, folder, x, rate, si, enabled, block=512):
     source, output = folder/'input.wav', folder/'output.wav'
     sf.write(source, x, rate, subtype='FLOAT')
     subprocess.run([str(cli), '--input', str(source), '--output', str(output),
-                    '--speed', '100', '--spectral-independence', str(si),
-                    '--bandwidth-extension', str(int(enabled)), '--block-size', str(block),
+                    '--speed', '100', '--tonal-balance', str(si),
+                    '--tonal-expansion', str(int(enabled)), '--block-size', str(block),
                     '--pregain', '0', '--upward', '0', '--downward', '0',
                     '--silence-enabled', 'false', '--limiter-enabled', 'false'], check=True)
     y, sr = sf.read(output, dtype='float64')

@@ -79,9 +79,9 @@ def recording(cli, source, target):
                     assert np.array_equal(read(other), pre)
                 if si:
                     subprocess.run([str(cli), "--input", str(pre_path), "--output", str(other),
-                        "--spectral-independence", str(si), "--speed", str(speed), "--upward","0",
+                        "--tonal-balance", str(si), "--speed", str(speed), "--upward","0",
                         "--downward","0","--silence-enabled","false","--limiter-enabled","false",
-                        "--bandwidth-extension","false"], check=True)
+                        "--tonal-expansion","false"], check=True)
                     assert np.array_equal(read(other), out)
         report[state] = row
     (folder/"metrics.json").write_text(json.dumps(report,indent=2)+"\n")

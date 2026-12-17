@@ -9,8 +9,8 @@ namespace loudness::parameters
 // Keep IDs, order, version hints and ranges stable once a plugin is released.
 // These are actual parameter units, not normalised host values.
 enum class DialId { target, speed, downward, upward, silence, pregain, limiterTarget, limiterSpeed,
-                    silenceCompress, stereoIndependence, spectralIndependence, wetMix };
-enum class ToggleId { silenceEnabled, limiterEnabled, limiterSpeedLinked, sidechain, silenceCompressLinked, bandwidthExtension };
+                    silenceCompress, spatialBalance, tonalBalance, wetMix };
+enum class ToggleId { silenceEnabled, limiterEnabled, limiterSpeedLinked, sidechain, silenceCompressLinked, tonalExpansion };
 
 struct DialSpec
 {
@@ -33,8 +33,8 @@ inline constexpr std::array<DialSpec, 12> dials {{
     { "limiterTarget", "Limiter Target",   "dB",    -12.0f,   0.0f,  -1.0f },
     { "limiterSpeed",  "Limiter Speed",    "%",      0.0f, 100.0f,  50.0f },
     { "silenceCompress", "Silence Compression", "%", -100.0f, 100.0f, 0.0f, 3 },
-    { "stereoIndependence", "Spatial Balance", "%", 0.0f, 100.0f, 0.0f, 3 },
-    { "spectralIndependence", "Spectral Independence", "%", 0.0f, 100.0f, 0.0f, 3 },
+    { "spatialBalance", "Spatial Balance", "%", 0.0f, 100.0f, 0.0f, 3 },
+    { "tonalBalance", "Tonal Balance", "%", 0.0f, 100.0f, 0.0f, 3 },
     { "wetMix", "Wet Mix", "%", 0.0f, 100.0f, 100.0f, 3 }
 }};
 
@@ -53,7 +53,7 @@ inline constexpr std::array<ToggleSpec, 6> toggles {{
     { "limiterSpeedLinked", "Limiter Speed Linked",     true },
     { "sidechain",         "Sidechain",                 false, 2 },
     { "silenceCompressLinked", "Silence Compression Linked", false, 3 },
-    { "bandwidthExtension", "Generate Missing Bandwidth", true, 4, true }
+    { "tonalExpansion", "Generate Missing Bandwidth", true, 4, true }
 }};
 
 constexpr const DialSpec& spec(DialId id) noexcept { return dials[static_cast<std::size_t>(id)]; }
@@ -99,10 +99,10 @@ struct Values
     bool sidechain = false;
     // Percentages, not normalised fractions. Silence compression is signed.
     float silenceCompress = 0.0f;
-    float stereoIndependence = 0.0f, spectralIndependence = 0.0f, wetMix = 100.0f;
+    float spatialBalance = 0.0f, tonalBalance = 0.0f, wetMix = 100.0f;
     bool silenceCompressLinked = false;
     bool deltaMonitoring = false;
-    float bandwidthExtension = 1.0f; // 0..1
+    float tonalExpansion = 1.0f; // 0..1
     bool splitSpeed = false;
     float downwardSpeed = 50.0f, upwardSpeed = 50.0f;
 
@@ -129,8 +129,8 @@ Values resolveValues(ReadDial dial, ReadToggle toggle, ReadSpeed lane, bool delt
              toggle(ToggleId::silenceEnabled), toggle(ToggleId::limiterEnabled), true,
              toggle(ToggleId::sidechain) >= 0.5f,
              effectiveSilenceCompress(dial(DialId::silenceCompress), upward, silenceLinked),
-             dial(DialId::stereoIndependence), dial(DialId::spectralIndependence),
-             dial(DialId::wetMix), silenceLinked, deltaMonitoring, toggle(ToggleId::bandwidthExtension),
+             dial(DialId::spatialBalance), dial(DialId::tonalBalance),
+             dial(DialId::wetMix), silenceLinked, deltaMonitoring, toggle(ToggleId::tonalExpansion),
              split, cut, lift };
 }
 }

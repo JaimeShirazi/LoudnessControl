@@ -15,7 +15,7 @@ SOURCES = ("highbrass", "lowbrass", "piano", "voice_fem_2", "voice_masc_1",
 
 def inspect(name):
     x, rate = read(ROOT / "Raw" / f"{name}.wav")
-    y, other = read(ROOT / "Reference/BandwidthExtension" / f"{name}.wav")
+    y, other = read(ROOT / "Reference/TonalExpansion" / f"{name}.wav")
     if x.shape[1] == 1 and y.shape[1] == 2:
         x = np.repeat(x, 2, axis=1)
     aligned = check_pair(x, y, rate, other)

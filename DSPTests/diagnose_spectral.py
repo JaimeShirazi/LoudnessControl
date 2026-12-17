@@ -18,10 +18,10 @@ BANDS = [(70, 220), (220, 650), (650, 1600), (1600, 3200), (3200, 6000), (6000, 
 
 def render(cli, source, out, mode, tap='output', speed=100):
     si, enabled, target = MODES[mode]
-    args = [str(cli), '--input', str(source), '--output', str(out), '--spectral-independence', str(si),
-            '--bandwidth-extension', str(int(enabled)), '--speed', str(speed), '--upward', '0', '--downward', '0',
+    args = [str(cli), '--input', str(source), '--output', str(out), '--tonal-balance', str(si),
+            '--tonal-expansion', str(int(enabled)), '--speed', str(speed), '--upward', '0', '--downward', '0',
             '--silence-enabled', 'false', '--silence-compress', '0', '--limiter-enabled', 'false', '--pregain', '0',
-            '--sidechain', 'false', '--stereo-independence', '0', '--spectral-tap', tap]
+            '--sidechain', 'false', '--spatial-balance', '0', '--spectral-tap', tap]
     if target is not None:
         args += ['--bwe-target-influence', str(target)]
     subprocess.run(args, check=True)

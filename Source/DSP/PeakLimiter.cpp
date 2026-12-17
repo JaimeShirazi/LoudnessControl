@@ -168,7 +168,7 @@ PeakLimiter::Output PeakLimiter::push(const AudioPoint& incoming) noexcept
     const double mix = envelopeEnabled.next();
     s.before = input.audio;
     s.history = input.history;
-    s.independence = input.stereoIndependence;
+    s.independence = input.spatialBalance;
     for (int ch = 0; ch < channels; ++ch)
     {
         const double left = leftDepth[2] + s.independence*(leftDepth[ch]-leftDepth[2]);
