@@ -60,9 +60,21 @@ LoudnessControlAudioProcessorEditor::LoudnessControlAudioProcessorEditor (Loudne
     if (auto* localSidechain = p.getEditorOnlySidechain())
         view.bindEditorOnlySidechain(*localSidechain);
     view.bindSpeedControls(p.getSpeedParameters());
-    view.bindPresets([&p] { return p.capturePreset(); }, [&p](const juce::String& state)
+    view.bindLearningTarget([&p](double delta) { p.offsetLearningTarget(static_cast<float>(delta)); });
+    view.bindPresets([&p] { return p.capturePreset(); }, [this](const juce::String& state)
     {
-        return p.applyPreset(state);
+        const bool applied = processor.applyPreset(state);
+        if (applied) refreshLearningControls();
+        return applied;
+    });
+    view.bindSilenceSuggestion([this]
+    {
+        processor.acceptSilenceSuggestion();
+        refreshLearningControls();
+    }, [this]
+    {
+        processor.dismissSilenceSuggestion();
+        refreshLearningControls();
     });
     view.bindDspVersion([this](loudness::dsp::DspVersion version)
     {
@@ -82,7 +94,7 @@ LoudnessControlAudioProcessorEditor::LoudnessControlAudioProcessorEditor (Loudne
     learn.onClick = [this]
     {
         processor.setPregainLearningEnabled(view.getPregainLearningButton().getToggleState());
-        view.setPregainLearning(processor.isPregainLearningEnabled(), processor.getPregainLearningPreview());
+        refreshLearningControls();
     };
     addAndMakeVisible(view);
     setResizable(true, true);
@@ -120,10 +132,16 @@ void LoudnessControlAudioProcessorEditor::resized()
     view.setBounds(getLocalBounds());
 }
 
+void LoudnessControlAudioProcessorEditor::refreshLearningControls()
+{
+    view.setPregainLearning(processor.isPregainLearningEnabled(), processor.getPregainLearningPreview(),
+                            processor.getSilenceSuggestion());
+}
+
 void LoudnessControlAudioProcessorEditor::timerCallback()
 {
     view.setDeltaMonitoring(processor.isDeltaMonitoringEnabled());
-    view.setPregainLearning(processor.isPregainLearningEnabled(), processor.getPregainLearningPreview());
+    refreshLearningControls();
     view.setDspVersions(processor.getDspVersions());
     view.syncGuiPreferences();
    #if JUCE_WINDOWS || JUCE_MAC

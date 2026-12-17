@@ -42,6 +42,15 @@ juce::ValueTree toggleState(const loudness::parameters::ToggleSpec& spec, bool e
     node.setProperty("value", enabled ? 1.0f : 0.0f, nullptr);
     return node;
 }
+
+void commitParameter(juce::RangedAudioParameter& parameter, float plainValue)
+{
+    const float value = parameter.convertTo0to1(plainValue);
+    if (parameter.getValue() == value) return;
+    parameter.beginChangeGesture();
+    parameter.setValueNotifyingHost(value);
+    parameter.endChangeGesture();
+}
 }
 
 //==============================================================================
@@ -154,23 +163,31 @@ void LoudnessControlAudioProcessor::setPregainLearningEnabled(bool enabled)
     auto state = pregainLearning.load();
     if (state.enabled == enabled) return;
 
+    dismissSilenceSuggestion();
     if (enabled)
     {
         if (++state.session == 0) ++state.session;
         state.anchor = state.preview = unmeasured;
+        state.silence = loudness::dsp::SilenceLearner::noThreshold;
+        learningTargetOffset.store({ 0.0f, state.session });
     }
     else if (state.anchor != unmeasured)
     {
         using namespace loudness::parameters;
         auto& parameter = *parameters.getParameter(spec(DialId::pregain).id);
         const auto target = rawDials[static_cast<std::size_t>(DialId::target)]->load(std::memory_order_relaxed);
-        const float learned = loudness::dsp::PregainLearner::recommendation(target, state.anchor * 0.01f);
-        const float value = parameter.convertTo0to1(learned);
-        if (parameter.getValue() != value)
+        const float anchor = state.anchor * 0.01f;
+        const float learned = loudness::dsp::PregainLearner::recommendation(target, anchor);
+        commitParameter(parameter, learned);
+
+        const bool externalDetector = getParameterValues().sidechain && getChannelCountOfBus(true, 1) > 0;
+        if (!externalDetector && state.silence != loudness::dsp::SilenceLearner::noThreshold)
         {
-            parameter.beginChangeGesture();
-            parameter.setValueNotifyingHost(value);
-            parameter.endChangeGesture();
+            const float floor = spec(DialId::silence).minimum;
+            const float cutoff = std::ceil(static_cast<float>(state.silence) + learned);
+            const float supported = std::max(floor, cutoff);
+            if (supported - cutoff <= 4.0f && supported <= std::min(target, anchor + learned) - 12.0f)
+                silenceSuggestion.store(supported);
         }
     }
     // Publish the off state after writing the parameter, so the next audio
@@ -179,11 +196,37 @@ void LoudnessControlAudioProcessor::setPregainLearningEnabled(bool enabled)
     pregainLearning.store(state);
 }
 
+void LoudnessControlAudioProcessor::offsetLearningTarget(float delta) noexcept
+{
+    if (!isPregainLearningEnabled()) return;
+    auto offset = learningTargetOffset.load();
+    offset.db += delta;
+    learningTargetOffset.store(offset);
+}
+
 std::optional<double> LoudnessControlAudioProcessor::getPregainLearningPreview() const noexcept
 {
     const auto state = pregainLearning.load();
     if (state.enabled && state.preview != unmeasured) return state.preview * 0.01;
     return {};
+}
+
+std::optional<float> LoudnessControlAudioProcessor::getSilenceSuggestion() const noexcept
+{
+    const float value = silenceSuggestion.load();
+    if (std::isfinite(value)) return value;
+    return {};
+}
+
+void LoudnessControlAudioProcessor::acceptSilenceSuggestion()
+{
+    const float cutoff = silenceSuggestion.exchange(noSuggestion);
+    if (!std::isfinite(cutoff)) return;
+
+    using namespace loudness::parameters;
+    if (getParameterValues().sidechain && getChannelCountOfBus(true, 1) > 0) return;
+    commitParameter(*parameters.getParameter(spec(DialId::silence).id), cutoff);
+    commitParameter(*parameters.getParameter(spec(ToggleId::silenceEnabled).id), 100.0f);
 }
 
 const juce::String LoudnessControlAudioProcessor::getName() const
@@ -339,6 +382,7 @@ void LoudnessControlAudioProcessor::processAudio(juce::AudioBuffer<float>& buffe
     juce::ScopedNoDenormals noDenormals;
     updateTransport(buffer.getNumSamples());
     auto learning = pregainLearning.load();
+    const auto manualOffset = learning.enabled ? learningTargetOffset.load() : LearningTargetOffset {};
     const auto values = getParameterValues();
     auto main = getBusBuffer(buffer, false, 0);
     for (int ch = getMainBusNumInputChannels(); ch < main.getNumChannels(); ++ch)
@@ -356,7 +400,8 @@ void LoudnessControlAudioProcessor::processAudio(juce::AudioBuffer<float>& buffe
     }
     engine.process(main.getArrayOfWritePointers(), main.getNumChannels(), main.getNumSamples(),
                    values, historyQueue, bypassed, key, count, dspVersions.get().current,
-                   learning.enabled ? learning.session : 0);
+                   learning.enabled ? learning.session : 0,
+                   manualOffset.session == learning.session ? std::optional<float>{ manualOffset.db } : std::nullopt);
 
     const auto& learner = engine.getPregainLearner();
     if (learning.enabled && learning.session == learner.sessionId())
@@ -366,8 +411,9 @@ void LoudnessControlAudioProcessor::processAudio(juce::AudioBuffer<float>& buffe
         if (std::isfinite(anchor))
             progress.anchor = static_cast<std::int16_t>(std::lround(100.0f * std::clamp(anchor, -100.0f, 100.0f)));
         progress.preview = static_cast<std::int16_t>(std::lround(100.0f * learner.previewDb()));
+        progress.silence = learner.rawSilenceThreshold();
         // A block already in flight must not publish into a newer session.
-        if (progress.anchor != learning.anchor || progress.preview != learning.preview)
+        if (progress.anchor != learning.anchor || progress.preview != learning.preview || progress.silence != learning.silence)
             pregainLearning.compare_exchange_strong(learning, progress);
     }
 }
@@ -514,6 +560,7 @@ void LoudnessControlAudioProcessor::restoreState(juce::ValueTree saved, bool pre
         }
     }
     parameters.replaceState(saved);
+    dismissSilenceSuggestion();
     if (!preset)
     {
         using namespace loudness::dsp;

@@ -5,6 +5,7 @@
 #include "PeakLimiter.h"
 #include "OutputHistoryMeter.h"
 #include "PregainLearner.h"
+#include <optional>
 
 namespace loudness::dsp
 {
@@ -16,7 +17,7 @@ public:
 #endif
     void prepare(double newSampleRate, int newMaximumBlockSize, int newNumChannels);
     void reset() noexcept;
-    void playbackStarted() noexcept { leveller.playbackStarted(); }
+    void playbackStarted() noexcept { leveller.playbackStarted(); learner.breakSilenceSequence(); }
     // Previously queued audio continues through the delay after a transport edit.
     // Its meters belong to the preceding stream.
     void discardHistoryBeforeNow() noexcept
@@ -38,7 +39,8 @@ public:
     void process(float* const* audio, int channelCount, int samples, const parameters::Values&,
                  HistoryQueue&, bool bypassed = false,
                  const float* const* sidechain = nullptr, int sidechainChannels = 0,
-                 DspVersion version = latestDspVersion, std::uint16_t learningSession = 0) noexcept;
+                 DspVersion version = latestDspVersion, std::uint16_t learningSession = 0,
+                 std::optional<float> targetOffset = {}) noexcept;
 
     int getLatencySamples() const noexcept { return static_cast<int>(dryDelay.size()); }
     const PregainLearner& getPregainLearner() const noexcept { return learner; }
@@ -49,7 +51,7 @@ private:
     template <DspVersion version>
     void processVersion(float* const*, int samples, const parameters::Values&, HistoryQueue&,
                         bool bypassed, const float* const* sidechain, int sidechainChannels,
-                        std::uint16_t learningSession) noexcept;
+                        std::uint16_t learningSession, std::optional<float> targetOffset) noexcept;
 
     DspVersion activeVersion = latestDspVersion;
     OutputHistoryMeter outputMeter;

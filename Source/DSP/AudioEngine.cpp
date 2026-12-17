@@ -50,7 +50,7 @@ void AudioEngine::releaseResources() noexcept
 void AudioEngine::process(float* const* audio, int channelCount, int samples,
                           const parameters::Values& p, HistoryQueue& history, bool bypassed,
                           const float* const* sidechain, int sidechainChannels, DspVersion version,
-                          std::uint16_t learningSession) noexcept
+                          std::uint16_t learningSession, std::optional<float> targetOffset) noexcept
 {
     if (dryDelay.empty() || channelCount != channels || samples <= 0) return;
     if (!supports(version)) version = latestDspVersion;
@@ -63,7 +63,7 @@ void AudioEngine::process(float* const* audio, int channelCount, int samples,
     switch (version)
     {
         case DspVersion::v1_0:
-            processVersion<DspVersion::v1_0>(audio, samples, p, history, bypassed, sidechain, sidechainChannels, learningSession);
+            processVersion<DspVersion::v1_0>(audio, samples, p, history, bypassed, sidechain, sidechainChannels, learningSession, targetOffset);
             break;
         case DspVersion::none: break;
     }
@@ -73,7 +73,7 @@ template <DspVersion version>
 void AudioEngine::processVersion(float* const* audio, int samples, const parameters::Values& p,
                                  HistoryQueue& history, bool bypassed,
                                  const float* const* sidechain, int sidechainChannels,
-                                 std::uint16_t learningSession) noexcept
+                                 std::uint16_t learningSession, std::optional<float> targetOffset) noexcept
 {
     const int keys = p.sidechain && sidechain != nullptr && (sidechainChannels == 1 || sidechainChannels == 2)
                    ? sidechainChannels : 0;
@@ -93,6 +93,7 @@ void AudioEngine::processVersion(float* const* audio, int samples, const paramet
     {
         if (learner.sessionId() != learningSession)
             learner.begin(learningSession, firstBlock ? p.pregain : leveller.getPregainDb());
+        if (targetOffset) learner.followTargetOffset(*targetOffset);
         auto preview = p;
         preview.pregain = learner.previewDb();
         leveller.setParameters(preview, firstBlock, captureHistory);

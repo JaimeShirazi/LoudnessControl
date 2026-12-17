@@ -360,14 +360,21 @@ public:
     juce::Button& getSilenceLinkButton(){ return *silenceGroup.getRightButton(); }
     GroupBase::HeaderButton& getLimiterButton()    { return *limit.getRightButton(); }
     juce::Button& getPregainLearningButton()       { return *limit.getLeftButton(); }
-    void setPregainLearning(bool enabled, std::optional<double> preview)
+    void setPregainLearning(bool enabled, std::optional<double> preview, std::optional<float> suggestion)
     {
         auto& button = getPregainLearningButton();
         button.setToggleState(enabled, juce::dontSendNotification);
         pregain.setEnabled(!enabled);
         pregain.setDisplayOverride(preview);
-        learningOverlay.setActive(enabled, limit, button);
+        if (enabled) learningOverlay.showLearning(limit, button);
+        else learningOverlay.showSuggestion(suggestion, silenceGroup, getSilenceButton());
     }
+    void bindSilenceSuggestion(std::function<void()> accept, std::function<void()> dismiss)
+    {
+        learningOverlay.accept.onClick = std::move(accept);
+        learningOverlay.dismiss.onClick = std::move(dismiss);
+    }
+    void bindLearningTarget(std::function<void(double)> changed) { target.onUserValueChange = std::move(changed); }
     GroupBase::HeaderButton& getPowerButton()      { return *titleBar.getLeftButton(powerButtonIndex); }
     juce::Button& getDeltaButton()      { return *titleBar.getLeftButton(deltaButtonIndex); }
     void setDeltaMonitoring(bool enabled)
@@ -482,6 +489,7 @@ public:
                 if (group != nullptr) group->refreshLanguage();
             if (deviceMenu) deviceMenu->close();
             presets.refreshLanguage();
+            learningOverlay.refreshLanguage();
             settings.refreshLanguage();
             if (displayedDspVersions) settings.setDspVersions(*displayedDspVersions);
             titleBar.getRightButton(legacyButtonIndex)->setDescription(tr(text::legacyHelp));
@@ -622,7 +630,11 @@ public:
         silenceGroup.setBounds(right.removeFromTop(silenceGroup.getPreferredHeight()));
         right.removeFromTop(layout.gap);
         limit.setBounds(right.removeFromTop(limit.getPreferredHeight()));
-        if (learningOverlay.isVisible()) learningOverlay.positionAbove(limit, getPregainLearningButton());
+        if (learningOverlay.isVisible())
+        {
+            if (getPregainLearningButton().getToggleState()) learningOverlay.positionAbove(limit, getPregainLearningButton());
+            else learningOverlay.positionAbove(silenceGroup, getSilenceButton());
+        }
         if (presets.isVisible()) presets.setBounds(root.getLocalBounds());
         if (deviceMenu && deviceMenu->isVisible()) deviceMenu->setBounds(root.getLocalBounds());
         if (legacyOverlay.isVisible()) legacyOverlay.positionBy(*titleBar.getRightButton(legacyButtonIndex));
@@ -727,20 +739,43 @@ private:
         {
             setInterceptsMouseClicks(false, false);
             setAccessible(false);
+            addChildComponent(accept);
+            addChildComponent(dismiss);
+            accept.setColour(juce::TextButton::buttonColourId, colours::target);
+            accept.setColour(juce::TextButton::textColourOffId, juce::Colours::black);
+            dismiss.setColour(juce::TextButton::buttonColourId, colours::track);
+            dismiss.setColour(juce::TextButton::textColourOffId, colours::text);
+            refreshLanguage();
         }
 
-        void setActive(bool active, const juce::Component& panel, const juce::Component& button)
+        void refreshLanguage()
         {
-            if (active == isVisible()) return;
-            if (active)
-            {
-                positionAbove(panel, button);
-                started = juce::Time::getMillisecondCounterHiRes();
-                startTimerHz(30);
-            }
-            else stopTimer();
-            setVisible(active);
+            accept.setButtonText(tr(text::acceptSilence));
+            dismiss.setButtonText(tr(text::dismissSilence));
         }
+
+        void showLearning(const juce::Component& panel, const juce::Component& button)
+        {
+            if (isVisible() && !suggestion) return;
+            suggestion.reset();
+            setActionsVisible(false);
+            positionAbove(panel, button);
+            started = juce::Time::getMillisecondCounterHiRes();
+            startTimerHz(30);
+            setVisible(true);
+        }
+
+        void showSuggestion(std::optional<float> cutoff, const juce::Component& panel, const juce::Component& button)
+        {
+            if (isVisible() == cutoff.has_value() && cutoff == suggestion) return;
+            stopTimer();
+            suggestion = cutoff;
+            setActionsVisible(cutoff.has_value());
+            if (cutoff) positionAbove(panel, button);
+            setVisible(cutoff.has_value());
+        }
+
+        juce::TextButton accept, dismiss;
 
         void positionAbove(const juce::Component& panel, const juce::Component& button)
         {
@@ -748,9 +783,21 @@ private:
             const auto panelArea = parent.getLocalArea(&panel, panel.getLocalBounds());
             const auto buttonArea = parent.getLocalArea(&button, button.getLocalBounds());
             pointerX = static_cast<float>(buttonArea.getCentreX() - panelArea.getX());
-            const int height = boxHeight + pointerHeight;
+            const int height = getBoxHeight() + pointerHeight;
             setBounds(panelArea.getX(), buttonArea.getY() - height, panelArea.getWidth(), height);
             repaint();
+        }
+
+        void resized() override
+        {
+            if (!suggestion) return;
+            auto actions = getLocalBounds().removeFromTop(getBoxHeight()).reduced(padding);
+            actions.removeFromTop(headingHeight + lineHeight + 2 * sectionGap);
+            constexpr int gap = 6;
+            if (actions.getWidth() <= gap) return;
+            accept.setBounds(actions.removeFromLeft((actions.getWidth() - gap) / 2));
+            actions.removeFromLeft(gap);
+            dismiss.setBounds(actions);
         }
 
         void paint(juce::Graphics& g) override
@@ -764,16 +811,24 @@ private:
             g.setColour(colours::neutral.withAlpha(0.72f));
             g.strokePath(bubble, juce::PathStrokeType(1.0f));
 
-            auto content = getLocalBounds().removeFromTop(boxHeight).reduced(padding);
+            auto content = getLocalBounds().removeFromTop(getBoxHeight()).reduced(padding);
             const auto elapsed = juce::Time::getMillisecondCounterHiRes() - started;
-            const auto opacity = static_cast<float>(0.75 + 0.25 * std::cos(elapsed * juce::MathConstants<double>::twoPi / 1400.0));
+            const auto opacity = suggestion ? 1.0f
+                : static_cast<float>(0.75 + 0.25 * std::cos(elapsed * juce::MathConstants<double>::twoPi / 1400.0));
             g.setColour(colours::text.withAlpha(opacity));
             g.setFont(fonts.make(30.0f));
-            const auto heading = content.removeFromTop(headingHeight).translated(0, -4);
-            g.drawFittedText(tr(text::learningPregain), heading, juce::Justification::centredLeft, 1);
+            const auto heading = content.removeFromTop(headingHeight).translated(0, suggestion ? 0 : -4);
+            g.drawFittedText(tr(suggestion ? text::silenceFound : text::learningPregain), heading, juce::Justification::centredLeft, 1);
 
             g.setColour(colours::text);
             g.setFont(fonts.make(15.0f));
+            if (suggestion)
+            {
+                content.removeFromTop(sectionGap);
+                const auto message = tr(text::silenceSuggestion).replace("{threshold}", juce::String(static_cast<int>(*suggestion)));
+                g.drawFittedText(message, content.removeFromTop(lineHeight), juce::Justification::centredLeft, 1, 0.6f);
+                return;
+            }
             g.drawFittedText(tr(text::stopLearning), content.removeFromTop(lineHeight), juce::Justification::centredLeft, 1, 0.6f);
             g.setColour(colours::text.withAlpha(0.45f));
             const auto warning = juce::String("(") + tr(text::learningVolumeWarning) + ")";
@@ -781,14 +836,29 @@ private:
         }
 
     private:
+        void setActionsVisible(bool visible)
+        {
+            setInterceptsMouseClicks(false, visible);
+            setAccessible(visible);
+            accept.setVisible(visible);
+            dismiss.setVisible(visible);
+        }
+
         void timerCallback() override
         {
             if (isShowing()) repaint(getLocalBounds().removeFromTop(padding + headingHeight));
         }
 
         static constexpr int padding = 10, headingHeight = 30, lineHeight = 19, pointerHeight = 10;
-        static constexpr int boxHeight = 2 * padding + headingHeight + 2 * lineHeight;
+        static constexpr int sectionGap = 10, actionHeight = 24;
+
+        int getBoxHeight() const noexcept
+        {
+            return 2 * padding + headingHeight + lineHeight + (suggestion ? 2 * sectionGap + actionHeight : lineHeight);
+        }
+
         const Fonts& fonts;
+        std::optional<float> suggestion;
         double started = 0.0;
         float pointerX = 0.0f;
     };

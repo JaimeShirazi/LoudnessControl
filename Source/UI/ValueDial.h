@@ -169,6 +169,7 @@ public:
     }
 
     void setDefaultValue(double value) { setDoubleClickReturnValue(true, value); }
+    std::function<void(double)> onUserValueChange;
 
     // Keep the existing binding API; ValueDial is now itself the native Slider.
     juce::Slider& getSlider() { return *this; }
@@ -381,7 +382,7 @@ public:
                     + (lastPosition.y - e.position.y) * sensitivity / dragDistance);
         lastPosition = e.position;
         const auto value = dragRange ? dragRange->convertFrom0to1(dragAmount) : proportionOfLengthToValue(dragAmount);
-        setValue(juce::jmin(value, getUserMaximum()), juce::sendNotificationSync);
+        setUserValue(juce::jmin(value, getUserMaximum()));
 
         // Latch precision mode only after a drag actually changes the displayed value.
         if (!dragChangedValue && activeSource && *activeSource == e.source && drag
@@ -1703,7 +1704,15 @@ private:
     void applyUserValue(double value)
     {
         const ScopedDragNotification gesture(*this);
-        setValue(juce::jlimit(getMinimum(), getUserMaximum(), value), juce::sendNotificationSync);
+        setUserValue(juce::jlimit(getMinimum(), getUserMaximum(), value));
+    }
+
+    void setUserValue(double value)
+    {
+        const auto previous = getValue();
+        setValue(value, juce::sendNotificationSync);
+        const auto delta = getValue() - previous;
+        if (onUserValueChange && delta != 0.0) onUserValueChange(delta);
     }
 
     void cancelInteraction()

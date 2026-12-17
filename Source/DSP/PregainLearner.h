@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DspSupport.h"
+#include "SilenceLearner.h"
 #include "../Parameters.h"
 #include <cstdint>
 
@@ -21,21 +22,38 @@ public:
         meter = {};
         powers = {};
         filled = write = samples = 0;
-        sum = 0.0;
+        sum = firstHalf = 0.0;
+        breakSilenceSequence();
     }
 
     void begin(std::uint16_t id, float pregain) noexcept
     {
         session = id;
         preview = pregain;
+        previousOffset = 0.0f;
         count = 0.0;
         gate = floorLufs;
         histogram = {};
+        silence = {};
         restartWindow();
     }
 
     std::uint16_t sessionId() const noexcept { return session; }
     float previewDb() const noexcept { return preview; }
+    void breakSilenceSequence() noexcept
+    {
+        silence.breakSequence();
+        silenceWindowValid = false;
+    }
+
+    std::int8_t rawSilenceThreshold() const noexcept { return silence.rawThreshold(); }
+
+    void followTargetOffset(float offset) noexcept
+    {
+        constexpr auto limit = parameters::pregainWorkingLimit;
+        preview = std::clamp(preview + (offset - previousOffset), std::min(-limit, preview), std::max(limit, preview));
+        previousOffset = offset;
+    }
     float anchorLufs() const noexcept
     {
         return count > 0.0 ? anchor : std::numeric_limits<float>::quiet_NaN();
@@ -52,7 +70,15 @@ public:
               const parameters::Values& p, bool canRelyOnDownward) noexcept
     {
         sum += meter.power(input, channels, weighting);
-        if (++samples < windowSamples) return false;
+        if (++samples == windowSamples / 2)
+        {
+            firstHalf = sum;
+            if (silenceWindowValid) silence.push(lufs(firstHalf / samples));
+        }
+        if (samples < windowSamples) return false;
+
+        if (silenceWindowValid) silence.push(lufs((sum - firstHalf) / (windowSamples - windowSamples / 2)));
+        silenceWindowValid = true;
 
         const double recentPower = sum / windowSamples;
         powers[write] = recentPower;
@@ -126,12 +152,14 @@ private:
     }
 
     KWeighting meter;
+    SilenceLearner silence;
     std::array<double, 4> powers {};
     std::array<Bin, bins> histogram {};
-    double windowSeconds = 0.1, sum = 0.0, count = 0.0, gate = floorLufs;
-    float anchor = 0.0f, preview = 0.0f;
+    double windowSeconds = 0.1, sum = 0.0, firstHalf = 0.0, count = 0.0, gate = floorLufs;
+    float anchor = 0.0f, preview = 0.0f, previousOffset = 0.0f;
     std::size_t filled = 0, write = 0;
     int samples = 0, windowSamples = 1;
     std::uint16_t session = 0;
+    bool silenceWindowValid = false;
 };
 }

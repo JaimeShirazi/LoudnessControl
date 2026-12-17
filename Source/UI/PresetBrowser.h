@@ -58,12 +58,12 @@ private:
     using MenuMark = GroupBase::HeaderButton::MenuMark;
     struct FactoryPreset { const char* title; const char* xml; int size; };
     static inline const FactoryPreset factory[] {
-        { text::presetGentlePolish, BinaryData::GentlePolish_xml, BinaryData::GentlePolish_xmlSize },
-        { text::presetUnifyClips, BinaryData::UnifyClips_xml, BinaryData::UnifyClips_xmlSize },
-        { text::presetFullySmashed, BinaryData::FullySmashed_xml, BinaryData::FullySmashed_xmlSize },
+        { text::presetGentlePolish, BinaryData::Gentle_Polish_xml, BinaryData::Gentle_Polish_xmlSize },
+        { text::presetUnifyClips, BinaryData::Unify_Clips_xml, BinaryData::Unify_Clips_xmlSize },
+        { text::presetFullySmashed, BinaryData::Fully_Smashed_xml, BinaryData::Fully_Smashed_xmlSize },
         { text::presetSafeguard, BinaryData::Safeguard_xml, BinaryData::Safeguard_xmlSize },
         { text::presetBalancer, BinaryData::Balancer_xml, BinaryData::Balancer_xmlSize },
-        { text::presetBasicVoice, BinaryData::BasicVoice_xml, BinaryData::BasicVoice_xmlSize }
+        { text::presetBasicVoice, BinaryData::Basic_Voice_xml, BinaryData::Basic_Voice_xmlSize }
     };
 
     void show()

@@ -27,6 +27,7 @@ public:
 
 private:
     void timerCallback() override;
+    void refreshLearningControls();
     LoudnessControlAudioProcessor& processor;
     loudness::ui::LoudnessEditorView view;
 
