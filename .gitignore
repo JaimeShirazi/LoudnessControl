@@ -3,6 +3,9 @@
 /out/
 /cmake-build-*/
 
+# Local PACE signing credentials and temporary writes
+/Signing/Config.secure.*
+
 # Legacy Projucer output; safe to remove after migration
 /Builds/
 /JuceLibraryCode/

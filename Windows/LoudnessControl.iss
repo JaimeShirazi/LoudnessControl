@@ -1,4 +1,10 @@
-#define AaxLabel "Unsigned AAX (developer builds only)"
+#ifdef SignedAaxRoot
+  #define AaxLabel "AAX"
+  #define AaxPayloadRoot SignedAaxRoot
+#else
+  #define AaxLabel "Unsigned AAX (requires developer build)"
+  #define AaxPayloadRoot PayloadRoot + "\AAX"
+#endif
 
 [Setup]
 AppId=com.JaimeShirazi.LoudnessControl
@@ -41,8 +47,8 @@ Name: "{code:AaxDir}\LoudnessControl.aaxplugin"; Components: aax; Attribs: syste
 [Files]
 Source: "{#PayloadRoot}\VST3\LoudnessControl.vst3\*"; DestDir: "{code:Vst3Dir}\LoudnessControl.vst3"; Components: vst3; Excludes: "\desktop.ini"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#PayloadRoot}\VST3\LoudnessControl.vst3\desktop.ini"; DestDir: "{code:Vst3Dir}\LoudnessControl.vst3"; Components: vst3; Attribs: hidden system; Flags: ignoreversion
-Source: "{#PayloadRoot}\AAX\LoudnessControl.aaxplugin\*"; DestDir: "{code:AaxDir}\LoudnessControl.aaxplugin"; Components: aax; Excludes: "\desktop.ini"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#PayloadRoot}\AAX\LoudnessControl.aaxplugin\desktop.ini"; DestDir: "{code:AaxDir}\LoudnessControl.aaxplugin"; Components: aax; Attribs: hidden system; Flags: ignoreversion
+Source: "{#AaxPayloadRoot}\LoudnessControl.aaxplugin\*"; DestDir: "{code:AaxDir}\LoudnessControl.aaxplugin"; Components: aax; Excludes: "\desktop.ini"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#AaxPayloadRoot}\LoudnessControl.aaxplugin\desktop.ini"; DestDir: "{code:AaxDir}\LoudnessControl.aaxplugin"; Components: aax; Attribs: hidden system; Flags: ignoreversion
 Source: "{#PayloadRoot}\Standalone\LoudnessControl.exe"; DestDir: "{code:StandaloneDir}"; Components: standalone; Flags: ignoreversion
 Source: "{#NoticesFile}"; DestDir: "{app}"; Flags: ignoreversion
 
