@@ -24,4 +24,4 @@ Keep placeholders such as `{version}`, `{control}` and `{email}` intact. You can
 
 - `systemLocales` lists comma-separated system locale aliases, if needed. **Same as system** tries the full display locale and then progressively shorter tags. It uses English if nothing matches.
 - `wrapByCharacter=true` lets help text wrap between characters for languages that do not use spaces between words.
-- `font` is used by the existing Japanese and Simplified Chinese catalogs to select their bundled fallback font. Other languages can rely on system font fallback. The [build regenerates font subsets](../../README.md#embedded-fonts) from the catalogs whenever the language files change.
+- `font` is used by the existing Japanese and Simplified Chinese catalogs to select their bundled fallback font. Other languages can rely on system font fallback. The [build regenerates font subsets](../../README.md#languages) from the catalogs whenever the language files change.

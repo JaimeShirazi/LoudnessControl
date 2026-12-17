@@ -1,1 +1,0 @@
-$PACEProductName = "Loudness Control"

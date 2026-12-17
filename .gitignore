@@ -1,3 +1,6 @@
+# Local archive for retired project material
+/Unused/
+
 # Generated build trees (all CMake presets use /build/)
 /build/
 /out/

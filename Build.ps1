@@ -380,7 +380,6 @@ try {
             'DSPTests/LoudnessControlCLI.cpp', 'JUCE/CMakeLists.txt', 'JUCE/LICENSE.md', 'JUCE/JUCE.spdx.json',
             'JUCE/modules', 'JUCE/extras/Build',
             'ThirdParty/HarfBuzz/src', 'ThirdParty/HarfBuzz/COPYING')
-        $sourceFiles += @(Get-ChildItem -LiteralPath 'DSPTests' -File -Filter '*.h' | ForEach-Object { "DSPTests/$($_.Name)" })
         Invoke-Checked cmake (@('-E', 'tar', 'cf', (Join-Path $pending $sourceArchive), '--format=zip', '--') + $sourceFiles)
 
         Set-BuildStage 6 'Compiling the Windows installer'

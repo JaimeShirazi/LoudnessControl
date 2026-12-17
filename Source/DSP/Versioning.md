@@ -15,10 +15,4 @@ The immediately previous selection is kept in the processor for the live instanc
 
 DSP 1-0 now runs the processing formerly shipped as 1-1. Sessions saved with the retired 1-1 ID use the existing fallback to the latest bundled DSP.
 
-A persistent estimate sets the Tonal baseline. A bounded short-term correction follows changing spectral evidence, and local transient cuts can deepen that correction. Compressor Speed 0–100% spans the intended Stabilizer Shape timing range of 20–80%. Tonal strength stays out of the timing law.
-
-Frequency smoothing spans 70–100% on the internal scale. It starts at 100% and subtracts up to 14 points for Speed, nine for Tonal and seven for its interaction with regular compression. These values control the width of a symmetric smoother on the half-octave grid and approximate a broader correction range. The latest settled compressor gain selects the cut or lift Speed when split controls are enabled. A short follow smooths the handoff, with the mean Speed as the neutral fallback. Spatial follows the same split timing.
-
-The persistent spectrum takes less evidence from strong onsets and limits how quickly a competing hit can erase other bands from the profile. Fast correction attenuates supported excess and releases toward the established curve. Lifts come from the persistent profile, with a soft knee on large body boosts. Loudness trim follows a longer paired dry/wet estimate with faster attenuation on source rises. A source-relative crest check uses the buffered audio to reduce excess insertion at large peaks. The configured limiter and transport latency are independent of that check. [Transient and pad comparison](../../DSPTests/TonalStabilityValidation.md)
-
-The CLI accepts `--dsp-version 1-0`. The `eq-4k-db` and `eq-11k-db` taps show the smoothed request, including the transient response, ahead of the existing bell fit.
+Select this version in the CLI with `--dsp-version 1-0`.

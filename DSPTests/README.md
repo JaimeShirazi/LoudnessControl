@@ -19,7 +19,7 @@ $cli = ".\build\cmake\windows\DSPTests\Release\LoudnessControlCLI.exe"
     --silence-enabled false --limiter-enabled false --tonal-expansion false
 ```
 
-Pass each option and value as separate arguments. Quote paths containing spaces. Parameter names use the plugin IDs in kebab-case. Use plain numbers in the units shown by `--help`, booleans as `true` or `false` (or `1` or `0`), and `shared` or `-1` for an inherited directional speed. Omitted parameters use plugin defaults, including link settings. Wet Mix, Limit, BWE and Silence take 0�100 percentages. The former toggles still accept `true` and `false` as endpoints. The legacy `--dry-mix` CLI option sets the complement of `--wet-mix`.
+Pass each option and value as separate arguments. Quote paths containing spaces. Parameter names use the plugin IDs in kebab-case. Use plain numbers in the units shown by `--help`, booleans as `true` or `false` (or `1` or `0`), and `shared` or `-1` for an inherited directional speed. Omitted parameters use plugin defaults, including link settings. Wet Mix, Limit, BWE and Silence take 0–100 percentages. The former toggles still accept `true` and `false` as endpoints. The legacy `--dry-mix` CLI option sets the complement of `--wet-mix`.
 
 An external key requires `--sidechain true --sidechain-input "path/to/key.wav"`. The key can be mono or stereo and must match the input sample rate and frame count. Use `--delta-monitoring true` to render the plugin's delta audition. The default block size is 512 frames. A successful render is silent and returns 0. Argument errors return 2, and file or processing errors return 1.
 
@@ -53,7 +53,7 @@ $neutral = @('--tonal-expansion','false','--tonal-balance','0','--upward','0','-
 
 `pitch-pilot` follows the selected pitch at its original frequency using a sine and an envelope derived from the attributed partials. It is centred for audition. `pitch-partials` resynthesises the observed partials with their channel amplitudes and propagated phases. It is an audition of attribution, rather than a separated stem. Both taps use native-level evidence by default. Apply the same fixed trim across listening examples with `--pitch-gain-db` and use `--pitch-track 2` to hear the next-lowest track where available. The WAVs preserve acquisition delay and float headroom.
 
-`--pitch-trace` writes newline-delimited JSON with the decision sample, phase reference sample, track IDs, states, confidence, octave risk, partial attribution and representative competing hypotheses. Use it alone to write the regular audio output plus the trace. [Tracker interface and Phase 2 checkpoint](PitchExtraction.md)
+`--pitch-trace` writes newline-delimited JSON with the decision sample, phase reference sample, track IDs, states, confidence, octave risk, partial attribution and representative competing hypotheses. Use it alone to write the regular audio output plus the trace.
 
 ## Local analysis
 
@@ -69,14 +69,14 @@ $python = ".venv/Scripts/python.exe"
 With Python 3.12 already installed, the equivalent setup is `py -3.12 -m venv .venv` followed by `& ".venv/Scripts/python.exe" -m pip install -r requirements.lock`. Use `.venv/bin/python` on macOS or Linux.
 
 ```powershell
-& $python analyse.py delta --batch FullSpectralIndependenceFullSpeed_1
+& $python analyse.py delta --batch Example
 & $python analyse.py delta --reference
 & $python analyse.py delta --reference --verify --detail
 & $python analyse.py raw --include "voice_*.wav"
-& $python analyse.py reference --category TonalExpansion
-& $python analyse.py result --batch FullSpectralIndependenceFullSpeed_1
-& $python analyse.py compare --batch FullSpectralIndependenceFullSpeed_1 --category TonalBalance
-& $python analyse.py reference --category TonalBalance --include voice_masc_1.wav --time 5.80 5.95 --save-detail
+& $python analyse.py reference --category BandwidthExtension
+& $python analyse.py result --batch Example
+& $python analyse.py compare --batch Example --category SpectralIndependence
+& $python analyse.py reference --category SpectralIndependence --include voice_masc_1.wav --time 5.80 5.95 --save-detail
 ```
 
 Repeat `--include`, `--exclude`, `--hold-out` or `--domain` to add selectors. Include and exclude match case-insensitive filename globs. Use separate runs to group recordings by different globs. Held-out files have their own aggregate. Times are in seconds on the source timeline. `--detail` includes full per-recording summaries in JSON. `--save-detail` saves transformation CSV and SVG diagnostics under `Analysis/`. Copy or rename those outputs to keep multiple views of the same recording.
@@ -85,7 +85,7 @@ Repeat `--include`, `--exclude`, `--hold-out` or `--domain` to add selectors. In
 
 Generated difference WAVs are 32-bit float **processed minus raw**. At 0 dB Pregain, this also reconstructs the production Delta audition once its fade settles. With Pregain applied, the audition subtracts a reference that includes the same input trim and wet/dry blend. The plugin's fade and export quantisation can affect comparisons. `delta` generates missing files and verifies existing ones. Use `--verify` for read-only checking or `--regenerate` to explicitly replace existing deltas.
 
-Pairing uses the original filename and requires identical sample rates, channel counts and frame counts. Several waveform anchors check for suspected shifts within ±100 ms. Periodic or heavily processed material can be ambiguous. After checking externally, use `--allow-uncertain` for inconclusive anchors. Suspected shifts and format mismatches still block subtraction. The existing `FullSpectralIndependenceFullSpeed_1/voice_masc_1` exports are one frame shorter than Raw even though the shared samples verify at −89.48 dBFS RMS. The curated `TonalBalance/voice_masc_1_delta.wav` is inconsistent with both polarities against the corresponding files, with a best residual of −35.49 dBFS RMS. Both sets are preserved.
+Pairing uses the original filename and requires identical sample rates, channel counts and frame counts. Several waveform anchors check for suspected shifts within ±100 ms. Periodic or heavily processed material can be ambiguous. After checking externally, use `--allow-uncertain` for inconclusive anchors. Suspected shifts and format mismatches still block subtraction.
 
 ### Reading the report
 
@@ -105,16 +105,16 @@ Set up the Python environment above and make CMake and the existing Visual Studi
 ```powershell
 $spectral = @{ speed=100; 'tonal-balance'=100; upward=0; downward=0
                'silence-enabled'=$false; 'limiter-enabled'=$false; 'tonal-expansion'=$false }
-.\DSPTests\Test.ps1 -Name SpectralTest_1 -Reference TonalBalance -Parameters $spectral
+.\DSPTests\Test.ps1 -Name SpectralTest_1 -Reference SpectralIndependence -Parameters $spectral -Include 'voice_masc_1.wav'
 
 # Select recordings, exclude a match and report held-out recordings separately.
-.\DSPTests\Test.ps1 -Name Voices_1 -Reference TonalBalance -Parameters $spectral `
+.\DSPTests\Test.ps1 -Name Voices_1 -Parameters $spectral `
     -Include 'voice_*.wav' -Exclude 'voice_crowd*' -HoldOut 'voice_fem_*.wav'
 
 # Compare Tonal Expansion on brass.
 $extension = $spectral.Clone()
 $extension['tonal-expansion'] = $true
-.\DSPTests\Test.ps1 -Name Extension_1 -Reference TonalExpansion -Parameters $extension -Include '*brass.wav'
+.\DSPTests\Test.ps1 -Name Extension_1 -Reference BandwidthExtension -Parameters $extension -Include '*brass.wav'
 
 # Analyse a batch with production defaults and no reference category.
 .\DSPTests\Test.ps1 -Name Defaults_1
@@ -125,21 +125,3 @@ $extension['tonal-expansion'] = $true
 The runner configures CMake if the Windows build cache is absent, then incrementally builds the explicit CLI target. Each batch saves `manifest.json` with the CLI SHA-256, supplied parameters, selectors, render outcomes and stage exit codes. `analysis.json`, `result-deltas.json` and `reference-deltas.json` contain the Python summaries. Native diagnostics are retained in the manifest or stage logs. Use `-Overwrite` to archive the previous batch in a sibling `<name>.previous-…` directory and start a fresh batch with the requested name.
 
 Reference delta problems are reported as warnings and existing reference deltas are verified without replacement. A build failure stops the run before it creates or archives a batch. Recording or Result analysis failures return a nonzero exit code, with successful renders retained. Use the targeted `analyse.py` commands for frame-level CSV and SVG output.
-
-## Source-derived bass auditions
-
-The CLI's standalone `bass` command renders manual rectification, adaptive rectification, selective differences and band-limited octave-down audio directly from Raw recordings. See [Phase 2B commands, listening order and controlled results](BassPrototypes.md).
-
-Phase 2C adds `--mode adaptive-revised` with selectable pre/post suppression, tonal and estimated percussive monitors, and optional evidence CSV. See [Phase 2C commands, listening order and controlled results](AdaptiveBass.md).
-
-The percussive comparison adds `--mode percussion-resonator` and `--mode percussion-nonlinear`, plus the estimated donor and combined bass auditions. The regular twelve-recording collection includes `voice_masc_2`, `voice_masc_3`, `music_1`, `music_7` and `music_8`. [Percussive CLI and listening files](PercussiveBass.md)
-
-The autonomous session adds `adaptive-closeout`, `treble-saturation`, `treble-detail` and `combined` diagnostic modes. The uniform batch runner is `compare_bandwidth.py`. [Current candidates, CLI commands and listening batches](BWE_AutonomousSession.md)
-
-The [generic treble prototype](ProfileTreble.md) compares `treble-lift` and `treble-extend` on the original recordings, deliberately restricted bandwidth and a brass–strings mixture. Build the CLI and run `compare_bandwidth.py treble-profile` to reproduce the audio.
-
-The standalone `mixer` command combines the accepted harmonic bass, percussive resonator and Lift before production SI. See the [mixer settings and CLI](AdaptiveExtensionMixer.md) and the [four-corner listening batch](Result/BWE_AdaptiveMixer/README.md).
-
-## Limiter auditions
-
-See [limiter response, before/after renders and IRC 2 comparisons](LimiterReferences.md) for the Speed mapping, matched input levels and listening examples.
