@@ -193,6 +193,26 @@ private:
             for (auto& band : *bands) band.path.clear();
         for (auto* trace : { &audibleLine, &upwardLine, &downwardLine, &limiterLine, &quietCutLine, &quietLiftLine,
                              &tonalCutLine, &tonalLiftLine, &bandwidthCutLine, &bandwidthLiftLine }) trace->clear();
+        const auto silenceColour = colours::display(colours::silence);
+        juce::ColourGradient audibleGradient;
+        auto previousColour = colours::trace;
+        double previousPosition = 0.0, lastStopPosition = 0.0;
+        const auto addAudibleColour = [&](float x, float silenceMix)
+        {
+            const auto colour = colours::trace.interpolatedWith(silenceColour, silenceMix);
+            const double position = std::clamp((static_cast<double>(x)-plot.getX())/plot.getWidth(), 0.0, 1.0);
+            if (audibleLine.started && colour != previousColour)
+            {
+                if (audibleGradient.getNumColours() == 0)
+                    audibleGradient = juce::ColourGradient::horizontal(previousColour, plot.getX(), colour, plot.getRight());
+                // Keep both ends of a flat run so the gradient changes only where the mix does.
+                if (previousPosition > lastStopPosition) audibleGradient.addColour(previousPosition, previousColour);
+                if (position < 1.0) audibleGradient.addColour(position, colour);
+                lastStopPosition = position;
+            }
+            previousColour = colour;
+            previousPosition = position;
+        };
         const float top = plot.getY() + 1.0f, bottom = plot.getBottom() - 1.0f;
         history::visibleSegments(timeline.samples, timeline.clock.time, timeline.duration(), [&](const auto& a, const auto& b, float reduction)
         {
@@ -202,8 +222,13 @@ private:
             auto& downwardArea = downwardAreas[mode];
             auto& limiterArea = limiterAreas[mode];
             if (!b.deltaMonitoring)
-                audibleLine.add({ left, juce::jlimit(top, bottom, yForLUFS(a.output)) },
-                            { right, juce::jlimit(top, bottom, yForLUFS(b.output)) });
+            {
+                const juce::Point<float> start { left, juce::jlimit(top, bottom, yForLUFS(a.output)) };
+                const juce::Point<float> end { right, juce::jlimit(top, bottom, yForLUFS(b.output)) };
+                if (!audibleLine.started || audibleLine.end != start) addAudibleColour(left, a.silenceMix);
+                audibleLine.add(start, end);
+                addAudibleColour(right, b.silenceMix);
+            }
 
             // Stack the limiter band against the compression band at the
             // pre-limit tap. Both loudness measurements use the same window.
@@ -301,7 +326,13 @@ private:
         stroke(g, bandwidthLiftLine.path, colours::bandwidth);
         if (audibleLine.started)
         {
-            g.setColour(colours::trace);
+            if (audibleGradient.getNumColours() == 0)
+                g.setColour(previousColour);
+            else
+            {
+                audibleGradient.setColour(audibleGradient.getNumColours()-1, previousColour);
+                g.setGradientFill(audibleGradient);
+            }
             g.strokePath(audibleLine.path, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved,
                                                                juce::PathStrokeType::rounded));
         }
