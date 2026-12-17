@@ -42,17 +42,7 @@ Typical uses include the following.
 | macOS (Intel and Apple Silicon) | VST3, AUv2, Standalone with AUv3, AAX | Planned |
 | iPadOS 16 or later | Standalone app with AUv3 | Planned for the App Store, with a small one-time price to help cover the annual developer fee |
 
-On Windows, use [Build.ps1](Build.ps1) to build an installer. Ensure you have all the required dependencies, and building AAX yourself requires you obtain your own PACE signing license.
-
-### Embedded fonts
-
-Normal builds use the checked-in font subsets. When adding Japanese or Simplified Chinese UI text, regenerate them from the repository root with Python 3.10 or newer and `fonttools==4.63.0` installed in that Python environment.
-
-```sh
-python Resources/Fonts/subset_fonts.py
-```
-
-The script reads the translations and native language names from `Resources/Languages`. Include the updated files in `Resources/Fonts/Subsets` with Japanese or Simplified Chinese translation changes that require new glyphs. To regenerate automatically during CMake builds, configure with `-DLOUDNESS_REGENERATE_FONT_SUBSETS=ON`. That option writes to the build directory and uses the Python interpreter selected by CMake.
+To build the plugin yourself on Windows, run [Build.ps1](Build.ps1). PACE signing requires a PACE signing licence. Building the installer requires Inno Setup.
 
 ## Licensing
 
@@ -75,6 +65,8 @@ The following languages are machine-translated.
 - 简体中文 (Simplified Chinese)
 
 You don't have to edit code to contribute more languages! Once contributing is opened up for this project, if you know how to make pull requests, see the [translation guide](Resources/Languages/README.md) to contribute improvements or additional languages.
+
+The fonts used by the plugin are automatically stripped to remove unused characters (besides common english ones for changelogs). This is possible because all the text is defined in lang files and can be analysed when building. If introducing a new language with characters that aren't present in any of the [source fonts](Resources/Fonts/), a new font compatible with this project's licensing requirements will need to be added.
 
 ## AI Use
 

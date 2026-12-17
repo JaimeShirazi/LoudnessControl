@@ -1,0 +1,7 @@
+# Original font | Embedded family | Embedded style | Text to retain
+Baumans/Baumans-Regular.ttf|Loudness UI Text|Regular|regular
+M_PLUS_1/MPLUS1-Medium.ttf|Loudness UI Japanese|Regular|language
+Noto_Sans_SC/NotoSansSC-Medium.ttf|Loudness UI Chinese|Regular|language
+Syncopate/Syncopate-Bold.ttf|Loudness UI Heading|Bold|heading
+Syncopate/Syncopate-Regular.ttf|Loudness UI Heading|Regular|heading
+Major_Mono_Display/MajorMonoDisplay-Regular.ttf|Loudness UI Version|Regular|version

@@ -1,3 +1,6 @@
 [submodule "JUCE"]
 	path = JUCE
 	url = https://github.com/juce-framework/JUCE.git
+[submodule "HarfBuzz"]
+	path = ThirdParty/HarfBuzz
+	url = https://github.com/harfbuzz/harfbuzz.git

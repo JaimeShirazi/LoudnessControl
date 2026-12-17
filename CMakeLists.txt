@@ -70,13 +70,14 @@ if(NOT _microphone_permission)
     message(FATAL_ERROR "Resources/Languages/en.lang must define ui.microphonePermission.")
 endif()
 string(REGEX REPLACE "^ui[.]microphonePermission=" "" _microphone_permission "${_microphone_permission}")
+set(_manufacturer_email "jaimeshiraziinquiries@gmail.com")
 
 juce_add_plugin(LoudnessControl
     VERSION ${PROJECT_VERSION}
     ${_ipados_args}
     COMPANY_NAME "Jaime Shirazi"
     COMPANY_WEBSITE "https://jaimeshirazi.com"
-    COMPANY_EMAIL "jaimeshiraziinquiries@gmail.com"
+    COMPANY_EMAIL "${_manufacturer_email}"
     PRODUCT_NAME "${_product_name}"
     PLUGIN_NAME "Loudness Control"
     DESCRIPTION "Loudness Control"
@@ -164,39 +165,24 @@ target_sources(LoudnessControl PRIVATE ${LOUDNESS_SOURCES})
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/Source" PREFIX Source FILES ${LOUDNESS_SOURCES})
 
 set(_font_dir "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Fonts")
-set(_font_sources
-    M_PLUS_1/MPLUS1-Medium.ttf
-    Noto_Sans_SC/NotoSansSC-Medium.ttf
-    Syncopate/Syncopate-Bold.ttf
-    Syncopate/Syncopate-Regular.ttf
-    Major_Mono_Display/MajorMonoDisplay-Regular.ttf
-)
-option(LOUDNESS_REGENERATE_FONT_SUBSETS "Regenerate embedded font subsets with Python and FontTools" OFF)
-set(_font_subset_dir "${_font_dir}/Subsets")
-if(LOUDNESS_REGENERATE_FONT_SUBSETS)
-    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
-    set(_font_subset_dir "${CMAKE_CURRENT_BINARY_DIR}/FontSubsets")
-endif()
-foreach(_font IN LISTS _font_sources)
+set(_font_subset_dir "${CMAKE_CURRENT_BINARY_DIR}/FontSubsets")
+set(_font_definitions "${_font_dir}/subsets.txt")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_font_definitions}")
+file(STRINGS "${_font_definitions}" _font_rows REGEX "^[^#].*[|]")
+foreach(_row IN LISTS _font_rows)
+    string(REGEX REPLACE "[|].*$" "" _font "${_row}")
     get_filename_component(_font_name "${_font}" NAME)
+    list(APPEND _font_sources "${_font_dir}/${_font}")
     list(APPEND _font_subsets "${_font_subset_dir}/${_font_name}")
 endforeach()
-if(LOUDNESS_REGENERATE_FONT_SUBSETS)
-    list(TRANSFORM _font_sources PREPEND "${_font_dir}/")
-    add_custom_command(OUTPUT ${_font_subsets}
-        COMMAND "${Python3_EXECUTABLE}" "${_font_dir}/subset_fonts.py" --output-dir "${_font_subset_dir}"
-        DEPENDS "${_font_dir}/subset_fonts.py" "${_font_dir}/Baumans/Baumans-Regular.ttf"
-                ${_language_files} ${_font_sources}
-        VERBATIM
-    )
-endif()
+
+include(cmake/FontSubset/Generate.cmake)
 
 # Preserve the BinaryData namespace and all licence resources.
 juce_add_binary_data(LoudnessControlResources
     NAMESPACE BinaryData
     HEADER_NAME BinaryData.h
     SOURCES
-        Resources/Fonts/Baumans/Baumans-Regular.ttf
         Resources/Fonts/Baumans/OFL.txt
         Resources/Fonts/Major_Mono_Display/OFL.txt
         Resources/Fonts/Syncopate/LICENSE.txt
