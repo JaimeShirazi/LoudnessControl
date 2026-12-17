@@ -99,10 +99,10 @@ struct Fonts
        #if JUCE_MAJOR_VERSION >= 8
         auto options = face != nullptr ? juce::FontOptions(face).withHeight(height)
                                        : juce::FontOptions(height, juce::Font::plain);
-        if (style == Style::regular || style == Style::numeric)
+        if (const auto* option = languageOption(language))
         {
-            const auto fallback = language == UiLanguage::japanese ? languageFaces->japanese
-                : language == UiLanguage::simplifiedChinese ? languageFaces->simplifiedChinese : nullptr;
+            const auto fallback = option->font == "MPLUS1-Medium.ttf" ? languageFaces->japanese
+                : option->font == "NotoSansSC-Medium.ttf" ? languageFaces->simplifiedChinese : nullptr;
             if (fallback != nullptr)
                 options = options.withFallbacks({ fallback->getName() });
         }
@@ -119,11 +119,17 @@ struct Fonts
 class EditorLookAndFeel final : public juce::LookAndFeel_V4
 {
 public:
+    static constexpr auto versionMenuId = "dspVersionMenu";
+    static constexpr auto languageMenuId = "languageMenu";
+
     explicit EditorLookAndFeel(const Fonts& f) : fonts(f) {}
     juce::Font getTextButtonFont(juce::TextButton&, int) override { return fonts.make(17.0f); }
     juce::Font getComboBoxFont(juce::ComboBox& box) override
     {
-        return box.getName() == tr(text::dspVersion) ? versionFont() : fonts.make(16.0f);
+        if (box.getComponentID() == versionMenuId) return versionFont();
+        if (box.getComponentID() == languageMenuId && languageOption(static_cast<UiLanguage>(box.getSelectedId())) != nullptr)
+            return fonts.make(16.0f, Fonts::Style::regular, static_cast<UiLanguage>(box.getSelectedId()));
+        return fonts.make(16.0f);
     }
     juce::Font getAlertWindowTitleFont() override { return fonts.make(19.0f); }
     juce::Font getAlertWindowMessageFont() override { return fonts.make(16.0f); }
@@ -138,14 +144,12 @@ public:
                                       bool highlighted, const juce::PopupMenu::Item& item,
                                       const juce::PopupMenu::Options& options) override
     {
-        // Both native names must render even when the surrounding menu is Latin.
+        // Render each native name with its own fallback font.
         UiLanguage language = UiLanguage::system;
         const auto* combo = dynamic_cast<juce::ComboBox*>(options.getTargetComponent());
-        const juce::ScopedValueSetter<bool> useVersionFont(versionMenu, combo != nullptr && combo->getName() == tr(text::dspVersion));
-        if (combo != nullptr && !versionMenu)
-            for (const auto& option : languageOptions)
-                if (item.itemID == static_cast<int>(option.id) && item.text == juce::String::fromUTF8(option.nativeName))
-                    language = option.id;
+        const juce::ScopedValueSetter<bool> useVersionFont(versionMenu, combo != nullptr && combo->getComponentID() == versionMenuId);
+        if (combo != nullptr && combo->getComponentID() == languageMenuId && languageOption(static_cast<UiLanguage>(item.itemID)) != nullptr)
+            language = static_cast<UiLanguage>(item.itemID);
         const juce::ScopedValueSetter<UiLanguage> useItemLanguage(menuLanguage, language);
         LookAndFeel_V4::drawPopupMenuItemWithOptions(g, area, highlighted, item, options);
     }

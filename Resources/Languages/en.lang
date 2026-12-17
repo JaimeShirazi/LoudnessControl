@@ -1,0 +1,332 @@
+# Loudness Control text. See README.md for editing instructions.
+name=English
+systemLocales=zh-Hant, zh-TW, zh-HK, zh-MO
+
+# Desired programme loudness, measured in LUFS.
+ui.target=Target
+# Tracking rate for the leveller and adaptive spectral EQ.
+ui.speed=Speed
+# Amount of gain reduction on loud passages.
+ui.downward=Downward
+# Amount of lift on quiet passages above the quiet-region threshold.
+ui.upward=Upward
+# Boundary for quiet-region processing.
+ui.threshold=Threshold
+# Input trim ahead of the spectral and dynamics stages.
+ui.pregain=Pregain
+# The limiter's peak ceiling in dB.
+ui.limit=Limit
+# Signed quiet-region control. The readout shows boost in LU or attenuation in percent.
+ui.quietGain=Gain
+# Group heading above both compression directions.
+ui.compress=Compression
+# Strength of automatic stereo-image correction.
+ui.spatial=Spatial
+# Strength of automatic tonal correction.
+ui.tonal=Tonal
+# Group heading over Target and Speed.
+ui.algorithm=Algorithm
+# Group heading over the stereo and tonal controls.
+ui.balance=Balance
+# Very quiet material can still contain audio.
+ui.silence=Silence
+# Group containing the input trim and output ceiling.
+ui.io=I/O
+# Accessible name of the cut half of the split speed dial.
+ui.downwardSpeed=Downward speed
+# Accessible name of the lift half of the split speed dial.
+ui.upwardSpeed=Upward speed
+# Power button. A click selects dry or processed audio.
+ui.enableAudio=Enable Loudness Control
+# Auditions the final output minus the latency-aligned dry input.
+ui.delta=Delta
+# Indicator and shortcut back to the newest DSP.
+ui.legacyMode=Legacy DSP
+# Arms the editor's pointer, touch and keyboard help.
+ui.showTooltips=Show tooltips
+# Opens the in-editor preferences panel.
+ui.settings=Settings
+# Badge appears for a newer release containing this wrapper format.
+ui.updateAvailable=Update available
+# Opens that release on GitHub for manual installation.
+ui.update=Update
+ui.clickToUpdate=Click to update
+ui.newVersionFormat=New Version: {version}
+# Requests consent for recurring desktop update checks.
+ui.promptForUpdates=Check GitHub for updates automatically? This can be changed later in settings.
+# Saves consent and starts a check.
+ui.enableUpdates=Yes
+# Leaves checks manual until automatic checks are enabled in Settings.
+ui.skipUpdates=No
+# Checkbox controlling recurring GitHub checks.
+ui.automaticUpdates=Automatic checks on GitHub
+# Starts a single update check.
+ui.checkNow=Check now
+# Status while the GitHub request is in flight.
+ui.checkingUpdates=Checking GitHub...
+# The check completed without a newer installer for this format.
+ui.noUpdate=No newer installer for this format.
+# The check failed. Its cause is unspecified.
+ui.checkFailed=Could not check GitHub.
+# The service needs time before another check.
+ui.retryUpdate=Try again later.
+# Default caption when no preset has been selected.
+ui.presets=Presets
+# Loads the preceding preset in the browser's cycle.
+ui.previousPreset=Load the previous preset
+# Loads the following preset in the browser's cycle.
+ui.nextPreset=Load the next preset
+# Expandable category of built-in presets.
+ui.factoryPresets=Factory
+# Expandable category of presets stored under the user's presets folder.
+ui.userPresets=User
+# Label and accessible title for the name entry.
+ui.presetName=Preset name
+ui.createPreset=Create New Preset
+ui.cancelPresetName=Cancel
+# Gentle finishing for a modern, polished mix.
+ui.presetGentlePolish=Gentle Polish
+# Matches loudness across clips recorded at different levels.
+ui.presetUnifyClips=Unify Clips
+# Extreme compression for very little variation in loudness.
+ui.presetFullySmashed=Fully Smashed
+# Controls loud peaks in otherwise even material.
+ui.presetSafeguard=Safeguard
+# Balances spatial and tonal characteristics without dynamics processing.
+ui.presetBalancer=Balancer
+# Starting point for raw voice-over recordings.
+ui.presetBasicVoice=Basic Voice
+# Replaces the chosen user preset with the current settings.
+ui.overwritePreset=Overwrite with current settings
+# Enters filename editing for the selected preset.
+ui.renamePreset=Rename
+# Confirms the edited name. Also acknowledges a preset error.
+ui.confirmRename=OK
+ui.deletePresetWindows=Move to Recycle Bin
+ui.deletePresetMac=Move to Trash
+ui.deletePresetOther=Delete
+# Opening or applying the selected preset failed.
+ui.presetLoadError=This preset could not be opened.
+# Writing or renaming the preset failed.
+ui.presetSaveError=The preset could not be saved.
+# The move to the system trash failed.
+ui.presetTrashError=The preset could not be moved to the Recycle Bin.
+# A file with the proposed name already exists.
+ui.presetNameExists=A preset already has that name.
+ui.presetNameRequired=Enter a preset name.
+# Heading for the optional standalone microphone bar.
+ui.virtualMic=Virtual Mic
+# Help for the virtual microphone's power button.
+ui.virtualMicPreview=Enable the standalone virtual microphone.
+# Estimated latency through the virtual microphone path.
+ui.virtualMicLatencyHelp=Estimated delay from microphone input to virtual microphone output.
+# Toggles local monitoring of the processed microphone.
+ui.preview=Preview
+# Routes monitoring to the current output. Headphones avoid acoustic feedback.
+ui.previewHelp=Monitor the processed microphone through the current output device. Use headphones to avoid feedback.
+# Chooses the microphone input device.
+ui.inputDevice=Input device
+# Empty device list.
+ui.noInputDevices=No input devices found
+ui.latencyUnavailable=--
+# Approximate elapsed time. The caller substitutes milliseconds.
+ui.latencyFormat=~{ms} ms
+# Generates bass and treble from the source when those bands are deficient.
+ui.generateBandwidth=Generate missing bandwidth
+# Enables processing below the quiet-region threshold.
+ui.enableSilence=Enable silence threshold
+# Makes quiet-region gain follow the upward compression amount.
+ui.linkSilence=Link silence compression to upward compression
+# Enables peak limiting on the wet path.
+ui.enableLimiter=Enable limiter
+# DSP menu suffix when the newest version was also the previous selection.
+ui.latestPrevious= (Latest, previously used)
+# DSP menu suffix for the newest bundled version.
+ui.latest= (Latest)
+# DSP menu suffix for the immediately preceding selection in this instance.
+ui.previous= (Previously used)
+# Accessible name for the interface-size slider.
+ui.uiScale=GUI Scale
+# Legend enclosing display preferences.
+ui.gui=GUI
+# Duration of the loudness-history window in seconds.
+ui.history=History
+# Visible label for interface magnification.
+ui.scale=Scale
+# Checkbox for the reduced-effects display mode.
+ui.simple=Simple
+# Selects the audio algorithm revision.
+ui.dspVersion=DSP version
+# Scope of the DSP version setting.
+ui.thisInstance=This instance
+# Scope of this user's shared display preferences.
+ui.allInstances=All instances for this user
+# Accessible name for the reduced-effects checkbox.
+ui.simpleGui=Simple GUI
+# Tells users where to report issues. Keep {email} as a placeholder.
+ui.reportIssues=If you experience any issues, report them on GitHub or email {email}
+# Closes Settings and retains edits.
+ui.done=Done
+# Restores the opening display settings and DSP version.
+ui.revert=Revert
+# Copies profiling measurements to the clipboard.
+ui.copyTimings=Copy timings
+# The timeline is waiting for live input or playback.
+ui.waitingInputOrPlayback=Waiting for input or playback
+ui.learnPregain=Learn input loudness
+ui.presetLearningTipTitle=Learn Feature
+ui.presetLearningTipBody=Play your desired audio while learning to calibrate for this preset.
+ui.learningPregain=Learning...
+ui.stopLearning=Press again to stop.
+ui.learningVolumeWarning=Volume may greatly increase
+ui.silenceFound=Silence Found
+ui.silenceSuggestion={threshold} LUFS threshold suggested.
+ui.acceptSilence=Accept
+ui.dismissSilence=Dismiss
+# Right audio channel, labelled at the top of the imaging display.
+ui.right=Right
+# Left audio channel, labelled at the bottom of the imaging display.
+ui.left=Left
+# Selects the interface language.
+ui.language=Language
+# Uses the system's preferred display language where supported.
+ui.sameAsSystem=Same as system
+# Text representation of the speed lane's inherited value.
+ui.shared=Shared
+# Host main input bus.
+ui.input=Input
+# External detector input bus and its enable button.
+ui.sidechain=Sidechain
+# Host main output bus.
+ui.output=Output
+# Accessible action for splitting the two speed directions.
+ui.splitControl=Split {control}
+# Accessible name of the dial's numeric editor.
+ui.controlValue={control} value
+# Turning the processing mix off restores the original audio.
+ui.powerHelp=Enable Loudness Control. Switch off to hear the dry signal.
+# Explains the older engine and the effect of switching to the latest one.
+ui.legacyHelp=This instance was added with an older version of Loudness Control. Click to switch to a newer sound engine, which may sound different.
+# Includes the residual from the final mix, EQ and stereo stages.
+help.delta=Auditions processing changes, including spectral and stereo changes. The direct Pregain change is excluded.
+help.pregainDelta=Pregain still sets the input level for processing. Delta excludes the direct gain change.
+# Explains all three ways to select a control for contextual help.
+help.help=Shows help for the control you hover, tap or select. Tap again to turn help off.
+# The host's sidechain supplies the detector. Without that bus the main input drives it.
+help.sidechain=Uses the host sidechain to control gain on the main track. With no sidechain bus, the main input controls gain.
+# Gear button opens the overlay.
+help.settings=Opens the plug-in settings.
+# Disabling synthesis retains the adaptive EQ.
+help.generator=Adds derived bass and treble where Tonal Balance detects missing bandwidth. Switch it off to hear the adaptive EQ alone.
+# Enables the quiet threshold and its gain stage together.
+help.silence=Enables the silence threshold and its separate compression setting.
+# Unlinking permits a separate signed quiet-region setting.
+help.silenceLink=Links the quiet-region gain to Upward Compression. Unlink to set the quiet-region gain independently.
+# Controls wet-path peak limiting.
+help.limiter=Enables peak limiting on the processed signal.
+help.pregainLearning=Measures the main input and adjusts Pregain toward Target. Gain rises gradually. Switch it off to keep the learned Pregain.
+# Legacy link description. The current editor has no limiter-speed link button.
+help.limiterLink=Links limiter speed to Speed. In split mode, tap to cycle through downward (red), upward (green) and independent.
+# Both directions have independent speeds while the EQ uses their arithmetic mean.
+help.splitSpeed=Split Speed into separate downward and upward compression speeds. Tap again for shared speed. Spectral EQ uses the average of the two speeds while split.
+# Response to loud passages in split mode.
+help.cutSpeed=Sets how quickly downward compression follows loud passages.
+# Response to quiet passages in split mode.
+help.liftSpeed=Sets how quickly upward compression follows quiet passages.
+# Programme loudness and gain traces, including their colours and delta shading.
+help.history=Shows the processed programme. During Delta audition the grey trace is hidden and the gain highlights are solid. Red and green show compression, orange shows limiting and yellow shows the silence contribution.
+help.spatialMono=Spatial balance requires stereo output.
+# Stereo image and the two Delta arrows.
+help.imaging=The grey line shows how much sound sits at each position between Left and Right after Spatial processing. Pink shows what changed. In Delta, the upper arrow shows the centre shift. The lower arrow shows width, with 100% meaning the original width.
+# Reference-relative spectrum and net gain changes in Delta.
+help.spectrum=The grey line compares the spectrum after Tonal and Tonal Expansion to a typical music curve. Purple shows Tonal changes and blue shows Tonal Expansion changes. In Delta, the colours show the combined boost or cut in dB from the 0 dB line.
+# Slider changes control size.
+help.scale=Changes the size of the plug-in controls.
+# Edits apply live and survive dismissal.
+help.doneSettings=Closes Settings and keeps your changes.
+# Update-check consent is stored separately from the opening GUI/DSP values.
+help.revertSettings=Restores the values from when you opened Settings.
+# Profile builds only. Clipboard export includes both audio and GUI timings.
+help.timings=Copies audio and interface timing measurements to the clipboard.
+# Target in LUFS.
+parameter.target=Target Loudness
+# Shared tracking rate.
+parameter.speed=Algorithm Speed
+# Amount of downward gain reduction.
+parameter.downward=Downward Compression
+# Amount of upward gain.
+parameter.upward=Upward Compression
+# Threshold for processing very quiet material.
+parameter.silence=Silence Threshold
+# Wet-path peak ceiling.
+parameter.limiterTarget=Limiter Target
+# Retained automation lane. The current DSP derives limiter speed from algorithm speed.
+parameter.limiterSpeed=Limiter Speed
+# Signed gain in the quiet region.
+parameter.silenceCompress=Silence Compression
+# Stereo balance and width correction.
+parameter.spatialBalance=Spatial Balance
+# Spectral correction strength.
+parameter.tonalBalance=Tonal Balance
+# Processed signal percentage.
+parameter.wetMix=Wet Mix
+# Blend of the quiet-region treatment.
+parameter.silenceEnabled=Silence Threshold Amount
+# Blend of peak limiting.
+parameter.limiterEnabled=Limiter Amount
+# Retained link lane. The current DSP resolves this link internally.
+parameter.limiterSpeedLinked=Limiter Speed Linked
+# Follow the upward compression amount.
+parameter.silenceCompressLinked=Silence Compression Linked
+# Strength of derived bass and treble synthesis.
+parameter.tonalExpansion=Generate Missing Bandwidth
+# Enable independent cut and lift speeds.
+parameter.splitSpeed=Split Algorithm Speed
+# Cut tracking speed, or inherit the shared speed.
+parameter.downwardSpeed=Downward Compression Speed
+# Lift tracking speed, or inherit the shared speed.
+parameter.upwardSpeed=Upward Compression Speed
+# Retained direction-link lane for limiter compatibility.
+parameter.limiterLinkUp=Link Limiter to Upward Speed
+# Target in LUFS.
+help.dial.target=Sets the loudness the compressor works toward, in LUFS.
+# Leveller and EQ tracking speed.
+help.dial.speed=Sets how quickly the leveller and spectral EQ follow changes in the signal.
+# Downward gain reduction strength.
+help.dial.downward=Reduces loud passages toward Target. Higher values apply more gain reduction.
+# Upward lift above the quiet threshold.
+help.dial.upward=Raises quiet passages toward Target, above the silence threshold.
+# Quiet-region onset.
+help.dial.silence=Sets the level below which the quiet-region gain takes effect.
+# Pre-processing input trim.
+help.dial.pregain=Adjusts input gain before spectral processing and compression.
+# Wet-path peak ceiling before dry mixing.
+help.dial.limiterTarget=Sets the peak ceiling for the processed signal before mixing in the dry signal.
+# Legacy parameter without an editable limiter-speed dial.
+help.dial.limiterSpeed=Sets the limiter response. Unlink it to use a speed independent of the main Speed dial.
+# Fixed positive boost or attenuation toward the quiet floor.
+help.dial.silenceCompress=Sets gain in the silence region. Positive values add a fixed boost. Negative values attenuate toward the quiet floor.
+# Long-term channel balance, stereo width and bass centring.
+help.dial.spatialBalance=Balances sustained left/right differences and adapts width. Higher values keep the bass more centred while bringing the stereo image toward a neutral spread.
+# Correction toward the target spectrum.
+help.dial.tonalBalance=Adapts the tonal balance of the signal. Higher values correct more of the difference from the spectral target.
+# Wet signal proportion, with fully processed output at 100%.
+help.dial.wetMix=Blends in the processed signal. At 100% you hear the fully processed output.
+ui.productTitle=LOUDNESS control
+ui.versionFormat=v{version}
+ui.copyrightNotice=© Jaime Shirazi
+ui.microphonePermission=Loudness Control needs audio input for standalone processing.
+ui.dropdownTitleFormat={label}: {value}
+ui.createPresetFormat=+ {label}
+ui.learningWarningFormat=({warning})
+ui.percentFormat={value}%
+ui.stereoShiftFormat={value} {direction}
+ui.widthUnavailable=—
+ui.secondsFormat={value} s
+ui.frequencyHzFormat={value} Hz
+ui.frequencyKhzFormat={value} kHz
+ui.decibelsFormat={value} dB
+unit.LUFS=LUFS
+unit.dB=dB
+unit.%=%
+unit.LU=LU

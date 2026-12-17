@@ -15,7 +15,7 @@ enum class ToggleId { silenceEnabled, limiterEnabled, limiterSpeedLinked, sidech
 struct DialSpec
 {
     const char* id;
-    const char* name;
+    const char* nameKey;
     const char* units;
     float minimum, maximum, defaultValue;
     int versionHint = 1;
@@ -24,36 +24,36 @@ struct DialSpec
 inline constexpr float pregainWorkingLimit = 32.0f;
 
 inline constexpr std::array<DialSpec, 12> dials {{
-    { "target",        "Target Loudness",  "LUFS", -70.0f,   0.0f, -14.0f },
-    { "speed",         "Algorithm Speed",  "%",      0.0f, 100.0f,  50.0f },
-    { "downward",      "Downward Compression", "%",  0.0f, 100.0f,  50.0f },
-    { "upward",        "Upward Compression",   "%",  0.0f, 100.0f,  50.0f },
-    { "silence",       "Silence Threshold", "LUFS", -100.0f,  0.0f, -40.0f },
-    { "pregain",       "Pregain",          "dB",    -48.0f,  48.0f,   0.0f },
-    { "limiterTarget", "Limiter Target",   "dB",    -12.0f,   0.0f,  -1.0f },
-    { "limiterSpeed",  "Limiter Speed",    "%",      0.0f, 100.0f,  50.0f },
-    { "silenceCompress", "Silence Compression", "%", -100.0f, 100.0f, 0.0f, 3 },
-    { "spatialBalance", "Spatial Balance", "%", 0.0f, 100.0f, 0.0f, 3 },
-    { "tonalBalance", "Tonal Balance", "%", 0.0f, 100.0f, 0.0f, 3 },
-    { "wetMix", "Wet Mix", "%", 0.0f, 100.0f, 100.0f, 3 }
+    { "target",        "parameter.target",  "LUFS", -70.0f,   0.0f, -14.0f },
+    { "speed",         "parameter.speed",  "%",      0.0f, 100.0f,  50.0f },
+    { "downward",      "parameter.downward", "%",  0.0f, 100.0f,  50.0f },
+    { "upward",        "parameter.upward",   "%",  0.0f, 100.0f,  50.0f },
+    { "silence",       "parameter.silence", "LUFS", -100.0f,  0.0f, -40.0f },
+    { "pregain",       "ui.pregain",          "dB",    -48.0f,  48.0f,   0.0f },
+    { "limiterTarget", "parameter.limiterTarget",   "dB",    -12.0f,   0.0f,  -1.0f },
+    { "limiterSpeed",  "parameter.limiterSpeed",    "%",      0.0f, 100.0f,  50.0f },
+    { "silenceCompress", "parameter.silenceCompress", "%", -100.0f, 100.0f, 0.0f, 3 },
+    { "spatialBalance", "parameter.spatialBalance", "%", 0.0f, 100.0f, 0.0f, 3 },
+    { "tonalBalance", "parameter.tonalBalance", "%", 0.0f, 100.0f, 0.0f, 3 },
+    { "wetMix", "parameter.wetMix", "%", 0.0f, 100.0f, 100.0f, 3 }
 }};
 
 struct ToggleSpec
 {
     const char* id;
-    const char* name;
+    const char* nameKey;
     bool defaultValue;
     int versionHint = 1;
     bool isPercent = false;
 };
 
 inline constexpr std::array<ToggleSpec, 6> toggles {{
-    { "silenceEnabled",    "Silence Threshold Amount", true, 1, true },
-    { "limiterEnabled",    "Limiter Amount",            true, 1, true },
-    { "limiterSpeedLinked", "Limiter Speed Linked",     true },
-    { "sidechain",         "Sidechain",                 false, 2 },
-    { "silenceCompressLinked", "Silence Compression Linked", false, 3 },
-    { "tonalExpansion", "Generate Missing Bandwidth", true, 4, true }
+    { "silenceEnabled",    "parameter.silenceEnabled", true, 1, true },
+    { "limiterEnabled",    "parameter.limiterEnabled",            true, 1, true },
+    { "limiterSpeedLinked", "parameter.limiterSpeedLinked",     true },
+    { "sidechain",         "ui.sidechain",                 false, 2 },
+    { "silenceCompressLinked", "parameter.silenceCompressLinked", false, 3 },
+    { "tonalExpansion", "parameter.tonalExpansion", true, 4, true }
 }};
 
 constexpr const DialSpec& spec(DialId id) noexcept { return dials[static_cast<std::size_t>(id)]; }
@@ -61,12 +61,12 @@ constexpr const ToggleSpec& spec(ToggleId id) noexcept { return toggles[static_c
 
 // New lanes are appended as a generation so older host parameter indices stay stable.
 enum class SpeedId : std::size_t { split, cut, lift, linkUp };
-struct SpeedSpec { const char* id; const char* name; bool isPercent; };
+struct SpeedSpec { const char* id; const char* nameKey; bool isPercent; };
 inline constexpr std::array<SpeedSpec, 4> speedControls {{
-    { "splitSpeed", "Split Algorithm Speed", false },
-    { "downwardSpeed", "Downward Compression Speed", true },
-    { "upwardSpeed", "Upward Compression Speed", true },
-    { "limiterLinkUp", "Link Limiter to Upward Speed", false }
+    { "splitSpeed", "parameter.splitSpeed", false },
+    { "downwardSpeed", "parameter.downwardSpeed", true },
+    { "upwardSpeed", "parameter.upwardSpeed", true },
+    { "limiterLinkUp", "parameter.limiterLinkUp", false }
 }};
 inline constexpr float sharedSpeedLane = -1.0f;
 inline constexpr float maxDirectionalSpeed = 100.0f;

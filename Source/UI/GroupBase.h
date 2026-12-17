@@ -344,7 +344,7 @@ public:
         {
             setName(caption);
             setButtonText(caption);
-            setTitle(dropdownCaption ? caption + ": " + *dropdownCaption : caption);
+            setTitle(dropdownCaption ? tr(text::dropdownTitleFormat).replace("{label}", caption).replace("{value}", *dropdownCaption) : caption);
             if (amountEditor)
             {
                 amountEditor->setName(tr(amountNameKey));
@@ -407,7 +407,7 @@ public:
         void setDropdownCaption(juce::String caption)
         {
             dropdownCaption = std::move(caption);
-            setTitle(getButtonText() + ": " + *dropdownCaption);
+            setTitle(tr(text::dropdownTitleFormat).replace("{label}", getButtonText()).replace("{value}", *dropdownCaption));
             repaint();
         }
         std::function<void()> onContext;

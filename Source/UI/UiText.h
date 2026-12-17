@@ -6,136 +6,160 @@ namespace loudness::ui
 {
 namespace text
 {
-    inline constexpr auto target = "Target";
-    inline constexpr auto speed = "Speed";
-    inline constexpr auto downward = "Downward";
-    inline constexpr auto upward = "Upward";
-    inline constexpr auto threshold = "Threshold";
-    inline constexpr auto pregain = "Pregain";
-    inline constexpr auto limit = "Limit";
-    inline constexpr auto quietGain = "Gain";
-    inline constexpr auto compress = "Compression";
-    inline constexpr auto spatial = "Spatial";
-    inline constexpr auto tonal = "Tonal";
-    inline constexpr auto algorithm = "Algorithm";
-    inline constexpr auto balance = "Balance";
-    inline constexpr auto silence = "Silence";
-    inline constexpr auto io = "I/O";
-    inline constexpr auto downwardSpeed = "Downward speed";
-    inline constexpr auto upwardSpeed = "Upward speed";
-    inline constexpr auto enableAudio = "Enable Loudness Control";
-    inline constexpr auto delta = "Delta";
-    inline constexpr auto legacyMode = "Legacy DSP";
-    inline constexpr auto showTooltips = "Show tooltips";
-    inline constexpr auto settings = "Settings";
+    inline constexpr auto target = "ui.target";
+    inline constexpr auto speed = "ui.speed";
+    inline constexpr auto downward = "ui.downward";
+    inline constexpr auto upward = "ui.upward";
+    inline constexpr auto threshold = "ui.threshold";
+    inline constexpr auto pregain = "ui.pregain";
+    inline constexpr auto limit = "ui.limit";
+    inline constexpr auto quietGain = "ui.quietGain";
+    inline constexpr auto compress = "ui.compress";
+    inline constexpr auto spatial = "ui.spatial";
+    inline constexpr auto tonal = "ui.tonal";
+    inline constexpr auto algorithm = "ui.algorithm";
+    inline constexpr auto balance = "ui.balance";
+    inline constexpr auto silence = "ui.silence";
+    inline constexpr auto io = "ui.io";
+    inline constexpr auto downwardSpeed = "ui.downwardSpeed";
+    inline constexpr auto upwardSpeed = "ui.upwardSpeed";
+    inline constexpr auto enableAudio = "ui.enableAudio";
+    inline constexpr auto delta = "ui.delta";
+    inline constexpr auto legacyMode = "ui.legacyMode";
+    inline constexpr auto showTooltips = "ui.showTooltips";
+    inline constexpr auto settings = "ui.settings";
    #if JUCE_WINDOWS || JUCE_MAC
-    inline constexpr auto updateAvailable = "Update available";
-    inline constexpr auto update = "Update";
-    inline constexpr auto clickToUpdate = "Click to update";
-    inline constexpr auto newVersionFormat = "New Version: {version}";
-    inline constexpr auto promptForUpdates = "Check GitHub for updates automatically? This can be changed later in settings.";
-    inline constexpr auto enableUpdates = "Yes";
-    inline constexpr auto skipUpdates = "No";
-    inline constexpr auto automaticUpdates = "Automatic checks on GitHub";
-    inline constexpr auto checkNow = "Check now";
-    inline constexpr auto checkingUpdates = "Checking GitHub...";
-    inline constexpr auto noUpdate = "No newer installer for this format.";
-    inline constexpr auto checkFailed = "Could not check GitHub.";
-    inline constexpr auto retryUpdate = "Try again later.";
+    inline constexpr auto updateAvailable = "ui.updateAvailable";
+    inline constexpr auto update = "ui.update";
+    inline constexpr auto clickToUpdate = "ui.clickToUpdate";
+    inline constexpr auto newVersionFormat = "ui.newVersionFormat";
+    inline constexpr auto promptForUpdates = "ui.promptForUpdates";
+    inline constexpr auto enableUpdates = "ui.enableUpdates";
+    inline constexpr auto skipUpdates = "ui.skipUpdates";
+    inline constexpr auto automaticUpdates = "ui.automaticUpdates";
+    inline constexpr auto checkNow = "ui.checkNow";
+    inline constexpr auto checkingUpdates = "ui.checkingUpdates";
+    inline constexpr auto noUpdate = "ui.noUpdate";
+    inline constexpr auto checkFailed = "ui.checkFailed";
+    inline constexpr auto retryUpdate = "ui.retryUpdate";
    #endif
-    inline constexpr auto presets = "Presets";
-    inline constexpr auto previousPreset = "Load the previous preset";
-    inline constexpr auto nextPreset = "Load the next preset";
-    inline constexpr auto factoryPresets = "Factory";
-    inline constexpr auto userPresets = "User";
-    inline constexpr auto presetName = "Preset name";
-    inline constexpr auto createPreset = "Create New Preset";
-    inline constexpr auto cancelPresetName = "Cancel";
-    inline constexpr auto presetGentlePolish = "Gentle Polish";
-    inline constexpr auto presetUnifyClips = "Unify Clips";
-    inline constexpr auto presetFullySmashed = "Fully Smashed";
-    inline constexpr auto presetSafeguard = "Safeguard";
-    inline constexpr auto presetBalancer = "Balancer";
-    inline constexpr auto presetBasicVoice = "Basic Voice";
-    inline constexpr auto overwritePreset = "Overwrite with current settings";
-    inline constexpr auto renamePreset = "Rename";
-    inline constexpr auto confirmRename = "OK";
+    inline constexpr auto presets = "ui.presets";
+    inline constexpr auto previousPreset = "ui.previousPreset";
+    inline constexpr auto nextPreset = "ui.nextPreset";
+    inline constexpr auto factoryPresets = "ui.factoryPresets";
+    inline constexpr auto userPresets = "ui.userPresets";
+    inline constexpr auto presetName = "ui.presetName";
+    inline constexpr auto createPreset = "ui.createPreset";
+    inline constexpr auto cancelPresetName = "ui.cancelPresetName";
+    inline constexpr auto presetGentlePolish = "ui.presetGentlePolish";
+    inline constexpr auto presetUnifyClips = "ui.presetUnifyClips";
+    inline constexpr auto presetFullySmashed = "ui.presetFullySmashed";
+    inline constexpr auto presetSafeguard = "ui.presetSafeguard";
+    inline constexpr auto presetBalancer = "ui.presetBalancer";
+    inline constexpr auto presetBasicVoice = "ui.presetBasicVoice";
+    inline constexpr auto overwritePreset = "ui.overwritePreset";
+    inline constexpr auto renamePreset = "ui.renamePreset";
+    inline constexpr auto confirmRename = "ui.confirmRename";
    #if JUCE_WINDOWS
-    inline constexpr auto deletePreset = "Move to Recycle Bin";
+    inline constexpr auto deletePreset = "ui.deletePresetWindows";
    #elif JUCE_MAC
-    inline constexpr auto deletePreset = "Move to Trash";
+    inline constexpr auto deletePreset = "ui.deletePresetMac";
    #else
-    inline constexpr auto deletePreset = "Delete";
+    inline constexpr auto deletePreset = "ui.deletePresetOther";
    #endif
-    inline constexpr auto presetLoadError = "This preset could not be opened.";
-    inline constexpr auto presetSaveError = "The preset could not be saved.";
-    inline constexpr auto presetTrashError = "The preset could not be moved to the Recycle Bin.";
-    inline constexpr auto presetNameExists = "A preset already has that name.";
-    inline constexpr auto presetNameRequired = "Enter a preset name.";
-    inline constexpr auto virtualMic = "Virtual Mic";
-    inline constexpr auto virtualMicPreview = "Enable the standalone virtual microphone.";
-    inline constexpr auto virtualMicLatencyHelp = "Estimated delay from microphone input to virtual microphone output.";
-    inline constexpr auto preview = "Preview";
-    inline constexpr auto previewHelp = "Monitor the processed microphone through the current output device. Use headphones to avoid feedback.";
-    inline constexpr auto inputDevice = "Input device";
-    inline constexpr auto noInputDevices = "No input devices found";
-    inline constexpr auto latencyUnavailable = "--";
-    inline constexpr auto latencyFormat = "~{ms} ms";
-    inline constexpr auto generateBandwidth = "Generate missing bandwidth";
-    inline constexpr auto enableSilence = "Enable silence threshold";
-    inline constexpr auto linkSilence = "Link silence compression to upward compression";
-    inline constexpr auto enableLimiter = "Enable limiter";
-    inline constexpr auto latestPrevious = " (Latest, previously used)";
-    inline constexpr auto latest = " (Latest)";
-    inline constexpr auto previous = " (Previously used)";
-    inline constexpr auto uiScale = "GUI Scale";
-    inline constexpr auto gui = "GUI";
-    inline constexpr auto history = "History";
-    inline constexpr auto scale = "Scale";
-    inline constexpr auto simple = "Simple";
-    inline constexpr auto dspVersion = "DSP version";
-    inline constexpr auto thisInstance = "This instance";
-    inline constexpr auto allInstances = "All instances for this user";
-    inline constexpr auto simpleGui = "Simple GUI";
-    inline constexpr auto reportIssues = "If you experience any issues, report them on GitHub or email {email}";
-    inline constexpr auto done = "Done";
-    inline constexpr auto revert = "Revert";
-    inline constexpr auto copyTimings = "Copy timings";
-    inline constexpr auto waitingInputOrPlayback = "Waiting for input or playback";
-    inline constexpr auto learnPregain = "Learn input loudness";
-    inline constexpr auto presetLearningTipTitle = "Learn Feature";
-    inline constexpr auto presetLearningTipBody = "Play your desired audio while learning to calibrate for this preset.";
-    inline constexpr auto learningPregain = "Learning...";
-    inline constexpr auto stopLearning = "Press again to stop.";
-    inline constexpr auto learningVolumeWarning = "Volume may greatly increase";
-    inline constexpr auto silenceFound = "Silence Found";
-    inline constexpr auto silenceSuggestion = "{threshold} LUFS threshold suggested.";
-    inline constexpr auto acceptSilence = "Accept";
-    inline constexpr auto dismissSilence = "Dismiss";
-    inline constexpr auto right = "Right";
-    inline constexpr auto left = "Left";
-    inline constexpr auto language = "Language";
-    inline constexpr auto sameAsSystem = "Same as system";
-    inline constexpr auto shared = "Shared";
-    inline constexpr auto input = "Input";
-    inline constexpr auto sidechain = "Sidechain";
-    inline constexpr auto output = "Output";
-    inline constexpr auto splitControl = "Split {control}";
-    inline constexpr auto controlValue = "{control} value";
-    inline constexpr auto powerHelp = "Enable Loudness Control. Switch off to hear the dry signal.";
-    inline constexpr auto legacyHelp = "This instance was added with an older version of Loudness Control. Click to switch to a newer sound engine, which may sound different.";
+    inline constexpr auto presetLoadError = "ui.presetLoadError";
+    inline constexpr auto presetSaveError = "ui.presetSaveError";
+    inline constexpr auto presetTrashError = "ui.presetTrashError";
+    inline constexpr auto presetNameExists = "ui.presetNameExists";
+    inline constexpr auto presetNameRequired = "ui.presetNameRequired";
+    inline constexpr auto virtualMic = "ui.virtualMic";
+    inline constexpr auto virtualMicPreview = "ui.virtualMicPreview";
+    inline constexpr auto virtualMicLatencyHelp = "ui.virtualMicLatencyHelp";
+    inline constexpr auto preview = "ui.preview";
+    inline constexpr auto previewHelp = "ui.previewHelp";
+    inline constexpr auto inputDevice = "ui.inputDevice";
+    inline constexpr auto noInputDevices = "ui.noInputDevices";
+    inline constexpr auto latencyUnavailable = "ui.latencyUnavailable";
+    inline constexpr auto latencyFormat = "ui.latencyFormat";
+    inline constexpr auto generateBandwidth = "ui.generateBandwidth";
+    inline constexpr auto enableSilence = "ui.enableSilence";
+    inline constexpr auto linkSilence = "ui.linkSilence";
+    inline constexpr auto enableLimiter = "ui.enableLimiter";
+    inline constexpr auto latestPrevious = "ui.latestPrevious";
+    inline constexpr auto latest = "ui.latest";
+    inline constexpr auto previous = "ui.previous";
+    inline constexpr auto uiScale = "ui.uiScale";
+    inline constexpr auto gui = "ui.gui";
+    inline constexpr auto history = "ui.history";
+    inline constexpr auto scale = "ui.scale";
+    inline constexpr auto simple = "ui.simple";
+    inline constexpr auto dspVersion = "ui.dspVersion";
+    inline constexpr auto thisInstance = "ui.thisInstance";
+    inline constexpr auto allInstances = "ui.allInstances";
+    inline constexpr auto simpleGui = "ui.simpleGui";
+    inline constexpr auto reportIssues = "ui.reportIssues";
+    inline constexpr auto done = "ui.done";
+    inline constexpr auto revert = "ui.revert";
+    inline constexpr auto copyTimings = "ui.copyTimings";
+    inline constexpr auto waitingInputOrPlayback = "ui.waitingInputOrPlayback";
+    inline constexpr auto learnPregain = "ui.learnPregain";
+    inline constexpr auto presetLearningTipTitle = "ui.presetLearningTipTitle";
+    inline constexpr auto presetLearningTipBody = "ui.presetLearningTipBody";
+    inline constexpr auto learningPregain = "ui.learningPregain";
+    inline constexpr auto stopLearning = "ui.stopLearning";
+    inline constexpr auto learningVolumeWarning = "ui.learningVolumeWarning";
+    inline constexpr auto silenceFound = "ui.silenceFound";
+    inline constexpr auto silenceSuggestion = "ui.silenceSuggestion";
+    inline constexpr auto acceptSilence = "ui.acceptSilence";
+    inline constexpr auto dismissSilence = "ui.dismissSilence";
+    inline constexpr auto right = "ui.right";
+    inline constexpr auto left = "ui.left";
+    inline constexpr auto language = "ui.language";
+    inline constexpr auto sameAsSystem = "ui.sameAsSystem";
+    inline constexpr auto shared = "ui.shared";
+    inline constexpr auto input = "ui.input";
+    inline constexpr auto sidechain = "ui.sidechain";
+    inline constexpr auto output = "ui.output";
+    inline constexpr auto splitControl = "ui.splitControl";
+    inline constexpr auto controlValue = "ui.controlValue";
+    inline constexpr auto powerHelp = "ui.powerHelp";
+    inline constexpr auto legacyHelp = "ui.legacyHelp";
+    inline constexpr auto productTitle = "ui.productTitle";
+    inline constexpr auto versionFormat = "ui.versionFormat";
+    inline constexpr auto copyrightNotice = "ui.copyrightNotice";
+    inline constexpr auto dropdownTitleFormat = "ui.dropdownTitleFormat";
+    inline constexpr auto createPresetFormat = "ui.createPresetFormat";
+    inline constexpr auto learningWarningFormat = "ui.learningWarningFormat";
+    inline constexpr auto percentFormat = "ui.percentFormat";
+    inline constexpr auto stereoShiftFormat = "ui.stereoShiftFormat";
+    inline constexpr auto widthUnavailable = "ui.widthUnavailable";
+    inline constexpr auto secondsFormat = "ui.secondsFormat";
+    inline constexpr auto frequencyHzFormat = "ui.frequencyHzFormat";
+    inline constexpr auto frequencyKhzFormat = "ui.frequencyKhzFormat";
+    inline constexpr auto decibelsFormat = "ui.decibelsFormat";
 }
 
 UiLanguage resolvedUiLanguage(UiLanguage choice);
-juce::String tr(const char* source, UiLanguage language);
+bool wrapUiTextByCharacter();
+juce::String tr(const char* key, UiLanguage language);
 
-inline juce::String tr(const char* source)
+inline juce::String tr(const char* key)
 {
-    return tr(source, resolvedUiLanguage(UiPreferences::language()));
+    return tr(key, resolvedUiLanguage(UiPreferences::language()));
 }
 
 inline juce::String trControl(const char* source, const juce::String& control)
 {
     return tr(source).replace("{control}", control);
+}
+
+inline juce::String trValue(const char* key, const juce::String& value)
+{
+    return tr(key).replace("{value}", value);
+}
+
+inline juce::String trUnit(const char* symbol)
+{
+    return tr(("unit." + juce::String(symbol)).toRawUTF8());
 }
 }

@@ -2,19 +2,22 @@
 
 #include <JuceHeader.h>
 #include <atomic>
+#include <vector>
 
 namespace loudness::ui
 {
-enum class UiLanguage { system = 1, english, japanese, german, simplifiedChinese, french, spanish };
+enum class UiLanguage { system = 1 };
 
 struct LanguageOption
 {
     UiLanguage id;
-    const char* code;
-    const char* nativeName;
+    juce::String code, nativeName, font;
+    juce::StringArray systemLocales;
+    bool wrapByCharacter;
 };
 
-extern const LanguageOption languageOptions[6];
+const std::vector<LanguageOption>& languageOptions();
+const LanguageOption* languageOption(UiLanguage);
 
 // User preferences live outside project state. Access from the GUI thread.
 class UiPreferences
@@ -72,10 +75,8 @@ public:
         if (baseline.simple != edited.simple) settings.setValue("simpleGui", edited.simple);
         if (baseline.language != edited.language)
         {
-            const char* code = "system";
-            for (const auto& option : languageOptions)
-                if (option.id == edited.language) code = option.code;
-            settings.setValue("language", code);
+            const auto* option = languageOption(edited.language);
+            settings.setValue("language", option != nullptr ? option->code : juce::String("system"));
         }
         if (persist) settings.saveIfNeeded();
         updateCachedPreferences();
@@ -109,8 +110,9 @@ private:
     static UiLanguage readLanguage()
     {
         const auto code = file().getValue("language");
-        for (const auto& option : languageOptions)
-            if (code == option.code) return option.id;
+        if (code.isNotEmpty() && code != "system")
+            for (const auto& option : languageOptions())
+                if (code.equalsIgnoreCase(option.code)) return option.id;
         return UiLanguage::system;
     }
 

@@ -378,7 +378,7 @@ private:
         if (labelArea.isEmpty()) return;
         const auto axis = labelArea.removeFromRight(juce::jmin(simple ? 62.0f : 40.0f, labelArea.getWidth()));
         paintLabelBackdrop(g, screen, axis);
-        drawShadowedAxisLabel(g, font, "LUFS", axis.withHeight(labelHeight),
+        drawShadowedAxisLabel(g, font, trUnit("LUFS"), axis.withHeight(labelHeight),
                               colours::text.withAlpha(0.80f));
 
         const float pixelsPerLu = screen.getHeight() / (timeline.scale.high - timeline.scale.low);

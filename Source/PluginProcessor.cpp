@@ -17,21 +17,21 @@ std::unique_ptr<juce::RangedAudioParameter> makeSpeedParameter(const loudness::p
 {
     using namespace loudness::parameters;
     const juce::ParameterID id { spec.id, 5 };
-    if (!spec.isPercent) return std::make_unique<juce::AudioParameterBool>(id, loudness::ui::tr(spec.name), defaultSpeedLane(spec) != 0.0f);
+    if (!spec.isPercent) return std::make_unique<juce::AudioParameterBool>(id, loudness::ui::tr(spec.nameKey), defaultSpeedLane(spec) != 0.0f);
     // Unassigned lanes inherit the current shared speed, also during headless automation.
-    const auto attributes = juce::AudioParameterFloatAttributes().withLabel("%")
+    const auto attributes = juce::AudioParameterFloatAttributes().withLabel(loudness::ui::trUnit("%"))
         .withStringFromValueFunction([](float v, int) { return v < 0.0f ? loudness::ui::tr(loudness::ui::text::shared) : juce::String(v, 2); })
         .withValueFromStringFunction([](const juce::String& text)
         {
             // A host may return display text saved under another UI language.
             const auto value = text.trim();
             if (!value.containsOnly("0123456789-+. "))
-                for (const auto& language : loudness::ui::languageOptions)
+                for (const auto& language : loudness::ui::languageOptions())
                     if (value.equalsIgnoreCase(loudness::ui::tr(loudness::ui::text::shared, language.id)))
                         return sharedSpeedLane;
             return text.getFloatValue();
         });
-    return std::make_unique<juce::AudioParameterFloat>(id, loudness::ui::tr(spec.name),
+    return std::make_unique<juce::AudioParameterFloat>(id, loudness::ui::tr(spec.nameKey),
         juce::NormalisableRange<float> { sharedSpeedLane, maxDirectionalSpeed }, defaultSpeedLane(spec), attributes);
 }
 
@@ -77,7 +77,7 @@ LoudnessControlAudioProcessor::LoudnessControlAudioProcessor()
         const auto makePrivateToggle = [](const auto& spec)
         {
             return std::make_unique<juce::AudioParameterBool>(
-                juce::ParameterID { spec.id, spec.versionHint }, loudness::ui::tr(spec.name), spec.defaultValue);
+                juce::ParameterID { spec.id, spec.versionHint }, loudness::ui::tr(spec.nameKey), spec.defaultValue);
         };
         editorOnlySidechain = makePrivateToggle(sidechainSpec);
     }
@@ -110,10 +110,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout LoudnessControlAudioProcesso
         {
             if ((spec.versionHint >= 3) != newGeneration) continue;
             layout.add(std::make_unique<juce::AudioParameterFloat>(
-                juce::ParameterID { spec.id, spec.versionHint }, loudness::ui::tr(spec.name),
+                juce::ParameterID { spec.id, spec.versionHint }, loudness::ui::tr(spec.nameKey),
                 juce::NormalisableRange<float> { spec.minimum, spec.maximum, 0.0f },
                 spec.defaultValue,
-                juce::AudioParameterFloatAttributes().withLabel(spec.units)));
+                juce::AudioParameterFloatAttributes().withLabel(loudness::ui::trUnit(spec.units))));
         }
         for (const auto& spec : loudness::parameters::toggles)
         {
@@ -122,14 +122,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout LoudnessControlAudioProcesso
             if (spec.isPercent)
             {
                 layout.add(std::make_unique<juce::AudioParameterFloat>(
-                    juce::ParameterID { spec.id, spec.versionHint }, loudness::ui::tr(spec.name),
+                    juce::ParameterID { spec.id, spec.versionHint }, loudness::ui::tr(spec.nameKey),
                     juce::NormalisableRange<float> { 0.0f, 100.0f },
-                    spec.defaultValue ? 100.0f : 0.0f, juce::AudioParameterFloatAttributes().withLabel("%")));
+                    spec.defaultValue ? 100.0f : 0.0f, juce::AudioParameterFloatAttributes().withLabel(loudness::ui::trUnit("%"))));
                 continue;
             }
             layout.add(std::make_unique<juce::AudioParameterBool>(
                 juce::ParameterID { spec.id, spec.versionHint },
-                loudness::ui::tr(spec.name), spec.defaultValue));
+                loudness::ui::tr(spec.nameKey), spec.defaultValue));
         }
     }
     if (publishOptionalToggles)

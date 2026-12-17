@@ -144,8 +144,7 @@ private:
         }
         const int width = std::min(available.getWidth(), juce::roundToInt(285.0f*uiScale));
         juce::AttributedString message;
-        const auto language = resolvedUiLanguage(UiPreferences::language());
-        if (language == UiLanguage::japanese || language == UiLanguage::simplifiedChinese)
+        if (wrapUiTextByCharacter())
             message.setWordWrap(juce::AttributedString::byChar);
         message.append(control->getDescription(), fonts.make(16.0f*uiScale), colours::text);
         text.createLayout(message, std::max(1.0f, width-21.0f*uiScale));

@@ -58,6 +58,19 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_app_icon}")
 
+set(_language_dir "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Languages")
+file(GLOB _language_files LIST_DIRECTORIES false CONFIGURE_DEPENDS "${_language_dir}/*.lang")
+set(_english_catalog "${_language_dir}/en.lang")
+list(REMOVE_ITEM _language_files "${_english_catalog}")
+list(PREPEND _language_files "${_english_catalog}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_english_catalog}")
+file(STRINGS "${_english_catalog}" _microphone_permission
+     REGEX "^ui[.]microphonePermission=.+" ENCODING UTF-8 LIMIT_COUNT 1)
+if(NOT _microphone_permission)
+    message(FATAL_ERROR "Resources/Languages/en.lang must define ui.microphonePermission.")
+endif()
+string(REGEX REPLACE "^ui[.]microphonePermission=" "" _microphone_permission "${_microphone_permission}")
+
 juce_add_plugin(LoudnessControl
     VERSION ${PROJECT_VERSION}
     ${_ipados_args}
@@ -85,7 +98,7 @@ juce_add_plugin(LoudnessControl
     NEEDS_CURL TRUE
     NEEDS_WEB_BROWSER TRUE
     MICROPHONE_PERMISSION_ENABLED TRUE
-    MICROPHONE_PERMISSION_TEXT "Loudness Control needs audio input for standalone processing."
+    MICROPHONE_PERMISSION_TEXT "${_microphone_permission}"
     COPY_PLUGIN_AFTER_BUILD ${LOUDNESS_COPY_PLUGIN_AFTER_BUILD}
 )
 
@@ -173,7 +186,7 @@ if(LOUDNESS_REGENERATE_FONT_SUBSETS)
     add_custom_command(OUTPUT ${_font_subsets}
         COMMAND "${Python3_EXECUTABLE}" "${_font_dir}/subset_fonts.py" --output-dir "${_font_subset_dir}"
         DEPENDS "${_font_dir}/subset_fonts.py" "${_font_dir}/Baumans/Baumans-Regular.ttf"
-                "${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/UiText.cpp" ${_font_sources}
+                ${_language_files} ${_font_sources}
         VERBATIM
     )
 endif()
@@ -190,6 +203,7 @@ juce_add_binary_data(LoudnessControlResources
         Resources/Fonts/M_PLUS_1/OFL.txt
         Resources/Fonts/Noto_Sans_SC/OFL.txt
         ${_font_subsets}
+        ${_language_files}
         "Resources/Presets/Gentle Polish.xml"
         "Resources/Presets/Unify Clips.xml"
         "Resources/Presets/Fully Smashed.xml"

@@ -37,7 +37,7 @@ public:
 
     explicit LoudnessEditorView(juce::AudioProcessorValueTreeState& state,
                                 dsp::HistoryQueue& historyQueue,
-                                Fonts fontsToUse = {}, juce::String version = juce::String("v") + JucePlugin_VersionString)
+                                Fonts fontsToUse = {}, juce::String version = JucePlugin_VersionString)
         : LoudnessEditorView(state, historyQueue, std::move(fontsToUse), std::move(version), Layout{}) {}
 
     LoudnessEditorView(juce::AudioProcessorValueTreeState& state,
@@ -54,7 +54,7 @@ public:
           silenceCompress(fonts, text::quietGain, dialStyle(DialId::silenceCompress, ValueDial::Shape::vertical, colours::silence)),
           spatialBalance(fonts, text::spatial, dialStyle(DialId::spatialBalance, ValueDial::Shape::vertical, colours::spatial)),
           tonalBalance(fonts, text::tonal, dialStyle(DialId::tonalBalance, ValueDial::Shape::vertical, colours::tonal)),
-          titleBar(fonts, "LOUDNESS control", std::move(version), titleStyle(), loudness::ui::Fonts::Style::headerBold, loudness::ui::Fonts::Style::headerVersion),
+          titleBar(fonts, text::productTitle, std::move(version), titleStyle(), Fonts::Style::headerBold, Fonts::Style::headerVersion),
           algorithm(fonts, text::algorithm, verticalStyle()),
           compress(fonts, text::compress, verticalStyle()),
           independence(fonts, text::balance, independenceStyle()),
@@ -114,12 +114,12 @@ public:
         }
         const auto refresh = [this] { refreshDependentControls(); };
         getSilenceButton().bindAmount(*state.getParameter(parameters::spec(parameters::ToggleId::silenceEnabled).id),
-                                      parameters::spec(parameters::ToggleId::silenceEnabled).name, refresh);
+                                      parameters::spec(parameters::ToggleId::silenceEnabled).nameKey, refresh);
         attachToggle(state, parameters::ToggleId::silenceCompressLinked, getSilenceLinkButton());
         getPowerButton().bindAmount(*state.getParameter(parameters::spec(DialId::wetMix).id),
-                                      parameters::spec(DialId::wetMix).name);
+                                      parameters::spec(DialId::wetMix).nameKey);
         getLimiterButton().bindAmount(*state.getParameter(parameters::spec(parameters::ToggleId::limiterEnabled).id),
-                                      parameters::spec(parameters::ToggleId::limiterEnabled).name, refresh);
+                                      parameters::spec(parameters::ToggleId::limiterEnabled).nameKey, refresh);
 
         if (state.getParameter(parameters::spec(parameters::ToggleId::sidechain).id) != nullptr)
             attachToggle(state, parameters::ToggleId::sidechain, *sidechainButton);
@@ -127,7 +127,7 @@ public:
         if constexpr (dsp::tuning::enableTonalExpansion)
         {
             wand.bindAmount(*state.getParameter(parameters::spec(parameters::ToggleId::tonalExpansion).id),
-                            parameters::spec(parameters::ToggleId::tonalExpansion).name);
+                            parameters::spec(parameters::ToggleId::tonalExpansion).nameKey);
         }
         else
         {
@@ -170,17 +170,17 @@ public:
             [this](double percent) -> ValueDial::Readout
             {
                 if (percent < 0.0)
-                    return { percent, "%", colours::downward };
+                    return { percent, trUnit("%"), colours::downward };
                 const auto gain = getSilenceGainSpan() * (percent * 0.01);
-                return { gain, " LU", gain > 0.0 ? colours::upward : colours::neutral, true };
+                return { gain, " " + trUnit("LU"), gain > 0.0 ? colours::upward : colours::neutral, true };
             },
             [this](double value, const juce::String& unit) -> std::optional<double>
             {
                 // Bare negative numbers are percentages; bare nonnegative
                 // numbers are LU. An explicit % always selects raw percentage.
-                if (unit == "%" || unit.isEmpty())
+                if (unit == "%" || unit.equalsIgnoreCase(trUnit("%")) || unit.isEmpty())
                     return juce::jlimit(-100.0, 100.0, value);
-                if ((!unit.isEmpty() && !unit.equalsIgnoreCase("LU")) || value < 0.0)
+                if ((!unit.equalsIgnoreCase("LU") && !unit.equalsIgnoreCase(trUnit("LU"))) || value < 0.0)
                     return std::nullopt;
 
                 const auto span = getSilenceGainSpan();
@@ -188,8 +188,7 @@ public:
                     return value == 0.0 ? std::optional<double>{ 0.0 } : std::nullopt;
                 // Clamp before dividing to keep even very large entries finite.
                 return 100.0 * (juce::jlimit(0.0, span, value) / span);
-            },
-            "0123456789.-+%LUlu ");
+            });
 
         // Native attachments notify listeners for host playback and state restore too.
         target.onValueChange = [this]
@@ -514,6 +513,7 @@ public:
                 if (group != nullptr) group->refreshLanguage();
             if (deviceMenu) deviceMenu->close();
             presets.refreshLanguage();
+            spectral.refreshLanguage();
             learningOverlay.refreshLanguage();
             settings.refreshLanguage();
             if (displayedDspVersions) settings.setDspVersions(*displayedDspVersions);
@@ -710,10 +710,9 @@ private:
             if (!isVisible()) return;
             const auto width = juce::jmin(440, getWidth() - 24);
             if (width <= 2 * padding) return;
-            const auto language = resolvedUiLanguage(UiPreferences::language());
             juce::AttributedString message;
             message.setJustification(juce::Justification::centred);
-            if (language == UiLanguage::japanese || language == UiLanguage::simplifiedChinese)
+            if (wrapUiTextByCharacter())
                 message.setWordWrap(juce::AttributedString::byChar);
             message.append(tr(text::promptForUpdates), fonts.make(20.0f), colours::display(colours::text));
             messageLayout.createLayout(message, static_cast<float>(width - 2 * padding));
@@ -846,7 +845,7 @@ private:
             }
             g.drawFittedText(tr(text::stopLearning), content.removeFromTop(lineHeight), juce::Justification::centredLeft, 1, 0.6f);
             g.setColour(colours::text.withAlpha(0.45f));
-            const auto warning = juce::String("(") + tr(text::learningVolumeWarning) + ")";
+            const auto warning = tr(text::learningWarningFormat).replace("{warning}", tr(text::learningVolumeWarning));
             g.drawFittedText(warning, content.removeFromTop(lineHeight), juce::Justification::centredLeft, 1, 0.6f);
         }
 
@@ -895,10 +894,9 @@ private:
 
         void positionAbove(const juce::Component& panel, const juce::Component& button)
         {
-            const auto language = resolvedUiLanguage(UiPreferences::language());
             juce::AttributedString message;
             message.setJustification(juce::Justification::topLeft);
-            if (language == UiLanguage::japanese || language == UiLanguage::simplifiedChinese)
+            if (wrapUiTextByCharacter())
                 message.setWordWrap(juce::AttributedString::byChar);
             message.append(tr(text::presetLearningTipBody), fonts.make(16.0f), textColour());
             body.createLayout(message, static_cast<float>(std::max(1, panel.getWidth() - 2 * padding)));
@@ -973,8 +971,7 @@ private:
             const auto width = juce::jmin(256, available.getWidth(), available.getHeight());
             const auto headerHeight = (hint.isEmpty() ? 0 : 18) + (title.isEmpty() ? 0 : 38);
             juce::AttributedString message;
-            const auto language = resolvedUiLanguage(UiPreferences::language());
-            if (language == UiLanguage::japanese || language == UiLanguage::simplifiedChinese)
+            if (wrapUiTextByCharacter())
                 message.setWordWrap(juce::AttributedString::byChar);
             message.append(body, fonts.make(16.0f), colours::display(colours::text));
             bodyLayout.createLayout(message, static_cast<float>(width - 2 * padding),
@@ -1205,8 +1202,7 @@ private:
 
     static ValueDial::Style dialStyle(DialId id, ValueDial::Shape shape, juce::Colour accent)
     {
-        const juce::String units(parameters::spec(id).units);
-        return { shape, accent, units == "%" ? units : juce::String(" ") + units, 1 };
+        return { shape, accent, parameters::spec(id).units, 1 };
     }
 
     static ControlGroup::Style verticalStyle() { return {}; }

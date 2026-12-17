@@ -200,7 +200,7 @@ private:
             historyDuration.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
             historyDuration.setRange(UiPreferences::minimumHistorySeconds, UiPreferences::maximumHistorySeconds, 0.1);
             historyDuration.setValue(UiPreferences::historySeconds(), juce::dontSendNotification);
-            historyDuration.textFromValueFunction = [](double seconds) { return juce::String(seconds, 1) + " s"; };
+            historyDuration.textFromValueFunction = [](double seconds) { return trValue(text::secondsFormat, juce::String(seconds, 1)); };
             historyDuration.setColour(juce::Slider::trackColourId, colours::target);
             historyDuration.setColour(juce::Slider::backgroundColourId, colours::track);
             historyDuration.setColour(juce::Slider::thumbColourId, colours::text);
@@ -216,6 +216,8 @@ private:
             };
             setupMenu(dspVersion);
             setupMenu(language);
+            dspVersion.setComponentID(EditorLookAndFeel::versionMenuId);
+            language.setComponentID(EditorLookAndFeel::languageMenuId);
             simpleGui.setColour(juce::ToggleButton::textColourId, colours::text);
             simpleGui.setColour(juce::ToggleButton::tickColourId, colours::target);
             addAndMakeVisible(simpleGui);
@@ -256,8 +258,8 @@ private:
             identify(simpleGui, text::simpleGui);
             language.clear(juce::dontSendNotification);
             language.addItem(tr(text::sameAsSystem), static_cast<int>(UiLanguage::system));
-            for (const auto& option : languageOptions)
-                language.addItem(juce::String::fromUTF8(option.nativeName), static_cast<int>(option.id));
+            for (const auto& option : languageOptions())
+                language.addItem(option.nativeName, static_cast<int>(option.id));
             language.setSelectedId(static_cast<int>(UiPreferences::language()), juce::dontSendNotification);
             language.resized();
             dspVersion.resized();
@@ -307,7 +309,7 @@ private:
             g.drawText(tr(text::language), 16, languageY, 114, rowHeight, juce::Justification::centredLeft);
             g.drawText(tr(text::scale), 126, guiY + 15, 46, 24, juce::Justification::centredLeft);
             g.setFont(fonts.make(17.0f, Fonts::Style::numeric));
-            g.drawText(juce::String(juce::roundToInt(scale.getValue() * 100.0)) + "%",
+            g.drawText(trValue(text::percentFormat, juce::String(juce::roundToInt(scale.getValue() * 100.0))),
                        getWidth() - 76, guiY + 15, 48, 24, juce::Justification::centredRight);
             g.setFont(legendFont);
             g.drawFittedText(tr(text::history), 28, guiY + 47, 60, 24, juce::Justification::centredLeft, 1);
@@ -320,7 +322,7 @@ private:
             g.drawHorizontalLine(noticeY, 16.0f, static_cast<float>(getWidth() - 16));
             g.setColour(colours::text.withAlpha(0.56f));
             g.setFont(fonts.make(14.0f));
-            g.drawText(juce::String::fromUTF8("© Jaime Shirazi"),
+            g.drawText(tr(text::copyrightNotice),
                        16, noticeY + 6, getWidth() - 32, 18, juce::Justification::centredLeft);
             g.drawFittedText(tr(text::reportIssues).replace("{email}", JucePlugin_ManufacturerEmail),
                              16, noticeY + 24, getWidth() - 32, 46, juce::Justification::topLeft, 3, 1.0f);

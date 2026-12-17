@@ -9,7 +9,7 @@ class SpectralView final : public DisplayFrame, private juce::Timer
 {
 public:
     SpectralView(const Fonts& fonts, dsp::HistoryQueue& historyToUse)
-        : history(historyToUse), labelFont(fonts.make(15.0f, Fonts::Style::numeric))
+        : history(historyToUse), fonts(fonts), labelFont(fonts.make(15.0f, Fonts::Style::numeric))
     {
         auto& queue = history.spectrum();
         dsp::SpectrumQueue::Frame stale;
@@ -39,6 +39,13 @@ public:
         const int rate = UiPreferences::simpleGui() ? 30 : dsp::SpectrumFrame::framesPerSecond;
         history.spectrum().setFrameRate(static_cast<unsigned>(rate));
         if (!frozen) startTimerHz(rate);
+        repaint();
+    }
+
+    void refreshLanguage()
+    {
+        labelFont = fonts.make(15.0f, Fonts::Style::numeric);
+        updateFrequencyLabels();
         repaint();
     }
 
@@ -93,6 +100,16 @@ private:
     using Curve = std::array<juce::Point<float>, Frame::bands>;
     using Levels = std::array<Frame::Powers, Frame::stageCount>;
 
+    void updateFrequencyLabels()
+    {
+        if (labelRate == 0) return;
+        const double nyquist = labelRate * 0.5;
+        const auto khz = juce::String(nyquist / 1000.0, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".");
+        highLabel = trValue(text::frequencyKhzFormat, khz);
+        // The bottom band is the low-pass remainder of the octave tree.
+        lowLabel = trValue(text::frequencyHzFormat, juce::String(juce::roundToInt(nyquist / (1 << (Frame::bands-1)))));
+    }
+
     void timerCallback() override
     {
         const auto now = juce::Time::getMillisecondCounterHiRes() * 0.001;
@@ -113,11 +130,7 @@ private:
         if (rate != labelRate)
         {
             labelRate = rate;
-            const double nyquist = rate * 0.5;
-            const auto khz = juce::String(nyquist / 1000.0, 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".");
-            highLabel = khz + " kHz";
-            // The bottom band is the low-pass remainder of the octave tree.
-            lowLabel = juce::String(juce::roundToInt(nyquist / (1 << (Frame::bands-1)))) + " Hz";
+            updateFrequencyLabels();
             changed = true;
         }
         Queue::Frame frame, newest;
@@ -283,9 +296,9 @@ private:
         if (showDelta)
         {
             const int limit = juce::roundToInt(deltaRange.extent());
-            drawShadowedAxisLabel(g, font, "+" + juce::String(limit) + " dB", bounds.withHeight(height),
+            drawShadowedAxisLabel(g, font, trValue(text::decibelsFormat, "+" + juce::String(limit)), bounds.withHeight(height),
                                   colour, juce::Justification::centred);
-            drawShadowedAxisLabel(g, font, juce::String(-limit) + " dB", bottom,
+            drawShadowedAxisLabel(g, font, trValue(text::decibelsFormat, juce::String(-limit)), bottom,
                                   colour, juce::Justification::centred);
         }
     }
@@ -310,7 +323,7 @@ private:
                                                bounds.getCentreY()-rowHeight, rail, 2.0f*rowHeight);
             const auto align = left ? juce::Justification::centredLeft : juce::Justification::centredRight;
             drawShadowedAxisLabel(g, font, juce::String(value), area.removeFromTop(rowHeight), colour, align);
-            drawShadowedAxisLabel(g, font, "dB", area, colour, align);
+            drawShadowedAxisLabel(g, font, trUnit("dB"), area, colour, align);
         };
         const int limit = juce::roundToInt(deltaRange.extent());
         drawSide(-limit, true);
@@ -318,6 +331,7 @@ private:
     }
 
     dsp::HistoryQueue& history;
+    const Fonts& fonts;
     juce::Font labelFont;
     juce::String highLabel, lowLabel;
     unsigned labelRate = 0;

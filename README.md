@@ -38,15 +38,11 @@ Typical uses include the following.
 
 | Platform | Formats | Release status |
 | --- | --- | --- |
-| Windows x64 | VST3, Standalone | First prerelease target, with one unsigned installer |
-| Windows x64 | AAX for Pro Tools | Included in the installer for Pro Tools developer builds, pending PACE signing for retail use |
-| macOS (Intel and Apple Silicon) | VST3, AUv2, Standalone with AUv3 | Planned |
-| macOS (Intel and Apple Silicon) | AAX for Pro Tools | Planned, pending PACE signing |
+| Windows x64 | VST3, Standalone, AAX | Available (prerelease) |
+| macOS (Intel and Apple Silicon) | VST3, AUv2, Standalone with AUv3, AAX | Planned |
 | iPadOS 16 or later | Standalone app with AUv3 | Planned for the App Store, with a small one-time price to help cover the annual developer fee |
 
-Retail Pro Tools requires [PACE signing for AAX plug-ins](https://developer.avid.com/aax/).
-
-On Windows, use [Build.ps1](Build.ps1) to build an installer or [BuildWithoutInstaller.ps1](BuildWithoutInstaller.ps1) to build without one.
+On Windows, use [Build.ps1](Build.ps1) to build an installer. Ensure you have all the required dependencies, and building AAX yourself requires you obtain your own PACE signing license.
 
 ### Embedded fonts
 
@@ -56,26 +52,33 @@ Normal builds use the checked-in font subsets. When adding Japanese or Simplifie
 python Resources/Fonts/subset_fonts.py
 ```
 
-The script reads both language columns and the native language names from the UI catalog. Include the updated files in `Resources/Fonts/Subsets` with translation changes. To regenerate automatically during CMake builds, configure with `-DLOUDNESS_REGENERATE_FONT_SUBSETS=ON`. That option writes to the build directory and uses the Python interpreter selected by CMake.
+The script reads the translations and native language names from `Resources/Languages`. Include the updated files in `Resources/Fonts/Subsets` with Japanese or Simplified Chinese translation changes that require new glyphs. To regenerate automatically during CMake builds, configure with `-DLOUDNESS_REGENERATE_FONT_SUBSETS=ON`. That option writes to the build directory and uses the Python interpreter selected by CMake.
 
 ## Licensing
 
 Loudness Control's project code is licensed under the [GNU GPLv3](LICENSE.txt). The pinned JUCE 9 modules use the [GNU AGPLv3](Resources/Licenses/AGPL-3.0.txt) for open-source builds.
 
-## Supported Languages
+## Languages
 
-Choose **Settings → Language** to change the interface for all instances for this user. **Same as system** follows the system display language and falls back to English.
+Language can be changed through the settings menu. The default is **Same as system**, which tries to match the system display language. 
+
+The following languages are officially supported.
 
 - English
-- 日本語 (Japanese)
+
+The following languages are machine-translated.
+
 - Deutsch (German)
-- 简体中文 (Simplified Chinese)
-- Français (French)
 - Español (Spanish)
+- Français (French)
+- 日本語 (Japanese)
+- 简体中文 (Simplified Chinese)
+
+You don't have to edit code to contribute more languages! Once contributing is opened up for this project, if you know how to make pull requests, see the [translation guide](Resources/Languages/README.md) to contribute improvements or additional languages.
 
 ## AI Use
 
-AI tools assisted with a large amount of backend development. The functional and user experience design and assets, as well as QA, was and will always be led by myself and other human contributors.
+AI tools assisted with a large amount of backend development. The functional and user experience design and assets, as well as QA, was and always will be led by myself and other human contributors.
 
 When contributions are open, AI use is permitted under these conditions.
 

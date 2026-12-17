@@ -139,7 +139,7 @@ private:
         }
         addDirectory(rows, tr(text::userPresets), presetsFolder, 0);
         if (isExpanded(openFolders, presetsFolder))
-            rows.push_back({ "+ " + tr(text::createPreset), 1, false, [this] { showNameDialog({}, {}); } });
+            rows.push_back({ tr(text::createPresetFormat).replace("{label}", tr(text::createPreset)), 1, false, [this] { showNameDialog({}, {}); } });
         replaceRows(std::move(rows));
     }
 

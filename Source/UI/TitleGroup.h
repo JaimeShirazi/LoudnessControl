@@ -32,10 +32,11 @@ public:
     int getMinimumWidth() const
     {
         const auto titleWidth = textWidth(fonts.make(25.0f, titleStyle), title);
-        const auto versionWidth = textWidth(fonts.make(16.0f, subtitleStyle), subtitle);
+        const auto displayedSubtitle = subtitleLabel();
+        const auto versionWidth = textWidth(fonts.make(16.0f, subtitleStyle), displayedSubtitle);
         const auto titleMinimum = static_cast<int>(std::ceil(0.85f * titleWidth));
         int width = 2 * headerHorizontalPadding + getHeaderControlsWidth() + titleMinimum + versionWidth;
-        if (!title.isEmpty() && !subtitle.isEmpty()) width += subtitleGap;
+        if (!title.isEmpty() && !displayedSubtitle.isEmpty()) width += subtitleGap;
        #if JUCE_WINDOWS || JUCE_MAC
         width += buttonWidth + updateGap;
        #endif
@@ -91,12 +92,18 @@ public:
         const auto area = getHeaderTextArea();
         const int side = juce::jmin(buttonWidth, area.getWidth(), area.getHeight());
         const int textEnd = area.getX() + textWidth(fonts.make(25.0f, titleStyle), title)
-            + textWidth(fonts.make(16.0f, subtitleStyle), subtitle) + subtitleGap + updateGap;
+            + textWidth(fonts.make(16.0f, subtitleStyle), subtitleLabel()) + subtitleGap + updateGap;
         updateButton->setBounds(juce::jmin(textEnd, area.getRight() - side), area.getCentreY() - side / 2, side, side);
     }
    #endif
 
 private:
+    juce::String subtitleLabel() const
+    {
+        return titleKey == text::productTitle && subtitle.isNotEmpty()
+            ? tr(text::versionFormat).replace("{version}", subtitle) : subtitle;
+    }
+
     bool hasPanelDecoration() const override { return true; }
     juce::Colour getPanelColour() const override { return colours::panel.brighter(0.05f); }
 
@@ -110,17 +117,18 @@ private:
     {
         const auto titleFont = fonts.make(25.0f, titleStyle);
         const auto subtitleFont = fonts.make(16.0f, subtitleStyle);
-        const int separation = !title.isEmpty() && !subtitle.isEmpty() ? subtitleGap : 0;
+        const auto displayedSubtitle = subtitleLabel();
+        const int separation = !title.isEmpty() && !displayedSubtitle.isEmpty() ? subtitleGap : 0;
        #if JUCE_WINDOWS || JUCE_MAC
         if (updateButton != nullptr && updateButton->isVisible())
             textArea.setRight(juce::jmax(textArea.getX(), updateButton->getX() - updateGap));
        #endif
-        const int versionWidth = textWidth(subtitleFont, subtitle);
+        const int versionWidth = textWidth(subtitleFont, displayedSubtitle);
         const int titleWidth = juce::jlimit(0, textWidth(titleFont, title), textArea.getWidth() - separation - versionWidth);
         const auto titleArea = textArea.removeFromLeft(juce::jmin(textArea.getWidth(), titleWidth));
         if (!title.isEmpty() && !titleArea.isEmpty())
         {
-            if (!UiPreferences::simpleGui() && title.equalsIgnoreCase("LOUDNESS Control"))
+            if (!UiPreferences::simpleGui() && titleKey == text::productTitle && title.indexOfChar(' ') > 0)
                 paintWordmark(g, titleFont, titleArea);
             else
             {
@@ -132,8 +140,8 @@ private:
         textArea.removeFromLeft(juce::jmin(separation, textArea.getWidth()));
         g.setColour(colours::text.withAlpha(0.55f));
         g.setFont(subtitleFont);
-        if (!subtitle.isEmpty() && !textArea.isEmpty())
-            g.drawFittedText(subtitle, textArea, juce::Justification::centredLeft, 1);
+        if (!displayedSubtitle.isEmpty() && !textArea.isEmpty())
+            g.drawFittedText(displayedSubtitle, textArea, juce::Justification::centredLeft, 1);
     }
 
     void paintWordmark(juce::Graphics& g, const juce::Font& font, juce::Rectangle<int> area) const
@@ -145,16 +153,9 @@ private:
                              juce::Justification::centredLeft, 1);
 
         juce::Path loudness, control;
-        bool secondWord = false;
+        const int split = title.indexOfChar(' ');
         for (int i = 0; i < glyphs.getNumGlyphs(); ++i)
-        {
-            const auto& glyph = glyphs.getGlyph(i);
-            // The second word begins at C (or c); this also works if the
-            // fitted glyph arrangement omits the intervening space.
-            if (glyph.getCharacter() == 'C' || glyph.getCharacter() == 'c')
-                secondWord = true;
-            glyph.createPath(secondWord ? control : loudness);
-        }
+            glyphs.getGlyph(i).createPath(i < split ? loudness : control);
 
         juce::Graphics::ScopedSaveState state(g);
         if (!g.reduceClipRegion(area)) return;

@@ -21,7 +21,7 @@ public:
     {
         Shape shape = Shape::radial;
         juce::Colour accent = colours::neutral;
-        juce::String units;
+        const char* unit = nullptr;
         int decimalPlaces = 0;
     };
 
@@ -89,12 +89,11 @@ public:
         repaint();
     }
 
-    void setReadoutMapping(ReadoutFormatter formatter, ReadoutParser parser,
-                           const juce::String& allowedCharacters)
+    void setReadoutMapping(ReadoutFormatter formatter, ReadoutParser parser)
     {
         readoutFormatter = std::move(formatter);
         readoutParser = std::move(parser);
-        editor.setInputRestrictions(32, allowedCharacters);
+        editor.setInputRestrictions(32);
         editor.setKeyboardType(juce::TextInputTarget::textKeyboard);
         repaint();
     }
@@ -107,7 +106,6 @@ public:
         setSliderStyle(juce::Slider::RotaryVerticalDrag);
         setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
         setNumDecimalPlacesToDisplay(style.decimalPlaces);
-        setTextValueSuffix(style.units);
         setWantsKeyboardFocus(true);
         setScrollWheelEnabled(false);
 
@@ -132,6 +130,12 @@ public:
     void refreshLanguage()
     {
         title = tr(titleKey);
+        if (style.unit != nullptr)
+        {
+            const juce::String symbol(style.unit);
+            unitSuffix = (symbol == "%" ? juce::String{} : juce::String(" ")) + trUnit(style.unit);
+            setTextValueSuffix(unitSuffix);
+        }
         setName(title);
         setTitle(title);
         editor.setName(trControl(text::controlValue, title));
@@ -1505,7 +1509,7 @@ private:
     Readout getReadout() const
     {
         const auto value = getDisplayedValue();
-        return readoutFormatter ? readoutFormatter(value) : Readout { value, style.units, style.accent };
+        return readoutFormatter ? readoutFormatter(value) : Readout { value, unitSuffix, style.accent };
     }
 
     static juce::String formatReadout(const Readout& readout, int decimalPlaces, bool trimZeros)
@@ -1528,7 +1532,7 @@ private:
         if (held)
         {
             readout.value = getDisplayedValue();
-            readout.units = style.units;
+            readout.units = unitSuffix;
             readout.showPositiveSign = false;
         }
 
@@ -1552,7 +1556,7 @@ private:
         // unit. During a drag, or when the mapped unit already matches, a
         // second line would duplicate the primary value.
         if (style.shape != Shape::vertical || !readoutFormatter || dragChangedValue
-            || readout.units.trim() == style.units.trim()
+            || readout.units.trim() == unitSuffix.trim()
             || geometry.valueBounds.isEmpty() || geometry.fontHeight <= 0.0f)
             return std::nullopt;
 
@@ -1568,7 +1572,7 @@ private:
             return path;
         };
 
-        const Readout raw { getDisplayedValue(), style.units, colours::text };
+        const Readout raw { getDisplayedValue(), unitSuffix, colours::text };
         StackedReadout stacked {
             makePath(formatReadout(readout, 1, true) + readout.units, geometry.fontHeight),
             makePath(formatReadout(raw, 1, true) + raw.units,
@@ -1640,7 +1644,7 @@ private:
         {
             const auto readout = getReadout();
             // Include the active unit so the user can edit either domain explicitly.
-            initialEditText = juce::String(getDisplayedValue(), 3) + style.units;
+            initialEditText = juce::String(getDisplayedValue(), 3) + unitSuffix;
             editor.setColour(juce::TextEditor::textColourId, readout.colour);
             editor.setColour(juce::TextEditor::focusedOutlineColourId, readout.colour);
         }
@@ -1730,6 +1734,7 @@ private:
     static constexpr double dragDistance = 240.0;
     const Fonts& fonts;
     const char* titleKey;
+    juce::String unitSuffix;
     juce::String title;
     Style style;
     juce::TextEditor editor;

@@ -336,10 +336,11 @@ private:
             g.drawLine(leftTip, axisY, rightTip, axisY, 1.8f);
         }
 
-        auto shiftText = juce::String(std::abs(shifted)) + "%";
-        if (shifted != 0) shiftText += " " + tr(shifted < 0 ? text::left : text::right);
-        const auto widthText = !delta.widthKnown ? juce::String::fromUTF8("\xe2\x80\x94")
-                                                 : juce::String(widthPercent) + "%";
+        auto shiftText = trValue(text::percentFormat, juce::String(std::abs(shifted)));
+        if (shifted != 0)
+            shiftText = trValue(text::stereoShiftFormat, shiftText).replace("{direction}", tr(shifted < 0 ? text::left : text::right));
+        const auto widthText = delta.widthKnown ? trValue(text::percentFormat, juce::String(widthPercent))
+                                                : tr(text::widthUnavailable);
         const auto font = fonts.make(std::min(15.0f, labelHeight), Fonts::Style::numeric);
         drawShadowedAxisLabel(g, font, shiftText, shiftLabel, pink, juce::Justification::centred);
         drawShadowedAxisLabel(g, font, widthText, widthLabel, pink, juce::Justification::centred);
