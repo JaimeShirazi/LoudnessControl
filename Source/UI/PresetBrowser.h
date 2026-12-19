@@ -191,7 +191,7 @@ private:
             if (!file.moveToTrash()) { showError(text::presetTrashError); return; }
             if (selectedFile == file)
             {
-                selectedFile = {};
+                selectedFile = juce::File();
                 updateCaption();
             }
             rebuild();
