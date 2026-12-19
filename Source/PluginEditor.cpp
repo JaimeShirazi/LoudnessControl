@@ -10,6 +10,9 @@
 #include "PluginEditor.h"
 
 #include <BinaryData.h>
+#if JUCE_MAC || JUCE_IOS
+ #include <os/log.h>
+#endif
 
 // Keep both native language names available until the last editor closes.
 loudness::ui::Fonts::LanguageFaces::LanguageFaces()
@@ -22,8 +25,27 @@ loudness::ui::Fonts::LanguageFaces::LanguageFaces()
 
 namespace
 {
-loudness::ui::Fonts makeFonts()
+#if JUCE_MAC || JUCE_IOS
+const char* audioUnitFormat(juce::AudioProcessor::WrapperType type)
 {
+    if (type == juce::AudioProcessor::wrapperType_AudioUnit) return "AUv2";
+    if (type == juce::AudioProcessor::wrapperType_AudioUnitv3) return "AUv3";
+    return nullptr;
+}
+
+os_log_t audioUnitEditorLog()
+{
+    static auto log = os_log_create("com.JaimeShirazi.LoudnessControl", "AudioUnitEditor");
+    return log;
+}
+#endif
+
+loudness::ui::Fonts makeFonts([[maybe_unused]] juce::AudioProcessor::WrapperType type)
+{
+   #if JUCE_MAC || JUCE_IOS
+    if (const auto* format = audioUnitFormat(type))
+        os_log(audioUnitEditorLog(), "%{public}s editor creation started", format);
+   #endif
     loudness::ui::Fonts fonts;
 
     fonts.headerBold =
@@ -55,7 +77,7 @@ loudness::ui::Fonts makeFonts()
 
 //==============================================================================
 LoudnessControlAudioProcessorEditor::LoudnessControlAudioProcessorEditor (LoudnessControlAudioProcessor& p)
-    : AudioProcessorEditor (&p), processor(p), view (p.parameters, p.getHistoryQueue(), makeFonts())
+    : AudioProcessorEditor (&p), processor(p), view (p.parameters, p.getHistoryQueue(), makeFonts(p.wrapperType))
 {
     if (auto* localSidechain = p.getEditorOnlySidechain())
         view.bindEditorOnlySidechain(*localSidechain);
@@ -120,6 +142,10 @@ LoudnessControlAudioProcessorEditor::LoudnessControlAudioProcessorEditor (Loudne
    #if JUCE_WINDOWS || JUCE_MAC
     view.bindReleaseUpdates(p.wrapperType);
    #endif
+   #if JUCE_MAC || JUCE_IOS
+    if (const auto* format = audioUnitFormat(p.wrapperType))
+        os_log(audioUnitEditorLog(), "%{public}s editor ready, %d x %d", format, getWidth(), getHeight());
+   #endif
 }
 
 LoudnessControlAudioProcessorEditor::~LoudnessControlAudioProcessorEditor()
@@ -131,6 +157,14 @@ void LoudnessControlAudioProcessorEditor::resized()
 {
     view.setBounds(getLocalBounds());
 }
+
+#if JUCE_MAC || JUCE_IOS
+void LoudnessControlAudioProcessorEditor::parentHierarchyChanged()
+{
+    if (const auto* format = audioUnitFormat(processor.wrapperType); format != nullptr && getPeer() != nullptr)
+        os_log(audioUnitEditorLog(), "%{public}s editor attached to a native view, %d x %d", format, getWidth(), getHeight());
+}
+#endif
 
 void LoudnessControlAudioProcessorEditor::refreshLearningControls()
 {

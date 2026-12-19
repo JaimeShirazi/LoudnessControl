@@ -23,6 +23,9 @@ public:
 
     //==============================================================================
     void resized() override;
+   #if JUCE_MAC || JUCE_IOS
+    void parentHierarchyChanged() override;
+   #endif
     loudness::ui::LoudnessEditorView& getView() { return view; }
 
 private:

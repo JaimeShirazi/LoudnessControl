@@ -1,6 +1,7 @@
 #include "ReleaseUpdates.h"
 
 #if JUCE_WINDOWS || JUCE_MAC
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -20,10 +21,10 @@ constexpr auto releasePage = "https://github.com/JaimeShirazi/LoudnessControl/re
 #endif
 #if JUCE_WINDOWS
 constexpr auto formatPrefix = "Formats-Windows:";
-constexpr auto assetSuffix = "-Windows-x64.exe";
+constexpr std::array assetSuffixes { "-Windows-x64.exe" };
 #else
 constexpr auto formatPrefix = "Formats-macOS:";
-constexpr auto assetSuffix = "-macOS-universal.pkg";
+constexpr std::array assetSuffixes { "-macOS-universal.dmg", "-macOS-universal.pkg" };
 #endif
 constexpr int responseLimit = 256 * 1024;
 constexpr juce::int64 minute = 60 * 1000, day = 24 * 60 * minute;
@@ -85,12 +86,19 @@ std::optional<Candidate> readRelease(const juce::var& release)
     candidate.update.tag = tag.toString();
     if (bool(draft) || bool(prerelease) || !parseTag(candidate.update.tag)) return Candidate {};
 
-    const auto expected = "LoudnessControl-" + candidate.update.tag.substring(1) + assetSuffix;
+    const auto assetBase = "LoudnessControl-" + candidate.update.tag.substring(1);
     const auto assets = release.getProperty("assets", {});
     bool uploaded = false;
     for (const auto& asset : *assets.getArray())
-        if (asset.getProperty("state", {}).toString() == "uploaded" && asset.getProperty("name", {}).toString() == expected)
+    {
+        const auto name = asset.getProperty("name", {}).toString();
+        if (asset.getProperty("state", {}).toString() == "uploaded"
+            && std::any_of(assetSuffixes.begin(), assetSuffixes.end(), [&](const char* suffix) { return name == assetBase + suffix; }))
+        {
             uploaded = true;
+            break;
+        }
+    }
     if (!uploaded) return Candidate {};
 
     const auto lines = juce::StringArray::fromLines(release.getProperty("body", {}).toString().substring(0, 8192));
@@ -326,9 +334,6 @@ const char* ReleaseUpdates::formatFor(juce::AudioProcessor::WrapperType wrapper)
         case juce::AudioProcessor::wrapperType_Standalone: return "Standalone";
         case juce::AudioProcessor::wrapperType_VST3: return "VST3";
         case juce::AudioProcessor::wrapperType_AAX: return "AAX";
-       #if JUCE_MAC
-        case juce::AudioProcessor::wrapperType_AudioUnit: return "AU";
-       #endif
         default: return nullptr;
     }
 }

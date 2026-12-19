@@ -39,7 +39,7 @@ Typical uses include the following.
 | Platform | Formats | Release status |
 | --- | --- | --- |
 | Windows x64 | VST3, Standalone, AAX | Available (prerelease) |
-| macOS (Intel and Apple Silicon) | VST3, AUv2, Standalone with AUv3, AAX | Planned |
+| macOS 13 or later (Intel and Apple Silicon) | VST3, Standalone + AUv2 or AUv3, AAX | Prerelease, unsigned (pending Apple developer program enrollment) |
 | iPadOS 16 or later | Standalone app with AUv3 | Planned for the App Store, with a small one-time price to help cover the annual developer fee |
 
 To build the plugin yourself on Windows, run [Build.ps1](Build.ps1). PACE signing requires a PACE signing licence. Building the installer requires Inno Setup.

@@ -43,9 +43,10 @@ endif()
 set(LOUDNESS_BUNDLE_ID "com.JaimeShirazi.LoudnessControl" CACHE STRING "Plugin bundle identifier")
 set(LOUDNESS_AAX_IDENTIFIER "${LOUDNESS_BUNDLE_ID}" CACHE STRING "AAX identifier")
 
-set(_app_icon "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Branding/AppIcon.png")
+set(_branding_dir "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Branding")
+set(_app_icon "${_branding_dir}/AppIcon.png")
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-    set(_app_icon "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Branding/AppIcon-iPadOS.png")
+    set(_app_icon "${_branding_dir}/AppIcon-iPadOS.png")
     set(LOUDNESS_IPADOS_BUILD_VERSION "" CACHE STRING "Optional iPad App Store build number")
     set(LOUDNESS_IPADOS_ASSETS "" CACHE PATH "Optional Xcode asset catalog for the iPad app")
     set(_ipados_args TARGETED_DEVICE_FAMILY "2")
@@ -56,7 +57,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
         list(APPEND _ipados_args CUSTOM_XCASSETS_FOLDER "${LOUDNESS_IPADOS_ASSETS}")
     endif()
 endif()
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_app_icon}")
+
+if(APPLE AND CMAKE_GENERATOR STREQUAL "Xcode" AND XCODE_VERSION VERSION_GREATER_EQUAL 26)
+    set(_icon_args ICON_COMPOSER_BUNDLE "${_branding_dir}/AppleIcon.icon")
+else()
+    set(_icon_args ICON_BIG "${_app_icon}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_app_icon}")
+endif()
 
 set(_language_dir "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Languages")
 file(GLOB _language_files LIST_DIRECTORIES false CONFIGURE_DEPENDS "${_language_dir}/*.lang")
@@ -81,7 +88,7 @@ juce_add_plugin(LoudnessControl
     PRODUCT_NAME "${_product_name}"
     PLUGIN_NAME "Loudness Control"
     DESCRIPTION "Loudness Control"
-    ICON_BIG "${_app_icon}"
+    ${_icon_args}
     BUNDLE_ID "${LOUDNESS_BUNDLE_ID}"
     AAX_IDENTIFIER "${LOUDNESS_AAX_IDENTIFIER}"
     PLUGIN_MANUFACTURER_CODE Jsap
@@ -96,12 +103,31 @@ juce_add_plugin(LoudnessControl
     AAX_CATEGORY Dynamics
     AU_MAIN_TYPE kAudioUnitType_Effect
     AU_EXPORT_PREFIX LoudnessControlAU
+    AU_SANDBOX_SAFE TRUE
     NEEDS_CURL TRUE
     NEEDS_WEB_BROWSER TRUE
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "${_microphone_permission}"
     COPY_PLUGIN_AFTER_BUILD ${LOUDNESS_COPY_PLUGIN_AFTER_BUILD}
 )
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND TARGET LoudnessControl_Standalone)
+    get_target_property(_standalone_output LoudnessControl_Standalone RUNTIME_OUTPUT_DIRECTORY)
+    set_target_properties(LoudnessControl_Standalone PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${_standalone_output}.noindex"
+        XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${CMAKE_CURRENT_SOURCE_DIR}/macOS/Standalone.entitlements")
+
+    if(TARGET LoudnessControl_AUv3)
+        # The installer copies the built app directly. Resolve the AUv3 framework
+        # in the containing app, including when the extension runs out of process.
+        set_target_properties(LoudnessControl_AUv3 PROPERTIES
+            BUILD_WITH_INSTALL_RPATH TRUE
+            INSTALL_RPATH "@loader_path/../../../../Frameworks")
+        get_target_property(_auv3_framework_id LoudnessControl JUCE_AU_FRAMEWORK_BUNDLE_ID)
+        set_target_properties(LoudnessControl_AUv3_Framework PROPERTIES
+            XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${_auv3_framework_id}")
+    endif()
+endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND TARGET LoudnessControl_Standalone)
     include(cmake/Notices.cmake)
