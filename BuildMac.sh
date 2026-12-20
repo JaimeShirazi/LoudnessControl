@@ -471,6 +471,7 @@ build_package() {
                 ;;
         esac
         local component_args=(--root "$payload" --component-plist "$component_plist" --ownership recommended
+            --compression latest --min-os-version 13.0
             --identifier "$package_id" --version "$version" --install-location "$destination")
         if [[ "$key" == auv3 ]]; then component_args+=(--scripts "$root/macOS/AUv3Installer"); fi
         pkgbuild "${component_args[@]}" "$packages/$key.pkg"
