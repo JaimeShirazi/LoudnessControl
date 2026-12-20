@@ -14,11 +14,14 @@ Run without options in a terminal to choose the build options interactively.
   --auv2         Preselect Audio Unit v2 with Standalone (installer default).
   --auv3         Preselect Audio Unit v3 with Standalone (direct install default).
   --sign-aax     PACE-sign AAX using Eden wraptool and a Developer ID Application identity.
-  --no-sign-aax  Build development-only AAX (default).
+  --no-sign-aax  Build development-only AAX locally and omit it from public releases (default).
   --release      Make a signed, notarized setup disk image and matching source archive.
 
-Set LC_MAC_WRAPTOOL to override the Eden tool location. For --release, set
-LC_MAC_APPLICATION_IDENTITY, LC_MAC_INSTALLER_IDENTITY and LC_MAC_NOTARY_PROFILE.
+For --release, put developerID_application.cer, developerID_installer.cer,
+appleId.txt, teamId.txt and appSpecificPassword.txt in Signing/.
+Existing Keychain setups can set LC_MAC_APPLICATION_IDENTITY,
+LC_MAC_INSTALLER_IDENTITY and LC_MAC_NOTARY_PROFILE. Set LC_MAC_WRAPTOOL to
+override the Eden tool location.
 EOF
 }
 
@@ -110,18 +113,137 @@ if ! xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1; then
 fi
 macos_sdk=$(xcrun --sdk macosx --show-sdk-path)
 
+signing_dir="$root/Signing"
+
+read_signing_value() {
+    local value
+    [[ -r "$1" ]] || die "Missing or unreadable $1."
+    value=$(< "$1")
+    value=${value%$'\r'}
+    [[ -n "$value" && "$value" != *[$'\r\n']* ]] || die "Expected a single nonempty line in $1."
+    printf '%s\n' "$value"
+}
+
+find_developer_id_identity() {
+    local fingerprint="$1"
+    shift
+    security find-identity "$@" | awk -F '"' -v hash="$fingerprint" '
+        !found && toupper($1) ~ ("[[:space:]]" hash "[[:space:]]+$") { print $2 $3; found = 1 }
+    '
+}
+
+install_developer_id_g2_intermediate() {
+    local certificate="$1" issuer intermediate="$work/DeveloperIDG2CA.cer"
+    issuer=$(/usr/bin/openssl x509 -inform DER -in "$certificate" -noout -issuer -nameopt RFC2253) || return 1
+    [[ "$issuer" == *'CN=Developer ID Certification Authority'* && ",${issuer#*=}," == *',OU=G2,'* ]] || return 1
+
+    printf '%s\n' 'Checking the Apple Developer ID G2 intermediate certificate.' >&2
+    /usr/bin/curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --connect-timeout 15 --max-time 60 --output "$intermediate" \
+        'https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer' || return 1
+
+    # Supply the intermediate as part of the chain, leaving the system trust anchors in use.
+    security verify-cert -L -p basic -c "$certificate" -c "$intermediate" >&2 || return 1
+    security import "$intermediate" -t cert >&2
+}
+
+import_developer_id() {
+    local certificate="$1" kind="$2" team_id="$3" fingerprint identity validation_error
+    [[ -r "$certificate" ]] || die "Missing or unreadable $certificate."
+    fingerprint=$(/usr/bin/openssl x509 -inform DER -in "$certificate" -noout -fingerprint -sha1) ||
+        die "Could not read the certificate in $certificate."
+    fingerprint=${fingerprint#*=}
+    fingerprint=${fingerprint//:/}
+    [[ "$fingerprint" =~ ^[0-9A-F]{40}$ ]] || die "Could not identify the certificate in $certificate."
+
+    identity=$(find_developer_id_identity "$fingerprint" -v)
+    # A certificate can already exist in Keychain even if its identity is unusable.
+    if [[ -z "$identity" ]] && ! security find-certificate -a -Z 2>/dev/null | awk -v hash="$fingerprint" '
+        $1 == "SHA-1" && $2 == "hash:" && toupper($3) == hash { found = 1 }
+        END { exit !found }
+    '; then
+        security import "$certificate" -t cert >&2 || die "Could not import ${certificate##*/} into Keychain."
+        identity=$(find_developer_id_identity "$fingerprint" -v)
+    fi
+
+    if [[ -z "$identity" ]]; then
+        local rejected_identity
+        rejected_identity=$(find_developer_id_identity "$fingerprint")
+        [[ -n "$rejected_identity" ]] || die "Keychain has no identity for ${certificate##*/}. Verify that this exact certificate and its private key are in the same unlocked keychain on the user search list."
+        if [[ "$rejected_identity" == *' (CSSMERR_TP_NOT_TRUSTED)' ]] && install_developer_id_g2_intermediate "$certificate"; then
+            identity=$(find_developer_id_identity "$fingerprint" -v)
+            if [[ -z "$identity" ]]; then rejected_identity=$(find_developer_id_identity "$fingerprint"); fi
+        fi
+        if [[ -z "$identity" ]]; then
+            validation_error=''
+            if [[ "$rejected_identity" =~ \((CSSMERR_[A-Z0-9_]+)\)$ ]]; then
+                validation_error=" (${BASH_REMATCH[1]})"
+            fi
+            die "Keychain found the identity for ${certificate##*/}, but macOS rejected it$validation_error. Check its validity dates and trust chain in Keychain Access."
+        fi
+    fi
+    [[ "$identity" == "$kind: "* ]] || die "${certificate##*/} is not a $kind certificate."
+    [[ "$identity" == *" ($team_id)" ]] || die "The Team ID on ${certificate##*/} does not match Signing/teamId.txt."
+    printf '%s\n' "$identity"
+}
+
+store_notary_credentials() (
+    set +x
+    local apple_id password_file="$signing_dir/appSpecificPassword.txt"
+    apple_id=$(read_signing_value "$signing_dir/appleId.txt") || exit 1
+    [[ -r "$password_file" ]] || die "Missing or unreadable $password_file."
+    printf '%s\n' 'Validating and storing Apple notarization credentials in Keychain.'
+
+    # notarytool reads its secure prompt from a terminal. Feed that prompt
+    # through a pseudoterminal to keep the password out of command arguments.
+    /usr/bin/expect -N -n -f /dev/fd/3 "$notary_profile" --apple-id "$apple_id" --team-id "$1" \
+        < "$password_file" 3<<'EXPECT' || die 'Could not store notarization credentials. Check the Apple ID, Team ID, app-specific password, and Keychain access.'
+set timeout 120
+log_user 0
+set password [string trim [read stdin]]
+if {$password eq "" || [regexp {\s} $password]} { exit 1 }
+spawn -noecho /usr/bin/xcrun notarytool store-credentials {*}$argv
+expect {
+    -re {App-specific password[^\r\n]*:} { send -- "$password\r" }
+    timeout { exit 1 }
+    eof { exit 1 }
+}
+unset password
+expect {
+    eof {
+        set child [wait]
+        if {[llength $child] != 4 || [lindex $child 2] != 0} { exit 1 }
+        exit [lindex $child 3]
+    }
+    timeout { exit 1 }
+}
+EXPECT
+)
+
 application_identity=${LC_MAC_APPLICATION_IDENTITY:-}
 installer_identity=${LC_MAC_INSTALLER_IDENTITY:-}
 notary_profile=${LC_MAC_NOTARY_PROFILE:-}
 if (( release )); then
-    [[ -n "$application_identity" && -n "$installer_identity" && -n "$notary_profile" ]] ||
-        die 'Set LC_MAC_APPLICATION_IDENTITY, LC_MAC_INSTALLER_IDENTITY and LC_MAC_NOTARY_PROFILE for --release.'
     xcrun --find notarytool >/dev/null
+    if [[ -z "$application_identity" || -z "$installer_identity" || -z "$notary_profile" ]]; then
+        team_id=$(read_signing_value "$signing_dir/teamId.txt")
+        [[ "$team_id" =~ ^[A-Z0-9]{10}$ ]] || die 'Expected a 10-character Apple Team ID in Signing/teamId.txt.'
+        if [[ -z "$application_identity" ]]; then
+            application_identity=$(import_developer_id "$signing_dir/developerID_application.cer" 'Developer ID Application' "$team_id")
+        fi
+        if [[ -z "$installer_identity" ]]; then
+            installer_identity=$(import_developer_id "$signing_dir/developerID_installer.cer" 'Developer ID Installer' "$team_id")
+        fi
+        if [[ -z "$notary_profile" ]]; then
+            notary_profile=LoudnessControl-notary
+            store_notary_credentials "$team_id"
+        fi
+    fi
 fi
 
 wraptool=${LC_MAC_WRAPTOOL:-/Applications/PACEAntiPiracy/Eden/Fusion/Current/bin/wraptool}
 if (( sign_aax )); then
-    pace_config="$root/Signing/Config.secure.macos"
+    pace_config="$signing_dir/Config.secure.macos"
     pace_first_use=0
     pace_identity="$application_identity"
     if [[ -f "$pace_config" ]]; then
@@ -486,10 +608,30 @@ EOF
     if (( release )); then codesign --sign "$application_identity" --timestamp "$image"; fi
 }
 
+notarize_and_staple() {
+    local artifact="$1" result="$work/notary-${1##*/}.plist" submission_id
+    printf 'Submitting %s for Apple notarization.\n' "${artifact##*/}"
+    if ! xcrun notarytool submit "$artifact" --keychain-profile "$notary_profile" --wait --output-format plist > "$result" ||
+       [[ "$(/usr/libexec/PlistBuddy -c 'Print :status' "$result")" != Accepted ]]; then
+        if [[ -s "$result" ]]; then /usr/libexec/PlistBuddy -c 'Print' "$result" >&2; fi
+        die "Apple notarization failed for ${artifact##*/}. Use the submission ID with notarytool log and the $notary_profile Keychain profile."
+    fi
+    submission_id=$(/usr/libexec/PlistBuddy -c 'Print :id' "$result")
+    printf 'Apple accepted %s (%s).\n' "${artifact##*/}" "$submission_id"
+    xcrun stapler staple "$artifact"
+    xcrun stapler validate "$artifact"
+}
+
 if [[ "$mode" == installer || "$install" == 1 ]]; then
     printf '%s\n' 'Assembling the macOS installer.'
     pkg="$work/$name.pkg"
     build_package "$pkg"
+    if (( release )); then
+        # Notarize the installable payload before sealing it inside Setup.app.
+        pkgutil --check-signature "$pkg"
+        notarize_and_staple "$pkg"
+        spctl --assess --type install --verbose "$pkg"
+    fi
 fi
 
 if [[ "$mode" == installer ]]; then
@@ -505,13 +647,7 @@ if (( release )); then
         Source Resources cmake macOS DSPTests/LoudnessControlCLI.cpp \
         JUCE/CMakeLists.txt JUCE/LICENSE.md JUCE/JUCE.spdx.json JUCE/modules JUCE/extras/Build \
         ThirdParty/HarfBuzz/src ThirdParty/HarfBuzz/COPYING
-    if ! xcrun notarytool submit "$image" --keychain-profile "$notary_profile" --wait --output-format plist > "$work/notary.plist" ||
-       [[ "$(/usr/libexec/PlistBuddy -c 'Print :status' "$work/notary.plist")" != Accepted ]]; then
-        if [[ -s "$work/notary.plist" ]]; then /usr/libexec/PlistBuddy -c 'Print' "$work/notary.plist" >&2; fi
-        die 'Apple notarization failed. Use the submission ID with notarytool log.'
-    fi
-    xcrun stapler staple "$image"
-    xcrun stapler validate "$image"
+    notarize_and_staple "$image"
     spctl --assess --type open --context context:primary-signature --verbose "$image"
     mv -f "$work/$source_archive" "$build_root/"
     mv -f "$image" "$build_root/"

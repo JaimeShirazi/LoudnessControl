@@ -1,0 +1,7 @@
+CertificateSigningRequestApplication.certSigningRequest
+CertificateSigningRequestInstaller.certSigningRequest
+developerID_application.cer
+developerID_installer.cer
+appSpecificPassword.txt
+appleId.txt
+teamId.txt
