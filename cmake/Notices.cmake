@@ -1,5 +1,6 @@
 function(loudness_write_notices output_dir formats)
-    if(NOT LOUDNESS_SOURCE_URL)
+    cmake_parse_arguments(PARSE_ARGV 2 notice "DEPENDENCIES_ONLY" "" "")
+    if(NOT notice_DEPENDENCIES_ONLY AND NOT LOUDNESS_SOURCE_URL)
         message(FATAL_ERROR "LOUDNESS_SOURCE_URL must be specified to comply with GPLv3/AGPLv3 distribution requirements.")
     endif()
 
@@ -7,14 +8,15 @@ function(loudness_write_notices output_dir formats)
     file(MAKE_DIRECTORY "${output_dir}")
     set(notices "${output_dir}/LoudnessControl-Notices.txt")
     string(ASCII 239 187 191 bom)
-    file(WRITE "${notices}" "${bom}Loudness Control distribution notices\n\nLoudness Control project code is distributed under the GNU General Public License, version 3.\n\nJUCE Framework modules are used under the GNU Affero General Public License, version 3.\n\nThese components are combined and distributed in accordance with section 13 of the GPLv3 and AGPLv3. Each component retains its applicable licence.\n\nBoth full licence texts and the applicable dependency notices are included below.\n")
-    file(APPEND "${notices}" "\nCorresponding source for this release:\n${LOUDNESS_SOURCE_URL}\n")
+    if(notice_DEPENDENCIES_ONLY)
+        file(WRITE "${notices}" "${bom}Loudness Control third-party notices\n")
+    else()
+        file(WRITE "${notices}" "${bom}Loudness Control distribution notices\n\nLoudness Control project code is distributed under the GNU General Public License, version 3.\n\nJUCE Framework modules are used under the GNU Affero General Public License, version 3.\n\nThese components are combined and distributed in accordance with section 13 of the GPLv3 and AGPLv3. Each component retains its applicable licence.\n\nBoth full licence texts and the applicable dependency notices are included below.\n")
+        file(APPEND "${notices}" "\nCorresponding source for this release:\n${LOUDNESS_SOURCE_URL}\n")
+    endif()
     file(APPEND "${notices}" "\nSome interface icons are adapted from Google's Material Symbols and are licensed under the Apache License 2.0. The full Apache-2.0 text appears below.\nhttps://github.com/google/material-design-icons\n")
     file(APPEND "${notices}" "\nThe embedded text, Japanese, Simplified Chinese, heading and version fonts are renamed subsets of Baumans, M PLUS 1, Noto Sans SC, Syncopate and Major Mono Display, respectively. The original font notices and licences appear below.\n")
     set(texts
-        LICENSE.txt
-        JUCE/LICENSE.md
-        Resources/Licenses/AGPL-3.0.txt
         "JUCE/modules/juce_audio_formats/codecs/flac/Flac Licence.txt"
         JUCE/modules/juce_audio_formats/codecs/ogg/COPYING
         JUCE/modules/juce_audio_formats/codecs/vorbis/COPYING
@@ -35,6 +37,9 @@ function(loudness_write_notices output_dir formats)
         Resources/Fonts/Noto_Sans_SC/OFL.txt
         Resources/Fonts/Major_Mono_Display/OFL.txt
         Resources/Fonts/Syncopate/LICENSE.txt)
+    if(NOT notice_DEPENDENCIES_ONLY)
+        list(PREPEND texts LICENSE.txt JUCE/LICENSE.md Resources/Licenses/AGPL-3.0.txt)
+    endif()
     list(FIND formats VST3 vst3)
     list(FIND formats AU au)
     list(FIND formats AUv3 auv3)
