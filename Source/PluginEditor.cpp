@@ -14,6 +14,13 @@
  #include <os/log.h>
 #endif
 
+#if JUCE_IOS && defined(LOUDNESS_IOS_SAFE_AREA)
+namespace loudness::ui
+{
+juce::Rectangle<int> getIosSafeEditorBounds(const juce::Component&);
+}
+#endif
+
 // Keep both native language names available until the last editor closes.
 loudness::ui::Fonts::LanguageFaces::LanguageFaces()
     : japanese(juce::Typeface::createSystemTypefaceFor(BinaryData::MPLUS1Medium_ttf,
@@ -155,8 +162,23 @@ LoudnessControlAudioProcessorEditor::~LoudnessControlAudioProcessorEditor()
 
 void LoudnessControlAudioProcessorEditor::resized()
 {
+   #if JUCE_IOS && defined(LOUDNESS_IOS_SAFE_AREA)
+    const auto safeBounds = loudness::ui::getIosSafeEditorBounds(*this);
+    view.setBounds(safeBounds);
+    if (resizableCorner != nullptr)
+        resizableCorner->setTopLeftPosition(safeBounds.getRight() - resizableCorner->getWidth(),
+                                            safeBounds.getBottom() - resizableCorner->getHeight());
+   #else
     view.setBounds(getLocalBounds());
+   #endif
 }
+
+#if JUCE_IOS && defined(LOUDNESS_IOS_SAFE_AREA)
+void LoudnessControlAudioProcessorEditor::paint(juce::Graphics& g)
+{
+    g.fillAll(loudness::ui::colours::display(loudness::ui::colours::background));
+}
+#endif
 
 #if JUCE_MAC || JUCE_IOS
 void LoudnessControlAudioProcessorEditor::parentHierarchyChanged()
@@ -179,6 +201,16 @@ void LoudnessControlAudioProcessorEditor::timerCallback()
     refreshLearningControls();
     view.setDspVersions(processor.getDspVersions());
     view.syncGuiPreferences();
+   #if JUCE_IOS && defined(LOUDNESS_IOS_SAFE_AREA)
+    // The host can change its safe area without resizing the editor.
+    resized();
+    const auto background = loudness::ui::colours::display(loudness::ui::colours::background);
+    if (background != safeAreaBackground)
+    {
+        safeAreaBackground = background;
+        repaint();
+    }
+   #endif
    #if JUCE_WINDOWS || JUCE_MAC
     view.refreshReleaseUpdates();
    #endif

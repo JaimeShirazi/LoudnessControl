@@ -23,6 +23,9 @@ public:
 
     //==============================================================================
     void resized() override;
+   #if JUCE_IOS && defined(LOUDNESS_IOS_SAFE_AREA)
+    void paint(juce::Graphics&) override;
+   #endif
    #if JUCE_MAC || JUCE_IOS
     void parentHierarchyChanged() override;
    #endif
@@ -33,6 +36,9 @@ private:
     void refreshLearningControls();
     LoudnessControlAudioProcessor& processor;
     loudness::ui::LoudnessEditorView view;
+   #if JUCE_IOS && defined(LOUDNESS_IOS_SAFE_AREA)
+    juce::Colour safeAreaBackground;
+   #endif
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LoudnessControlAudioProcessorEditor)
 };
