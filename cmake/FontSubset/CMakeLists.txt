@@ -25,4 +25,8 @@ endif()
 if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
     set_target_properties(LoudnessFontSubset PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}/bin>")
+    if(CMAKE_GENERATOR STREQUAL "Xcode")
+        # This executable runs on the build Mac and never ships in the app.
+        set_target_properties(LoudnessFontSubset PROPERTIES XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED NO)
+    endif()
 endif()

@@ -6,10 +6,15 @@ if(CMAKE_CROSSCOMPILING)
     if(CMAKE_HOST_WIN32)
         string(APPEND _font_tool ".exe")
     endif()
+    set(_font_tool_cmake_args "-DCMAKE_BUILD_TYPE=Release")
+    if(CMAKE_HOST_APPLE)
+        # Xcode's iOS build phases export SDKROOT to their subprocesses.
+        list(APPEND _font_tool_cmake_args "-DCMAKE_OSX_SYSROOT=macosx")
+    endif()
     ExternalProject_Add(LoudnessFontSubsetHost
         SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}"
         BINARY_DIR "${_font_tool_build}"
-        CMAKE_ARGS "-DCMAKE_BUILD_TYPE=Release"
+        CMAKE_ARGS ${_font_tool_cmake_args}
         BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --config Release
         BUILD_BYPRODUCTS "${_font_tool}"
         BUILD_ALWAYS TRUE

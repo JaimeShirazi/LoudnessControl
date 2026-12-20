@@ -225,7 +225,11 @@ private:
         // AUv3 must present text input inside the editor view supplied by its host.
         nameDialog->removeFromDesktop();
         surface->addChildComponent(*nameDialog);
-        nameDialog->setCentrePosition(surface->getLocalBounds().getCentre());
+        // Keep the field and buttons high in the editor before UIKit shows the keyboard.
+        constexpr int topMargin = 12;
+        const auto bounds = surface->getLocalBounds();
+        nameDialog->setTopLeftPosition(bounds.getCentreX() - nameDialog->getWidth() / 2,
+            juce::jlimit(0, topMargin, bounds.getHeight() - nameDialog->getHeight()));
        #else
         nameDialog->centreAroundComponent(surface, nameDialog->getWidth(), nameDialog->getHeight());
        #endif

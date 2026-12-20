@@ -1,6 +1,10 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(LoudnessControl VERSION 0.3.1 LANGUAGES C CXX)
+project(LoudnessControl VERSION 0.3.2 LANGUAGES C CXX)
+
+if(PROJECT_IS_TOP_LEVEL AND CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    message(FATAL_ERROR "Configure the iPadOS build from the LoudnessControl-iPadOS repository.")
+endif()
 
 # C++17 baseline; JUCE module targets raise the minimum if required.
 set(CMAKE_CXX_STANDARD 17)
@@ -13,23 +17,29 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/JUCE/CMakeLists.txt")
 endif()
 add_subdirectory(JUCE EXCLUDE_FROM_ALL)
 
-# Use a cache variable so each platform can choose its wrappers.
-if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-    set(_default_formats AUv3 Standalone)
-elseif(APPLE)
-    set(_default_formats VST3 AU AAX Standalone)
-    if(CMAKE_GENERATOR STREQUAL "Xcode")
-        list(APPEND _default_formats AUv3)
+if(PROJECT_IS_TOP_LEVEL)
+    if(APPLE)
+        set(_default_formats VST3 AU AAX Standalone)
+        if(CMAKE_GENERATOR STREQUAL "Xcode")
+            list(APPEND _default_formats AUv3)
+        endif()
+    elseif(WIN32)
+        set(_default_formats VST3 AAX Standalone)
+    else()
+        set(_default_formats VST3)
     endif()
-elseif(WIN32)
-    set(_default_formats VST3 AAX Standalone)
-else()
-    set(_default_formats VST3)
-endif()
-set(LOUDNESS_FORMATS "${_default_formats}" CACHE STRING "Semicolon-separated JUCE plugin formats")
-option(LOUDNESS_COPY_PLUGIN_AFTER_BUILD "Copy plugins into host search directories after building" OFF)
+    set(LOUDNESS_FORMATS "${_default_formats}" CACHE STRING "Semicolon-separated JUCE plugin formats")
 
-# Use the VST3 and AAX SDKs bundled with the pinned JUCE submodule.
+    set(_branding_dir "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Branding")
+    if(APPLE AND CMAKE_GENERATOR STREQUAL "Xcode" AND XCODE_VERSION VERSION_GREATER_EQUAL 26)
+        set(LOUDNESS_PLUGIN_ARGS ICON_COMPOSER_BUNDLE "${_branding_dir}/AppleIcon.icon")
+    else()
+        set(_app_icon "${_branding_dir}/AppIcon.png")
+        set(LOUDNESS_PLUGIN_ARGS ICON_BIG "${_app_icon}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_app_icon}")
+    endif()
+endif()
+option(LOUDNESS_COPY_PLUGIN_AFTER_BUILD "Copy plugins into host search directories after building" OFF)
 
 # The .jucer explicitly sets a filename without spaces for Visual Studio only.
 # PLUGIN_NAME stays unchanged regardless of the physical filename.
@@ -43,52 +53,23 @@ endif()
 set(LOUDNESS_BUNDLE_ID "com.JaimeShirazi.LoudnessControl" CACHE STRING "Plugin bundle identifier")
 set(LOUDNESS_AAX_IDENTIFIER "${LOUDNESS_BUNDLE_ID}" CACHE STRING "AAX identifier")
 
-set(_branding_dir "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Branding")
-set(_app_icon "${_branding_dir}/AppIcon.png")
-if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-    set(_app_icon "${_branding_dir}/AppIcon-iPadOS.png")
-    set(LOUDNESS_IPADOS_BUILD_VERSION "" CACHE STRING "Optional iPad App Store build number")
-    set(LOUDNESS_IPADOS_ASSETS "" CACHE PATH "Optional Xcode asset catalog for the iPad app")
-    set(_ipados_args TARGETED_DEVICE_FAMILY "2")
-    if(LOUDNESS_IPADOS_BUILD_VERSION)
-        list(APPEND _ipados_args BUILD_VERSION "${LOUDNESS_IPADOS_BUILD_VERSION}")
-    endif()
-    if(LOUDNESS_IPADOS_ASSETS)
-        list(APPEND _ipados_args CUSTOM_XCASSETS_FOLDER "${LOUDNESS_IPADOS_ASSETS}")
-    endif()
-endif()
-
-if(APPLE AND CMAKE_GENERATOR STREQUAL "Xcode" AND XCODE_VERSION VERSION_GREATER_EQUAL 26)
-    set(_icon_args ICON_COMPOSER_BUNDLE "${_branding_dir}/AppleIcon.icon")
-else()
-    set(_icon_args ICON_BIG "${_app_icon}")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_app_icon}")
-endif()
-
 set(_language_dir "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Languages")
 file(GLOB _language_files LIST_DIRECTORIES false CONFIGURE_DEPENDS "${_language_dir}/*.lang")
 set(_english_catalog "${_language_dir}/en.lang")
 list(REMOVE_ITEM _language_files "${_english_catalog}")
 list(PREPEND _language_files "${_english_catalog}")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_english_catalog}")
-file(STRINGS "${_english_catalog}" _microphone_permission
-     REGEX "^ui[.]microphonePermission=.+" ENCODING UTF-8 LIMIT_COUNT 1)
-if(NOT _microphone_permission)
-    message(FATAL_ERROR "Resources/Languages/en.lang must define ui.microphonePermission.")
-endif()
-string(REGEX REPLACE "^ui[.]microphonePermission=" "" _microphone_permission "${_microphone_permission}")
 set(_manufacturer_email "jaimeshiraziinquiries@gmail.com")
 
+# The enclosing build supplies formats and any platform-specific JUCE arguments.
 juce_add_plugin(LoudnessControl
     VERSION ${PROJECT_VERSION}
-    ${_ipados_args}
     COMPANY_NAME "Jaime Shirazi"
     COMPANY_WEBSITE "https://jaimeshirazi.com"
     COMPANY_EMAIL "${_manufacturer_email}"
     PRODUCT_NAME "${_product_name}"
     PLUGIN_NAME "Loudness Control"
     DESCRIPTION "Loudness Control"
-    ${_icon_args}
+    ${LOUDNESS_PLUGIN_ARGS}
     BUNDLE_ID "${LOUDNESS_BUNDLE_ID}"
     AAX_IDENTIFIER "${LOUDNESS_AAX_IDENTIFIER}"
     PLUGIN_MANUFACTURER_CODE Jsap
@@ -107,7 +88,7 @@ juce_add_plugin(LoudnessControl
     NEEDS_CURL TRUE
     NEEDS_WEB_BROWSER TRUE
     MICROPHONE_PERMISSION_ENABLED TRUE
-    MICROPHONE_PERMISSION_TEXT "${_microphone_permission}"
+    MICROPHONE_PERMISSION_TEXT "Loudness Control needs audio input for standalone processing."
     COPY_PLUGIN_AFTER_BUILD ${LOUDNESS_COPY_PLUGIN_AFTER_BUILD}
 )
 
@@ -127,13 +108,6 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND TARGET LoudnessControl_Standalone)
         set_target_properties(LoudnessControl_AUv3_Framework PROPERTIES
             XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${_auv3_framework_id}")
     endif()
-endif()
-
-if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND TARGET LoudnessControl_Standalone)
-    include(cmake/Notices.cmake)
-    set(_notices_dir "${CMAKE_CURRENT_BINARY_DIR}/DistributionNotices")
-    loudness_write_notices("${_notices_dir}" "${LOUDNESS_FORMATS}")
-    juce_add_bundle_resources_directory(LoudnessControl_Standalone "${_notices_dir}")
 endif()
 
 # Match all files currently registered in LoudnessControl.jucer.
@@ -297,7 +271,7 @@ endif()
 juce_generate_juce_header(LoudnessControl)
 
 # Build explicitly with --target LoudnessControlCLI in the same desktop tree.
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+if(PROJECT_IS_TOP_LEVEL)
     add_executable(LoudnessControlCLI EXCLUDE_FROM_ALL
         DSPTests/LoudnessControlCLI.cpp
         ${LOUDNESS_DSP_SOURCES}

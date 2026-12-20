@@ -315,7 +315,6 @@ help.dial.wetMix=Blends in the processed signal. At 100% you hear the fully proc
 ui.productTitle=LOUDNESS control
 ui.versionFormat=v{version}
 ui.copyrightNotice=© Jaime Shirazi
-ui.microphonePermission=Loudness Control needs audio input for standalone processing.
 ui.dropdownTitleFormat={label}: {value}
 ui.createPresetFormat=+ {label}
 ui.learningWarningFormat=({warning})
