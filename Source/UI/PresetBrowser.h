@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DropdownMenu.h"
+#include "IosPresetStorage.h"
 #include <BinaryData.h>
 
 namespace loudness::ui
@@ -10,9 +11,7 @@ class PresetBrowser final : public DropdownMenu
 public:
     static constexpr float simpleScale = 1.375f;
 
-    explicit PresetBrowser(const Fonts& fonts) : DropdownMenu(fonts, true, simpleScale),
-        presetsFolder(juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                         .getChildFile("LoudnessControl").getChildFile("Presets")) {}
+    explicit PresetBrowser(const Fonts& fonts) : DropdownMenu(fonts, true, simpleScale) {}
 
     void bind(GroupBase::HeaderButton& button, juce::Component& parent,
               std::function<juce::String()> capture, std::function<bool(const juce::String&)> restore,
@@ -40,6 +39,7 @@ public:
 
     void cycle(bool forwards)
     {
+        migratePresets();
         std::vector<Row> choices;
         for (const auto& preset : factory)
             addFactory(choices, preset);
@@ -71,8 +71,17 @@ private:
     void show()
     {
         if (anchor == nullptr || surface == nullptr) return;
+        migratePresets();
         rebuild();
         open(*anchor, *surface);
+    }
+
+    void migratePresets()
+    {
+       #if JUCE_IOS && defined(LOUDNESS_PRESET_APP_GROUP)
+        if (!localPresetsMigrated)
+            localPresetsMigrated = migrateLocalPresets(localPresetsFolder, sharedPresetsFolder);
+       #endif
     }
 
     void updateCaption()
@@ -184,8 +193,14 @@ private:
 
     void applyContextAction(const juce::File& file, int action)
     {
+        if (action == 2) { showNameDialog(file, file.getFileNameWithoutExtension()); return; }
+        if (action != 1 && action != 3) return;
+       #if JUCE_IOS && defined(LOUDNESS_PRESET_APP_GROUP)
+        const PresetWriteLock lock(sharedPresetsFolder);
+        if (!lock) { showError(action == 3 ? text::presetTrashError : text::presetSaveError); return; }
+        if (!isUserPreset(file)) return;
+       #endif
         if (action == 1 && !write(file)) showError(text::presetSaveError);
-        if (action == 2) showNameDialog(file, file.getFileNameWithoutExtension());
         if (action == 3)
         {
             if (!file.moveToTrash()) { showError(text::presetTrashError); return; }
@@ -251,6 +266,10 @@ private:
         const auto name = juce::File::createLegalFileName(enteredName.trim()).trimCharactersAtEnd(". ").trim();
         if (name.isEmpty()) return text::presetNameRequired;
         const bool rename = renameTarget != juce::File();
+       #if JUCE_IOS && defined(LOUDNESS_PRESET_APP_GROUP)
+        const PresetWriteLock lock(sharedPresetsFolder);
+        if (!lock) return text::presetSaveError;
+       #endif
         if (rename && !isUserPreset(renameTarget)) return text::presetSaveError;
         const auto folder = rename ? renameTarget.getParentDirectory() : presetsFolder;
         const auto file = folder.getChildFile(name + ".xml");
@@ -282,7 +301,16 @@ private:
                                                tr(text::presets), tr(message), tr(text::confirmRename), this);
     }
 
-    juce::File presetsFolder, selectedFile;
+    const juce::File localPresetsFolder = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+                                            .getChildFile("LoudnessControl").getChildFile("Presets");
+   #if JUCE_IOS && defined(LOUDNESS_PRESET_APP_GROUP)
+    const juce::File sharedPresetsFolder = sharedPresetFolder();
+    const juce::File presetsFolder = sharedPresetsFolder == juce::File() ? localPresetsFolder : sharedPresetsFolder;
+    bool localPresetsMigrated = false;
+   #else
+    const juce::File presetsFolder = localPresetsFolder;
+   #endif
+    juce::File selectedFile;
     const char* selectedFactory = nullptr;
     juce::StringArray openFolders { presetsFolder.getFullPathName() };
     bool factoryExpanded = true;
